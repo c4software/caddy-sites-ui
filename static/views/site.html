@@ -19,7 +19,8 @@
     </div>
   </header>
 
-  <div class="flex-1 min-h-0 overflow-y-auto px-4 lg:px-6 py-5 space-y-6">
+  <div class="flex-1 min-h-0 flex">
+  <div class="@container flex-1 min-w-0 min-h-0 overflow-y-auto px-4 lg:px-6 py-5 space-y-6">
     <!-- Configuration -->
     <div x-show="stSite" class="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4">
       <div class="flex flex-wrap items-center gap-2">
@@ -65,7 +66,7 @@
     </div>
     <div x-show="st" class="space-y-6">
     <!-- Key figures -->
-    <div class="grid gap-3 grid-cols-2 lg:grid-cols-5 [&>*]:min-w-0">
+    <div class="grid gap-3 grid-cols-2 @2xl:grid-cols-3 @5xl:grid-cols-5 [&>*]:min-w-0">
       <div class="rounded-lg border border-neutral-800 bg-neutral-900/40 px-4 py-3">
         <div class="text-xs text-neutral-500">Requêtes</div>
         <div class="mt-1 text-2xl font-semibold" x-text="num(st?.total)"></div>
@@ -127,7 +128,7 @@
     </div>
 
     <!-- Most requested -->
-    <div class="grid gap-4 grid-cols-1 xl:grid-cols-3 [&>*]:min-w-0">
+    <div class="grid gap-4 grid-cols-1 @3xl:grid-cols-2 @6xl:grid-cols-3 [&>*]:min-w-0">
       <div class="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4 min-w-0">
         <div class="text-sm font-medium text-neutral-200 mb-2">Chemins les plus demandés</div>
         <template x-for="(p, i) in st?.paths || []" :key="i">
@@ -166,5 +167,9 @@
     </div>
     </div>
     <p class="text-[11px] text-neutral-600">Chiffres tirés du journal d'accès, sur les jours d'historique gardés. Les listes gardent les 80 entrées les plus fréquentes de chaque heure ; le reste est compté dans « autres ».</p>
+    <!-- Below the statistics on narrower screens, beside them on wide ones -->
+    <div class="xl:hidden h-[32rem] flex flex-col rounded-lg border border-neutral-800 bg-neutral-900/40 overflow-hidden" x-include="/views/parts/site-log.html"></div>
+  </div>
+  <aside class="hidden xl:flex w-[24rem] shrink-0 flex-col min-h-0 border-l border-neutral-800" x-include="/views/parts/site-log.html"></aside>
   </div>
 </section>

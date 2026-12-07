@@ -3,7 +3,8 @@
 // paths, clients and countries).
 
 import { api } from '../lib/api.js';
-import { countryName, decode, size } from '../lib/format.js';
+import { countryName, covers, decode, hostKey, size } from '../lib/format.js';
+import { live, nextId } from '../lib/live.js';
 import { navigate } from './core.js';
 
 /** Response classes of the statistics, in the server's order (403, 429 and
@@ -19,6 +20,10 @@ export const STAT_CLASSES = [
 
 /** Latest request of the statistics: older answers are dropped */
 let statsSeq = 0;
+/** Same for the requests of the site */
+let logSeq = 0;
+/** Requests kept in the site's panel */
+const SITE_LOG = 100;
 
 /** Periods offered: a day, and the whole history kept when longer */
 export function periods(max) {
@@ -43,6 +48,43 @@ export const stats = () => ({
     this.stTip = null;
     this.loadStats();
     this.loadSiteCerts();
+    this.loadSiteLog();
+  },
+
+  /** Last requests of the site, live (newest first) */
+  siteLog: [],
+  siteLogPaused: false,
+  /** Hosts of the site as the log names them */
+  get siteLogHosts() { return (this.stSite?.hosts || []).map(hostKey); },
+  siteLogMatch(ev) {
+    const h = hostKey(ev.host);
+    return this.siteLogHosts.some((s) => covers(s, h));
+  },
+  async loadSiteLog() {
+    const seq = ++logSeq;
+    this.siteLog = [];
+    try {
+      await this.ready;
+    } catch {
+      return;
+    }
+    const hosts = this.siteLogHosts;
+    if (!hosts.length || seq !== logSeq) return;
+    let events = [];
+    try {
+      events = (await api('GET', `/api/recent?host=${encodeURIComponent(hosts.join(','))}`)).events;
+    } catch { /* the live ones below */ }
+    if (seq !== logSeq) return;
+    // What arrived during the request, and wildcard hosts the server does not expand
+    const last = events.at(-1)?.ts ?? 0;
+    const all = [...events, ...live.events.filter((e) => e.ts > last && this.siteLogMatch(e))];
+    this.siteLog = all.slice(-SITE_LOG).reverse().map((e) => ({ ...e, _id: nextId(), _fresh: false }));
+  },
+  /** Requests just received (from flush) */
+  siteLogAdd(fresh) {
+    if (this.siteLogPaused) return;
+    const add = fresh.filter((e) => this.siteLogMatch(e)).reverse().map((e) => ({ ...e, _fresh: true }));
+    if (add.length) this.siteLog = [...add, ...this.siteLog.map((r) => (r._fresh ? { ...r, _fresh: false } : r))].slice(0, SITE_LOG);
   },
   /** Certificates: read on each visit, and again when the sites change while on it */
   siteCertsError: '',

@@ -1,0 +1,28 @@
+<!-- Last requests of the site shown, live -->
+<div class="flex items-center gap-2 px-4 py-3 border-b border-neutral-800 text-sm">
+  <span class="font-medium text-neutral-200">Requêtes</span>
+  <span class="w-1.5 h-1.5 rounded-full" :class="siteLogPaused ? 'bg-neutral-600' : 'bg-emerald-500'"></span>
+  <span class="text-[11px] text-neutral-500" x-text="siteLogPaused ? 'en pause' : 'en direct'"></span>
+  <div class="ml-auto flex items-center gap-1">
+    <button @click="siteLogPaused = !siteLogPaused" class="px-2 py-1 rounded text-xs text-neutral-400 hover:bg-neutral-800 hover:text-neutral-50" x-text="siteLogPaused ? 'Reprendre' : 'Pause'"></button>
+    <button @click="stSite && openLogs(stSite)" class="px-2 py-1 rounded text-xs text-neutral-400 hover:bg-neutral-800 hover:text-neutral-50" title="Ouvrir le flux filtré sur ce site, avec les recherches sur une période">Tout voir</button>
+  </div>
+</div>
+<div class="flex-1 min-h-0 overflow-y-auto">
+  <template x-for="ev in siteLog" :key="ev._id">
+    <div class="group px-4 py-2 border-b border-neutral-900 hover:bg-neutral-900/70" :class="ev._fresh && 'row-new'" :title="ev.ua">
+      <div class="flex items-center gap-2 text-[13px]">
+        <span class="px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold" :style="{ color: cls(ev).color, background: cls(ev).color + '1f' }" x-text="ev.status || '✕'"></span>
+        <span class="truncate"><span class="text-neutral-500 font-mono" x-text="ev.method"></span> <span class="text-neutral-300 font-mono" x-text="ev.path"></span></span>
+        <span class="ml-auto shrink-0 text-[11px] text-neutral-500 font-mono" x-text="clock(ev.ts)"></span>
+      </div>
+      <div class="mt-0.5 flex items-center gap-1 text-[11px] text-neutral-500">
+        <button @click="showIp(ev.ip)" class="font-mono hover:text-emerald-400" title="Voir ses requêtes" x-text="ev.ip"></button>
+        <span class="truncate" x-text="'· ' + where(ev) + ' · ' + ev.ms + ' ms'"></span>
+        <span x-show="blockedBy(ev.ip)" class="ml-auto px-1 rounded bg-rose-950 text-rose-300 text-[10px]">bloquée</span>
+        <button x-show="!blockedBy(ev.ip)" @click="askBlock(ev.ip, ev.kind)" class="ml-auto hidden group-hover:inline text-rose-400 hover:underline">bloquer</button>
+      </div>
+    </div>
+  </template>
+  <p x-show="!siteLog.length" class="py-10 text-center text-sm text-neutral-500">Aucune requête récente pour ce site</p>
+</div>

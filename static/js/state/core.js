@@ -204,6 +204,7 @@ export const core = () => ({
     live.pending = [];
     if (!fresh.length) return;
     if (this.feedOn) this.feedAdd(fresh);
+    if (this.view === 'site') this.siteLogAdd(fresh);
     if (this.view === 'visu' && this.vis.feed) {
       const shown = fresh.filter((e) => !this.vis.nolocal || e.kind === 'public');
       if (shown.length) this.vis.packets = [...shown.slice(-30).reverse(), ...this.vis.packets].slice(0, 120);
