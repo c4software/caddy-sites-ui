@@ -117,6 +117,16 @@ export const sites = () => ({
   },
   get shown() { return this.sites.filter((s) => this.matchesSearch(s) && this.matchesFilter(s, this.filter)); },
   get sideSites() { return this.sites.filter((s) => this.matchesSearch(s)); },
+  /** Sidebar: sites with requests in the last hour or a target down first; the
+   *  others folded (all shown while searching). Order kept: no jumps on each update */
+  get sideActive() { return this.sideSites.filter((s) => this.search || this.sideBusy(s)); },
+  get sideQuiet() { return this.search ? [] : this.sideSites.filter((s) => !this.sideBusy(s)); },
+  sideBusy(s) { return s.enabled && (this.traffic[s.name]?.hour > 0 || this.siteDown(s)); },
+  sideQuietOpen: localStorage.getItem('side-quiet') === 'open',
+  toggleSideQuiet() {
+    this.sideQuietOpen = !this.sideQuietOpen;
+    localStorage.setItem('side-quiet', this.sideQuietOpen ? 'open' : 'closed');
+  },
   filterCount(f) { return this.sites.filter((s) => this.matchesSearch(s) && this.matchesFilter(s, f)).length; },
   setLayout(l) {
     this.layout = l;

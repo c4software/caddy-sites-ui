@@ -37,6 +37,8 @@ export const certs = () => ({
     }
   },
 
+  /** Cards whose full list of sites is shown */
+  certOpen: {},
   get certList() {
     const list = this.certs?.certs || [];
     return list.filter((c) => this.certsUnused || c.used.length).slice().sort((a, b) => a.not_after - b.not_after);

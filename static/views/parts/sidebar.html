@@ -29,12 +29,28 @@
     Sites <span class="ml-auto normal-case tracking-normal text-neutral-600" title="Requêtes de la dernière heure">1 h</span>
   </div>
   <div class="flex-1 min-h-0 overflow-y-auto pb-3">
-    <template x-for="s in sideSites" :key="s.name">
-      <button @click="openLogs(s)" :title="'Requêtes de ' + (s.hosts[0] || s.name)" class="w-full flex items-center gap-2.5 px-4 py-1.5 text-left text-sm hover:bg-neutral-800/60" :class="!s.enabled && 'opacity-40'">
-        <span class="relative w-6 h-6 shrink-0 rounded-full grid place-items-center text-[11px] font-semibold text-white" :style="{ background: avatarColor(s.name) }"><span x-text="initial(s)"></span><span x-show="siteDown(s)" class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-neutral-900" title="Cible injoignable"></span></span>
+    <template x-for="s in sideActive" :key="s.name">
+      <button @click="openLogs(s)" :title="'Requêtes de ' + (s.hosts[0] || s.name)" class="w-full flex items-center gap-2.5 px-4 py-1 text-left text-sm hover:bg-neutral-800/60" :class="!s.enabled && 'opacity-40'">
+        <span class="relative w-5 h-5 shrink-0 rounded-full grid place-items-center text-[10px] font-semibold text-white" :style="{ background: avatarColor(s.name) }"><span x-text="initial(s)"></span><span x-show="siteDown(s)" class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-neutral-900" title="Cible injoignable"></span></span>
         <span class="truncate" x-text="shortHost(s.hosts[0] || s.name)"></span>
         <span x-show="traffic[s.name]?.hour" class="ml-auto text-[10px] px-1.5 rounded-full" :class="traffic[s.name]?.blocked ? 'bg-rose-900/60 text-rose-300' : 'bg-neutral-800 text-neutral-400'" x-text="num(traffic[s.name]?.hour)"></span>
       </button>
+    </template>
+    <p x-show="!sideActive.length && !search" class="px-4 py-1 text-xs text-neutral-600">Aucune requête dans l'heure</p>
+    <button x-show="sideQuiet.length" @click="toggleSideQuiet()" class="w-full flex items-center gap-2 px-4 py-1.5 mt-1 text-left text-xs text-neutral-500 hover:text-neutral-300">
+      <svg viewBox="0 0 24 24" class="w-3 h-3 transition-transform" :class="sideQuietOpen && 'rotate-90'" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 6l6 6-6 6"/></svg>
+      <span x-text="sideQuiet.length + ' sans trafic dans l\'heure'"></span>
+    </button>
+    <template x-if="sideQuietOpen">
+      <div>
+        <template x-for="s in sideQuiet" :key="s.name">
+          <button @click="openLogs(s)" :title="'Requêtes de ' + (s.hosts[0] || s.name)" class="w-full flex items-center gap-2.5 px-4 py-1 text-left text-sm hover:bg-neutral-800/60" :class="!s.enabled && 'opacity-40'">
+            <span class="relative w-5 h-5 shrink-0 rounded-full grid place-items-center text-[10px] font-semibold text-white" :style="{ background: avatarColor(s.name) }"><span x-text="initial(s)"></span><span x-show="siteDown(s)" class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-neutral-900" title="Cible injoignable"></span></span>
+            <span class="truncate" x-text="shortHost(s.hosts[0] || s.name)"></span>
+            <span x-show="traffic[s.name]?.hour" class="ml-auto text-[10px] px-1.5 rounded-full" :class="traffic[s.name]?.blocked ? 'bg-rose-900/60 text-rose-300' : 'bg-neutral-800 text-neutral-400'" x-text="num(traffic[s.name]?.hour)"></span>
+          </button>
+        </template>
+      </div>
     </template>
   </div>
   <div class="px-4 py-2 border-t border-neutral-800 text-[10px] text-neutral-600 flex flex-wrap items-center gap-x-2 gap-y-1">
