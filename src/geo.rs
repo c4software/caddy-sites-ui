@@ -80,22 +80,30 @@ impl Geo {
         // to the previous one
         let mut last_err = None;
         for back in [0u64, 20, 40] {
-            let (y, m) = year_month(now - back * 86400);
+            let (y, m) = year_month(now.saturating_sub(back * 86400));
             let url = format!("https://download.db-ip.com/free/dbip-city-lite-{y}-{m:02}.mmdb.gz");
-            match ureq::get(&url).timeout(Duration::from_secs(600)).call() {
-                Ok(resp) => {
-                    let tmp = path.with_extension("download");
-                    let mut out = std::fs::File::create(&tmp)?;
-                    std::io::copy(&mut GzDecoder::new(resp.into_reader()), &mut out)?;
-                    out.sync_all()?;
-                    drop(out);
-                    // Check before replacing the database in use
-                    Reader::open_mmap(&tmp)?;
-                    std::fs::rename(&tmp, &path)?;
+            let tmp = path.with_extension("download");
+            let got = (|| -> anyhow::Result<()> {
+                let resp = ureq::get(&url).timeout(Duration::from_secs(600)).call()?;
+                let mut out = std::fs::File::create(&tmp)?;
+                // The database is ~130 MB: refuse anything far larger
+                std::io::copy(&mut std::io::Read::take(GzDecoder::new(resp.into_reader()), 1 << 30), &mut out)?;
+                out.sync_all()?;
+                drop(out);
+                // Check before replacing the database in use
+                Reader::open_mmap(&tmp)?;
+                std::fs::rename(&tmp, &path)?;
+                Ok(())
+            })();
+            match got {
+                Ok(()) => {
                     eprintln!("geo: {url} downloaded");
                     return Ok(());
                 }
-                Err(e) => last_err = Some(e),
+                Err(e) => {
+                    let _ = std::fs::remove_file(&tmp);
+                    last_err = Some(e);
+                }
             }
         }
         Err(anyhow::anyhow!("download failed: {}", last_err.unwrap()))
@@ -107,7 +115,7 @@ impl Geo {
             return;
         }
         loop {
-            if self.stale() {
+            if self.stale() || !self.ready() {
                 match self.download() {
                     Ok(()) => self.open(),
                     Err(e) => eprintln!("geo: {e}"),

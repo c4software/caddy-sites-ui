@@ -1,9 +1,9 @@
 //! Settings, all from environment variables (see README).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AccessProfile {
     /// Snippet name, used as `import <snippet>`
     pub snippet: String,
@@ -11,11 +11,14 @@ pub struct AccessProfile {
     pub label: String,
 }
 
+/// Snippet names used by the form. All optional: an empty name hides the
+/// matching option (and Caddy's automatic HTTPS does the rest).
 #[derive(Clone, Debug, Serialize)]
 pub struct Snippets {
-    /// TLS + headers + log snippet, with HSTS
+    /// Imported by every site when HSTS is on (certificate, headers, log, HSTS)
     pub tls: String,
-    /// Same without HSTS
+    /// Imported by every site (or when HSTS is off, if `tls` is set too);
+    /// HSTS then comes from a `header Strict-Transport-Security` line
     pub tls_no_hsts: String,
     /// Login in front of the site (forward_auth)
     pub sso: String,
@@ -23,6 +26,9 @@ pub struct Snippets {
     pub public: String,
     /// Access restrictions, at most one per site
     pub access: Vec<AccessProfile>,
+    /// Parsed snippet bodies, to show what an imported snippet does
+    #[serde(skip)]
+    pub bodies: std::collections::HashMap<String, Vec<crate::sites::Node>>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -39,6 +45,17 @@ pub struct Config {
     pub conf_dir: PathBuf,
     /// Site files directory (`import sites/*.caddy` in the Caddyfile)
     pub sites_dir: PathBuf,
+    pub sites_subdir: String,
+    /// Create a minimal configuration when there is no Caddyfile
+    pub bootstrap: bool,
+    /// For the Caddyfile written at bootstrap
+    pub acme_email: String,
+    /// Access log path as seen by Caddy (bootstrap snippet)
+    pub caddy_log_path: String,
+    /// Domain of a site for this UI, written at bootstrap (local access only)
+    pub ui_host: String,
+    /// Address of this UI as seen by Caddy
+    pub ui_upstream: String,
     pub caddyfile: PathBuf,
     pub caddy_bin: String,
     /// Caddy admin endpoint, e.g. `unix//config/admin.sock` or `localhost:2019`
@@ -62,9 +79,10 @@ fn env(name: &str, default: &str) -> String {
 impl Config {
     pub fn from_env() -> Config {
         let conf_dir = PathBuf::from(env("CONF_DIR", "/etc/caddy"));
-        let sites_dir = conf_dir.join(env("SITES_SUBDIR", "sites"));
+        let sites_subdir = env("SITES_SUBDIR", "sites");
+        let sites_dir = conf_dir.join(&sites_subdir);
         let caddyfile = conf_dir.join(env("CADDYFILE", "Caddyfile"));
-        let access = env("ACCESS_SNIPPETS", "local_only:Local network")
+        let access = env("ACCESS_SNIPPETS", "")
             .split(',')
             .filter_map(|part| {
                 let (snippet, label) = part.split_once(':').unwrap_or((part, part));
@@ -80,6 +98,12 @@ impl Config {
             listen: env("LISTEN", "0.0.0.0:8080"),
             conf_dir,
             sites_dir,
+            sites_subdir,
+            bootstrap: env("BOOTSTRAP", "on") != "off",
+            acme_email: env("ACME_EMAIL", ""),
+            caddy_log_path: env("CADDY_LOG_PATH", "/var/log/caddy/access.log"),
+            ui_host: env("UI_HOST", ""),
+            ui_upstream: env("UI_UPSTREAM", "caddy-ui:8080"),
             caddyfile,
             caddy_bin: env("CADDY_BIN", "caddy"),
             admin: env("CADDY_ADMIN", "localhost:2019"),
@@ -94,11 +118,12 @@ impl Config {
                 lon: env("HOME_LON", "2.3522").parse().unwrap_or(2.3522),
             },
             snippets: Snippets {
-                tls: env("SNIPPET_TLS", "interne"),
-                tls_no_hsts: env("SNIPPET_TLS_NO_HSTS", "interne_sans_hsts"),
-                sso: env("SNIPPET_SSO", "sso"),
-                public: env("SNIPPET_PUBLIC", "public"),
+                tls: env("SNIPPET_TLS", ""),
+                tls_no_hsts: env("SNIPPET_TLS_NO_HSTS", ""),
+                sso: env("SNIPPET_SSO", ""),
+                public: env("SNIPPET_PUBLIC", ""),
                 access,
+                bodies: Default::default(),
             },
         }
     }

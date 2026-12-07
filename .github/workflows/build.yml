@@ -3,9 +3,12 @@ name: build
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   schedule:
-    # Weekly rebuild: Caddy image and Alpine fixes
+    # Daily: rebuild when the Caddy base image changed
+    - cron: "15 5 * * *"
+    # Weekly: rebuild anyway (Alpine fixes)
     - cron: "30 5 * * 1"
   workflow_dispatch:
 
@@ -13,23 +16,50 @@ permissions:
   contents: read
   packages: write
 
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+  CADDY_IMAGE: ghcr.io/c4software/caddy-ovh-crowdsec:latest
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
 
+  # Daily runs build only when the base image digest differs from the one
+  # recorded on the published image; every other event builds
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.cmp.outputs.build }}
+      base: ${{ steps.cmp.outputs.base }}
+    steps:
+      - id: cmp
+        run: |
+          base=$(docker buildx imagetools inspect "$CADDY_IMAGE" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" != schedule ] || [ "${{ github.event.schedule }}" = "30 5 * * 1" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          current=$(docker buildx imagetools inspect "$IMAGE:latest" --format '{{json .Image}}' 2>/dev/null \
+            | jq -r '(.config.Labels // {})["caddy-sites-ui.base"] // empty' || true)
+          echo "published base: ${current:-none}, current base: $base"
+          if [ "$current" = "$base" ]; then echo "build=false" >> "$GITHUB_OUTPUT"; else echo "build=true" >> "$GITHUB_OUTPUT"; fi
+
   image:
-    needs: test
-    if: github.event_name != 'pull_request'
+    needs: [test, check]
+    if: needs.check.outputs.build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: docker/setup-buildx-action@v3
 
-      - uses: docker/login-action@v3
+      - if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -38,17 +68,23 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository }}
+          images: ${{ env.IMAGE }}
           tags: |
-            type=raw,value=latest
-            type=raw,value={{date 'YYYYMMDD'}}
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value={{date 'YYYYMMDD'}},enable={{is_default_branch}}
+            type=sha,prefix=
+            type=semver,pattern={{version}}
+            type=ref,event=pr
+          labels: |
+            caddy-sites-ui.base=${{ needs.check.outputs.base }}
 
       - uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64
           pull: true
-          push: true
+          push: ${{ github.event_name != 'pull_request' }}
+          build-args: CADDY_IMAGE=${{ env.CADDY_IMAGE }}@${{ needs.check.outputs.base }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

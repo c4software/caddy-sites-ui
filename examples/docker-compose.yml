@@ -1,0 +1,51 @@
+# Caddy + caddy-sites-ui, starting from an empty directory.
+#
+#   mkdir caddy && cd caddy && curl -O <this file> && docker compose up -d
+#
+# On first start, caddy-sites-ui writes conf/Caddyfile, conf/snippets.caddy
+# and conf/caddy-sites-ui.json; Caddy starts once they exist. Sites are then
+# created from the page, as conf/sites/*.caddy files.
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      caddy-ui:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./conf:/etc/caddy
+      - ./config:/config         # admin socket shared with caddy-sites-ui
+      - ./data:/data             # certificates
+      - ./logs:/var/log/caddy    # JSON access log
+
+  caddy-ui:
+    image: ghcr.io/c4software/caddy-sites-ui:latest
+    restart: unless-stopped
+    environment:
+      CADDY_ADMIN: unix//config/admin.sock
+      # Written into the first Caddyfile (Let's Encrypt account)
+      ACME_EMAIL: you@example.com
+      # Suggested suffix for new sites
+      BASE_DOMAIN: example.com
+      # Optional: a site for this page, reachable from private networks only
+      UI_HOST: caddy.example.com
+      # Map centre
+      HOME_NAME: Home
+      HOME_LAT: "48.8566"
+      HOME_LON: "2.3522"
+    ports:
+      # Direct access before UI_HOST works; keep it on localhost
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./conf:/etc/caddy
+      - ./config:/config
+      - ./logs:/logs:ro
+      - ./geo:/geo               # DB-IP database, downloaded monthly
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/info"]
+      interval: 10s
+      start_period: 5s

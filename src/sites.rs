@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub const ENABLED_EXT: &str = ".caddy";
+/// HSTS line written when no snippet carries it
+pub const HSTS_VALUE: &str = "\"max-age=63072000; includeSubDomains\"";
 pub const DISABLED_EXT: &str = ".caddy.off";
 
 // ---------------------------------------------------------------- Caddyfile tree
@@ -18,6 +20,8 @@ pub const DISABLED_EXT: &str = ".caddy.off";
 pub struct Node {
     pub tokens: Vec<String>,
     pub children: Option<Vec<Node>>,
+    /// First and last line (0-based) of the directive or block
+    pub span: (usize, usize),
 }
 
 impl Node {
@@ -76,7 +80,7 @@ fn tokenize(line: &str) -> Option<Vec<String>> {
 
 /// Reads a Caddyfile fragment into a tree of directives and blocks.
 pub fn parse(text: &str) -> Result<Vec<Node>, String> {
-    let mut stack: Vec<Node> = vec![Node { tokens: vec![], children: Some(vec![]) }];
+    let mut stack: Vec<Node> = vec![Node { tokens: vec![], children: Some(vec![]), span: (0, 0) }];
     for (n, line) in text.lines().enumerate() {
         let mut tokens = tokenize(line).ok_or_else(|| format!("line {}: unclosed quote", n + 1))?;
         if tokens.is_empty() {
@@ -89,19 +93,24 @@ pub fn parse(text: &str) -> Result<Vec<Node>, String> {
             if stack.len() < 2 {
                 return Err(format!("line {}: unexpected }}", n + 1));
             }
-            let node = stack.pop().unwrap();
+            let mut node = stack.pop().unwrap();
+            node.span.1 = n;
             stack.last_mut().unwrap().children.as_mut().unwrap().push(node);
             continue;
         }
-        if tokens.last().map(|t| t == "{").unwrap_or(false) {
+        let opens = tokens.last().map(|t| t == "{").unwrap_or(false);
+        if opens {
             tokens.pop();
-            stack.push(Node { tokens, children: Some(vec![]) });
-            continue;
         }
+        // Checked after removing the opening brace: `} other {` must not pass
         if tokens.iter().any(|t| t == "{" || t == "}") {
             return Err(format!("line {}: brace in the middle of a line", n + 1));
         }
-        stack.last_mut().unwrap().children.as_mut().unwrap().push(Node { tokens, children: None });
+        if opens {
+            stack.push(Node { tokens, children: Some(vec![]), span: (n, n) });
+            continue;
+        }
+        stack.last_mut().unwrap().children.as_mut().unwrap().push(Node { tokens, children: None, span: (n, n) });
     }
     if stack.len() != 1 {
         return Err("unclosed block".into());
@@ -170,6 +179,15 @@ fn yes() -> bool {
     true
 }
 
+/// Base lines of a site: (import tls, import tls_no_hsts, HSTS header line)
+fn base_lines(hsts: bool, sn: &Snippets) -> (bool, bool, bool) {
+    if hsts && !sn.tls.is_empty() {
+        (true, false, false)
+    } else {
+        (false, !sn.tls_no_hsts.is_empty(), hsts)
+    }
+}
+
 fn ok_host(h: &str) -> bool {
     !h.is_empty()
         && h.len() <= 253
@@ -181,10 +199,14 @@ fn ok_upstream(u: &str) -> bool {
 }
 
 fn ok_size(s: &str) -> bool {
-    let s = s.trim();
+    // Only spaces may separate the number and the unit (render removes them)
+    let s = s.trim_matches(' ').replace(' ', "");
     let digits = s.chars().take_while(|c| c.is_ascii_digit() || *c == '.').count();
-    digits > 0
-        && ["", "B", "KB", "MB", "GB", "KiB", "MiB", "GiB"].contains(&s[digits..].trim())
+    let num = &s[..digits];
+    !num.is_empty()
+        && num.chars().filter(|c| *c == '.').count() <= 1
+        && num.chars().any(|c| c.is_ascii_digit())
+        && ["", "B", "KB", "MB", "GB", "KiB", "MiB", "GiB"].contains(&&s[digits..])
 }
 
 pub fn ok_name(name: &str) -> bool {
@@ -193,6 +215,7 @@ pub fn ok_name(name: &str) -> bool {
         && name.chars().next().map(|c| c.is_ascii_alphanumeric()).unwrap_or(false)
         && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_.".contains(c))
         && !name.ends_with(".caddy")
+        && !name.ends_with(".caddy.off")
         && !name.contains("..")
 }
 
@@ -209,6 +232,12 @@ impl SiteSpec {
         }
         if !self.access.is_empty() && !sn.access.iter().any(|a| a.snippet == self.access) {
             return Err(format!("accès inconnu : {}", self.access));
+        }
+        if self.sso && sn.sso.is_empty() {
+            return Err("aucun snippet de connexion configuré (SNIPPET_SSO)".into());
+        }
+        if self.protect.is_some() && sn.public.is_empty() {
+            return Err("aucun snippet de protection configuré (SNIPPET_PUBLIC)".into());
         }
         if let Some(p) = &self.protect {
             if p.zone.is_empty() || !p.zone.chars().all(|c| c.is_ascii_alphanumeric() || "_-".contains(c)) {
@@ -231,7 +260,16 @@ impl SiteSpec {
             out += &format!("# {line}\n");
         }
         out += &format!("{} {{\n", self.hosts.join(", "));
-        out += &format!("\timport {}\n", if self.hsts { &sn.tls } else { &sn.tls_no_hsts });
+        let (tls, plain, header) = base_lines(self.hsts, sn);
+        if tls {
+            out += &format!("\timport {}\n", sn.tls);
+        }
+        if plain {
+            out += &format!("\timport {}\n", sn.tls_no_hsts);
+        }
+        if header {
+            out += &format!("\theader Strict-Transport-Security {HSTS_VALUE}\n");
+        }
         if !self.access.is_empty() {
             out += &format!("\timport {}\n", self.access);
         }
@@ -242,7 +280,7 @@ impl SiteSpec {
             out += &format!("\timport {} {} {}\n", sn.public, p.zone, p.rate);
         }
         if !self.max_body.is_empty() {
-            out += &format!("\trequest_body {{\n\t\tmax_size {}\n\t}}\n", self.max_body.trim().replace(' ', ""));
+            out += &format!("\trequest_body {{\n\t\tmax_size {}\n\t}}\n", self.max_body.replace(' ', ""));
         }
         if self.streaming || self.insecure_tls {
             out += &format!("\treverse_proxy {} {{\n", self.upstream);
@@ -273,12 +311,13 @@ impl SiteSpec {
             description: leading_comment(text),
             ..Default::default()
         };
-        let (mut tls, mut proxy) = (false, false);
+        let (mut tls, mut plain, mut header, mut proxy) = (false, false, false, false);
         for n in body {
             let t: Vec<&str> = n.tokens.iter().map(String::as_str).collect();
             match (t.as_slice(), &n.children) {
-                (["import", s], None) if *s == sn.tls && !tls => (tls, spec.hsts) = (true, true),
-                (["import", s], None) if *s == sn.tls_no_hsts && !tls => (tls, spec.hsts) = (true, false),
+                (["import", s], None) if !sn.tls.is_empty() && *s == sn.tls && !tls => tls = true,
+                (["import", s], None) if !sn.tls_no_hsts.is_empty() && *s == sn.tls_no_hsts && !plain => plain = true,
+                (["header", "Strict-Transport-Security", v], None) if *v == HSTS_VALUE && !header => header = true,
                 (["import", s], None) if *s == sn.sso && !spec.sso => spec.sso = true,
                 (["import", s], None)
                     if spec.access.is_empty() && sn.access.iter().any(|a| a.snippet == *s) =>
@@ -301,8 +340,7 @@ impl SiteSpec {
                         if o.is(&["flush_interval", "-1"]) && o.children.is_none() && !spec.streaming {
                             spec.streaming = true;
                         } else if o.is(&["transport", "http"])
-                            && o.children.as_deref()
-                                == Some(&[Node { tokens: vec!["tls_insecure_skip_verify".into()], children: None }])
+                            && matches!(o.children.as_deref(), Some([t]) if t.is(&["tls_insecure_skip_verify"]) && t.children.is_none())
                             && !spec.insecure_tls
                         {
                             spec.insecure_tls = true;
@@ -314,8 +352,48 @@ impl SiteSpec {
                 _ => return None,
             }
         }
-        (tls && proxy && spec.check(sn).is_ok()).then_some(spec)
+        // The base lines must be exactly the ones `render` writes
+        spec.hsts = tls || header;
+        let ok_base = base_lines(spec.hsts, sn) == (tls, plain, header);
+        (ok_base && proxy && spec.check(sn).is_ok()).then_some(spec)
     }
+}
+
+/// Snippets imported anywhere in parsed directives
+pub fn imports_nodes(nodes: &[Node]) -> Vec<String> {
+    let mut out = Vec::new();
+    walk_imports(nodes, &mut out);
+    out
+}
+
+fn walk_imports(nodes: &[Node], out: &mut Vec<String>) {
+    for n in nodes {
+        if n.tokens.len() >= 2 && n.tokens[0] == "import" && !out.contains(&n.tokens[1]) {
+            out.push(n.tokens[1].clone());
+        }
+        if let Some(c) = &n.children {
+            walk_imports(c, out);
+        }
+    }
+}
+
+/// Snippets imported anywhere in a site file
+pub fn imports(text: &str) -> Vec<String> {
+    fn walk(nodes: &[Node], out: &mut Vec<String>) {
+        for n in nodes {
+            if n.tokens.len() >= 2 && n.tokens[0] == "import" && !out.contains(&n.tokens[1]) {
+                out.push(n.tokens[1].clone());
+            }
+            if let Some(c) = &n.children {
+                walk(c, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if let Ok(nodes) = parse(text) {
+        walk(&nodes, &mut out);
+    }
+    out
 }
 
 // ---------------------------------------------------------------- listing
@@ -335,16 +413,33 @@ pub struct Features {
 }
 
 fn scan(nodes: &[Node], sn: &Snippets, f: &mut Features) {
+    scan_depth(nodes, sn, f, 0)
+}
+
+fn scan_depth(nodes: &[Node], sn: &Snippets, f: &mut Features, depth: u8) {
     for n in nodes {
         let t: Vec<&str> = n.tokens.iter().map(String::as_str).collect();
-        match t.as_slice() {
-            ["import", s, ..] if *s == sn.tls => (f.tls, f.hsts) = (true, true),
-            ["import", s, ..] if *s == sn.tls_no_hsts => f.tls = true,
-            ["import", s, ..] if *s == sn.sso => f.sso = true,
-            ["import", s, ..] if *s == sn.public => (f.crowdsec, f.appsec, f.rate_limit) = (true, true, true),
-            ["import", s, ..] if sn.access.iter().any(|a| a.snippet == *s) && f.access.is_empty() => {
-                f.access = s.to_string()
+        if let ["import", s, ..] = t.as_slice() {
+            if *s == sn.tls {
+                (f.tls, f.hsts) = (true, true);
             }
+            if *s == sn.tls_no_hsts {
+                f.tls = true;
+            }
+            if *s == sn.sso {
+                f.sso = true;
+            }
+            if sn.access.iter().any(|a| a.snippet == *s) && f.access.is_empty() {
+                f.access = s.to_string();
+            }
+            // What the snippet holds (CrowdSec, HSTS, forward_auth…)
+            if depth < 4 {
+                if let Some(body) = sn.bodies.get(*s) {
+                    scan_depth(body, sn, f, depth + 1);
+                }
+            }
+        }
+        match t.as_slice() {
             ["forward_auth", ..] => f.sso = true,
             ["crowdsec", ..] => f.crowdsec = true,
             ["appsec", ..] => f.appsec = true,
@@ -362,7 +457,7 @@ fn scan(nodes: &[Node], sn: &Snippets, f: &mut Features) {
             _ => {}
         }
         if let Some(c) = &n.children {
-            scan(c, sn, f);
+            scan_depth(c, sn, f, depth);
         }
     }
 }
@@ -445,22 +540,27 @@ mod tests {
 
     fn sn() -> Snippets {
         Snippets {
-            tls: "interne".into(),
-            tls_no_hsts: "interne_sans_hsts".into(),
+            tls: "base_hsts".into(),
+            tls_no_hsts: "base".into(),
             sso: "sso".into(),
             public: "public".into(),
             access: vec![
-                AccessProfile { snippet: "local_only".into(), label: "Local".into() },
-                AccessProfile { snippet: "local_univ".into(), label: "Local + univ".into() },
+                AccessProfile { snippet: "lan".into(), label: "LAN".into() },
+                AccessProfile { snippet: "office".into(), label: "Office".into() },
             ],
+            bodies: crate::sites::parse("(public) {\n\tcrowdsec\n\trate_limit {\n\t}\n}\n")
+                .unwrap()
+                .into_iter()
+                .map(|n| ("public".to_string(), n.children.unwrap()))
+                .collect(),
         }
     }
 
-    const DASH: &str = "# Dashboard\ndash.example.com {\n\timport interne\n\timport local_only\n\timport sso\n\treverse_proxy glance:8080\n}\n";
-    const EXT: &str = "# Cloud: self-signed upstream\next.example.com {\n\timport interne\n\timport local_only\n\treverse_proxy https://nextcloud:443 {\n\t\ttransport http {\n\t\t\ttls_insecure_skip_verify\n\t\t}\n\t}\n}\n";
-    const HASS: &str = "hass.example.com {\n\timport interne\n\timport public hass 600\n\trequest_body {\n\t\tmax_size 10MB\n\t}\n\treverse_proxy 192.168.1.10:8123 {\n\t\tflush_interval -1\n\t}\n}\n";
-    const COPS: &str = "cops.example.com {\n\timport interne_sans_hsts\n\timport local_only\n\treverse_proxy cops:8080\n}\n\nhttp://cops.example.com {\n\timport http\n\timport local_only\n\treverse_proxy cops:8080\n}\n";
-    const DOH: &str = "doh.example.com {\n\timport interne\n\tcrowdsec\n\trate_limit {\n\t\tzone doh {\n\t\t\tkey {remote_host}\n\t\t\tevents 1200\n\t\t\twindow 1m\n\t\t}\n\t}\n\thandle {$DOH_PATH} {\n\t\treverse_proxy adguardhome:80\n\t}\n\thandle {\n\t\tabort\n\t}\n}\n";
+    const DASH: &str = "# Dashboard\ndash.example.com {\n\timport base_hsts\n\timport lan\n\timport sso\n\treverse_proxy dashboard:8080\n}\n";
+    const EXT: &str = "# Cloud: self-signed upstream\next.example.com {\n\timport base_hsts\n\timport lan\n\treverse_proxy https://nextcloud:443 {\n\t\ttransport http {\n\t\t\ttls_insecure_skip_verify\n\t\t}\n\t}\n}\n";
+    const HASS: &str = "hass.example.com {\n\timport base_hsts\n\timport public hass 600\n\trequest_body {\n\t\tmax_size 10MB\n\t}\n\treverse_proxy 192.168.1.10:8123 {\n\t\tflush_interval -1\n\t}\n}\n";
+    const BOOKS: &str = "books.example.com {\n\timport base\n\timport lan\n\treverse_proxy books:8080\n}\n\nhttp://books.example.com {\n\timport http\n\timport lan\n\treverse_proxy books:8080\n}\n";
+    const API: &str = "api.example.com {\n\timport base_hsts\n\tcrowdsec\n\trate_limit {\n\t\tzone api {\n\t\t\tkey {remote_host}\n\t\t\tevents 1200\n\t\t\twindow 1m\n\t\t}\n\t}\n\thandle /api/* {\n\t\treverse_proxy api:80\n\t}\n\thandle {\n\t\tabort\n\t}\n}\n";
 
     #[test]
     fn simple_sites_round_trip() {
@@ -478,19 +578,51 @@ mod tests {
         assert!(s.streaming && !s.insecure_tls && s.hsts && s.access.is_empty());
         assert_eq!(s.max_body, "10MB");
         let d = SiteSpec::from_text(DASH, &sn()).unwrap();
-        assert!(d.sso && d.access == "local_only" && d.description == "Dashboard");
+        assert!(d.sso && d.access == "lan" && d.description == "Dashboard");
     }
 
     #[test]
     fn advanced_sites() {
-        assert!(SiteSpec::from_text(COPS, &sn()).is_none());
-        assert!(SiteSpec::from_text(DOH, &sn()).is_none());
-        let doh = describe("doh", true, DOH.into(), &sn());
-        assert!(doh.features.crowdsec && doh.features.rate_limit && !doh.features.appsec);
-        assert_eq!(doh.features.upstreams, vec!["adguardhome:80"]);
-        let cops = describe("cops", true, COPS.into(), &sn());
-        assert_eq!(cops.hosts, vec!["cops.example.com", "http://cops.example.com"]);
-        assert!(cops.features.tls && !cops.features.hsts && cops.features.access == "local_only");
+        assert!(SiteSpec::from_text(BOOKS, &sn()).is_none());
+        assert!(SiteSpec::from_text(API, &sn()).is_none());
+        let api = describe("api", true, API.into(), &sn());
+        assert!(api.features.crowdsec && api.features.rate_limit && !api.features.appsec);
+        assert_eq!(api.features.upstreams, vec!["api:80"]);
+        let books = describe("books", true, BOOKS.into(), &sn());
+        assert_eq!(books.hosts, vec!["books.example.com", "http://books.example.com"]);
+        assert!(books.features.tls && !books.features.hsts && books.features.access == "lan");
+    }
+
+    #[test]
+    fn without_snippets() {
+        let bare = Snippets { tls: "".into(), tls_no_hsts: "".into(), sso: "".into(), public: "".into(), access: vec![], bodies: Default::default() };
+        let spec = SiteSpec {
+            hosts: vec!["app.example.com".into()],
+            upstream: "app:8080".into(),
+            hsts: true,
+            ..Default::default()
+        };
+        let text = spec.render(&bare);
+        assert!(text.contains("header Strict-Transport-Security") && !text.contains("import"));
+        assert_eq!(SiteSpec::from_text(&text, &bare), Some(spec.clone()));
+        let off = SiteSpec { hsts: false, ..spec.clone() };
+        assert_eq!(off.render(&bare), "app.example.com {\n\treverse_proxy app:8080\n}\n");
+        assert_eq!(SiteSpec::from_text(&off.render(&bare), &bare), Some(off));
+        assert!(SiteSpec { sso: true, ..spec.clone() }.check(&bare).is_err());
+        // A single base snippet: HSTS from the header line
+        let base = Snippets { tls_no_hsts: "base".into(), ..bare };
+        let text = spec.render(&base);
+        assert!(text.contains("import base\n\theader Strict-Transport-Security"));
+        assert_eq!(SiteSpec::from_text(&text, &base), Some(spec));
+        // Snippets set but not imported: not a form site
+        assert!(SiteSpec::from_text("a.example.com {\n\treverse_proxy a:1\n}\n", &base).is_none());
+    }
+
+    #[test]
+    fn braces_in_line() {
+        assert!(parse("(a) {\n\t} evil.example.com {\n\t\troute { route {\n\t\t}\n\t}\n}\n").is_err());
+        assert!(parse("a {\n\troute { x\n\t}\n}\n").is_err());
+        assert!(parse("{\n\tadmin off\n}\n").is_ok());
     }
 
     #[test]
@@ -498,9 +630,9 @@ mod tests {
         assert!(parse("a {\n").is_err());
         assert!(parse("}\n").is_err());
         let mut s = SiteSpec::from_text(DASH, &sn()).unwrap();
-        s.upstream = "glance:8080 {\nevil".into();
+        s.upstream = "dashboard:8080 {\nevil".into();
         assert!(s.check(&sn()).is_err());
-        s.upstream = "glance:8080".into();
+        s.upstream = "dashboard:8080".into();
         s.access = "nope".into();
         assert!(s.check(&sn()).is_err());
         assert!(!ok_name("../x") && !ok_name("a.caddy") && ok_name("my-site"));

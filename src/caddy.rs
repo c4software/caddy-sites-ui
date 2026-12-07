@@ -9,6 +9,24 @@ use std::time::Duration;
 use tokio::process::Command;
 use tokio::sync::Mutex;
 
+/// Atomic write (unique temporary file + rename), owned like `owner_of`
+pub fn write_owned(path: &std::path::Path, content: &[u8], owner_of: &std::path::Path) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let tmp = path.with_file_name(format!(".{name}.{}-{}.tmp-ui", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    if let Err(e) = std::fs::write(&tmp, content) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Ok(meta) = std::fs::metadata(owner_of) {
+        let _ = std::os::unix::fs::chown(&tmp, Some(meta.uid()), Some(meta.gid()));
+    }
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
 pub enum Op {
     Write(PathBuf, String),
     Delete(PathBuf),
@@ -91,54 +109,70 @@ impl Caddy {
 
     /// Files written here get the owner of the sites directory (the container
     /// runs as root to reach Caddy's admin socket)
-    fn write(&self, path: &PathBuf, content: &str) -> std::io::Result<()> {
-        let tmp = path.with_extension("tmp-ui");
-        std::fs::write(&tmp, content)?;
-        if let Ok(meta) = std::fs::metadata(&self.cfg.sites_dir) {
-            let _ = std::os::unix::fs::chown(&tmp, Some(meta.uid()), Some(meta.gid()));
-        }
-        std::fs::rename(&tmp, path)
+    fn write(&self, path: &std::path::Path, content: &[u8]) -> std::io::Result<()> {
+        write_owned(path, content, &self.cfg.sites_dir)
     }
 
-    fn restore(&self, saved: &[(PathBuf, Option<String>)]) {
+    /// Puts the saved files back; returns what could not be restored
+    fn restore(&self, saved: &[(PathBuf, Option<Vec<u8>>)]) -> String {
+        let mut errors = Vec::new();
         for (path, old) in saved.iter().rev() {
-            let _ = match old {
+            let done = match old {
                 Some(content) => self.write(path, content),
                 None => std::fs::remove_file(path).or_else(|e| {
                     if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }
                 }),
             };
+            if let Err(e) = done {
+                errors.push(format!("{} : {e}", path.display()));
+            }
+        }
+        if errors.is_empty() {
+            String::new()
+        } else {
+            format!("\n\nRestauration impossible :\n{}", errors.join("\n"))
         }
     }
 
     /// Applies the operations, checks the whole configuration and reloads Caddy
     pub async fn apply(&self, ops: Vec<Op>) -> Result<(), Failure> {
         let _guard = self.lock.lock().await;
-        let mut saved: Vec<(PathBuf, Option<String>)> = Vec::new();
+        let mut saved: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
         for op in &ops {
             let path = match op {
                 Op::Write(p, _) | Op::Delete(p) => p.clone(),
             };
             if !saved.iter().any(|(p, _)| *p == path) {
-                saved.push((path.clone(), std::fs::read_to_string(&path).ok()));
+                // Only a missing file may be "nothing to restore"
+                let old = match std::fs::read(&path) {
+                    Ok(b) => Some(b),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                    Err(e) => {
+                        return Err(Failure {
+                            message: "Lecture du fichier impossible : rien n'a été modifié".into(),
+                            detail: format!("{} : {e}", path.display()),
+                        })
+                    }
+                };
+                saved.push((path.clone(), old));
             }
         }
         for op in &ops {
             let done = match op {
-                Op::Write(p, content) => self.write(p, content),
+                Op::Write(p, content) => self.write(p, content.as_bytes()),
                 Op::Delete(p) => std::fs::remove_file(p),
             };
             if let Err(e) = done {
-                self.restore(&saved);
-                return Err(Failure { message: "Impossible d'écrire le fichier du site".into(), detail: e.to_string() });
+                let more = self.restore(&saved);
+                return Err(Failure { message: "Impossible d'écrire le fichier du site".into(), detail: format!("{e}{more}") });
             }
         }
         if let Err(detail) = self.run(&["validate"]).await {
-            self.restore(&saved);
-            return Err(Failure { message: "Caddy refuse la configuration : rien n'a été modifié".into(), detail });
+            let more = self.restore(&saved);
+            return Err(Failure { message: "Caddy refuse la configuration : rien n'a été modifié".into(), detail: detail + &more });
         }
         if let Err(detail) = self.run(&["reload"]).await {
-            self.restore(&saved);
+            let detail = detail + &self.restore(&saved);
             let back = self.run(&["reload"]).await.err();
             return Err(Failure {
                 message: "Caddy n'a pas pu recharger : anciens fichiers remis en place".into(),

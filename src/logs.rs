@@ -16,7 +16,40 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use tokio::sync::broadcast;
 
-const RECENT: usize = 600;
+/// Bounds against what Internet clients put in their requests
+const MAX_IPS: usize = 100_000;
+const MAX_HOSTS: usize = 2_000;
+const MAX_HOSTS_PER_IP: usize = 32;
+const MAX_LINE: usize = 64 * 1024;
+
+/// Cuts a string to `max` bytes on a character boundary
+fn cut(mut s: String, max: usize) -> String {
+    if s.len() > max {
+        let mut n = max;
+        while !s.is_char_boundary(n) {
+            n -= 1;
+        }
+        s.truncate(n);
+        s.push('…');
+    }
+    s
+}
+
+/// Host header without port, IPv6 literals kept whole
+pub fn host_name(h: &str) -> String {
+    let h = h.trim();
+    let name = if let Some(rest) = h.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        h.rsplit_once(':').filter(|(_, p)| p.chars().all(|c| c.is_ascii_digit())).map(|(n, _)| n).unwrap_or(h)
+    };
+    cut(name.to_lowercase(), 253)
+}
+
+/// Requests kept in memory for the feed (all sites)
+const RECENT: usize = 20_000;
+/// Sent to a page at once
+pub const RECENT_SENT: usize = 600;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Event {
@@ -71,6 +104,11 @@ struct Headers {
 
 /// local: private networks; tailscale: CGNAT range and Tailscale IPv6; else public
 pub fn kind(ip: &IpAddr) -> &'static str {
+    if let IpAddr::V6(v6) = ip {
+        if let Some(v4) = v6.to_ipv4_mapped() {
+            return kind(&IpAddr::V4(v4));
+        }
+    }
     match ip {
         IpAddr::V4(v4) => {
             let o = v4.octets();
@@ -170,19 +208,21 @@ impl Logs {
         if let Some(q) = path.find('?') {
             path.truncate(q);
         }
-        if path.len() > 300 {
-            let mut cut = 300;
-            while !path.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            path.truncate(cut);
-            path.push('…');
-        }
-        let host = r.host.split(':').next().unwrap_or("").to_lowercase();
-        let ua = r.headers.and_then(|h| h.ua).and_then(|v| v.into_iter().next()).unwrap_or_default();
+        let path = cut(path, 300);
+        let host = host_name(&r.host);
+        let ua = cut(r.headers.and_then(|h| h.ua).and_then(|v| v.into_iter().next()).unwrap_or_default(), 256);
+        let method = cut(r.method, 16);
         let kind = kind(&ip);
 
         let mut agg = self.agg.lock().unwrap();
+        if agg.ips.len() >= MAX_IPS && !agg.ips.contains_key(&ip_text) {
+            // Drop the tenth seen least recently
+            let mut lasts: Vec<f64> = agg.ips.values().map(|s| s.last).collect();
+            let k = MAX_IPS / 10;
+            let (_, limit, _) = lasts.select_nth_unstable_by(k, |a, b| a.total_cmp(b));
+            let limit = *limit;
+            agg.ips.retain(|_, s| s.last > limit);
+        }
         let stat = agg.ips.entry(ip_text.clone()).or_insert_with(|| {
             let mut s = IpStat { ip: ip_text.clone(), kind, first: l.ts, ..Default::default() };
             if kind == "public" {
@@ -202,14 +242,18 @@ impl Logs {
         }
         stat.count += 1;
         stat.last = stat.last.max(l.ts);
-        *stat.hosts.entry(host.clone()).or_default() += 1;
+        if stat.hosts.len() < MAX_HOSTS_PER_IP || stat.hosts.contains_key(&host) {
+            *stat.hosts.entry(host.clone()).or_default() += 1;
+        } else {
+            *stat.hosts.entry("…".into()).or_default() += 1;
+        }
         *stat.status.entry(status_class(l.status)).or_default() += 1;
         let ev = Event {
             ts: l.ts,
             ip: ip_text,
             kind,
             host: host.clone(),
-            method: r.method,
+            method,
             path,
             status: l.status,
             ms: (l.duration * 1000.0 * 10.0).round() / 10.0,
@@ -222,7 +266,7 @@ impl Logs {
             lon: stat.lon,
         };
 
-        if l.ts > now() - 86400.0 {
+        if l.ts > now() - 86400.0 && (agg.hosts.len() < MAX_HOSTS || agg.hosts.contains_key(&host)) {
             let minutes = agg.hosts.entry(host).or_default();
             let b = minutes.entry((l.ts / 60.0) as i64).or_default();
             b.total += 1;
@@ -255,11 +299,11 @@ impl Logs {
                 n += 1;
             }
         }
+        // Requests take the place found for their address
+        let agg = &mut *agg;
         for ev in agg.recent.iter_mut().filter(|e| e.kind == "public" && e.lat.is_none()) {
-            if let Ok(ip) = ev.ip.parse::<IpAddr>() {
-                if let Some(p) = self.geo.lookup(ip) {
-                    (ev.cc, ev.country, ev.city, ev.lat, ev.lon) = (p.cc, p.country, p.city, p.lat, p.lon);
-                }
+            if let Some(s) = agg.ips.get(&ev.ip) {
+                (ev.cc, ev.country, ev.city, ev.lat, ev.lon) = (s.cc.clone(), s.country.clone(), s.city.clone(), s.lat, s.lon);
             }
         }
         if n > 0 {
@@ -281,21 +325,58 @@ impl Logs {
     }
 
     fn read_all<R: Read>(&self, reader: R) {
-        let mut buf = String::new();
+        let mut buf = Vec::new();
         let mut r = BufReader::with_capacity(1 << 16, reader);
         loop {
             buf.clear();
-            match r.read_line(&mut buf) {
+            // A bad byte or an endless line skips that line only
+            match (&mut r).take(MAX_LINE as u64).read_until(b'\n', &mut buf) {
                 Ok(0) | Err(_) => break,
-                Ok(_) => self.handle(buf.trim_end(), false),
+                Ok(_) if buf.last() != Some(&b'\n') && buf.len() >= MAX_LINE => {
+                    let mut skip = Vec::new();
+                    let _ = r.read_until(b'\n', &mut skip);
+                }
+                Ok(_) => self.handle(String::from_utf8_lossy(&buf).trim_end(), false),
             }
+        }
+    }
+
+    /// Reads what the open file holds past `pos`, in bounded chunks
+    fn drain(&self, f: &mut File, pos: &mut u64, partial: &mut Vec<u8>, live: bool) {
+        if f.seek(SeekFrom::Start(*pos)).is_err() {
+            return;
+        }
+        let mut chunk = vec![0u8; 1 << 20];
+        loop {
+            let n = match f.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
+            *pos += n as u64;
+            partial.extend_from_slice(&chunk[..n]);
+            if let Some(end) = partial.iter().rposition(|b| *b == b'\n') {
+                for line in partial[..end].split(|b| *b == b'\n') {
+                    if line.len() <= MAX_LINE {
+                        self.handle(String::from_utf8_lossy(line).trim_end(), live);
+                    }
+                }
+                partial.drain(..=end);
+            }
+            if partial.len() > MAX_LINE {
+                partial.clear();
+            }
+        }
+        if partial.capacity() > 4 * MAX_LINE {
+            partial.shrink_to(MAX_LINE);
         }
     }
 
     /// Rotated files of the last days, oldest first
     fn backlog(&self) {
         let stem = self.cfg.log_file.trim_end_matches(".log");
-        let limit = SystemTime::now() - Duration::from_secs(self.cfg.backlog_days * 86400);
+        let limit = SystemTime::now()
+            .checked_sub(Duration::from_secs(self.cfg.backlog_days.saturating_mul(86400)))
+            .unwrap_or(SystemTime::UNIX_EPOCH);
         let mut files: Vec<(SystemTime, std::path::PathBuf)> = std::fs::read_dir(&self.cfg.log_dir)
             .into_iter()
             .flatten()
@@ -344,17 +425,7 @@ impl Logs {
                 }
             }
             if let Some(f) = file.as_mut() {
-                let mut chunk = Vec::new();
-                if f.seek(SeekFrom::Start(pos)).is_ok() && f.read_to_end(&mut chunk).is_ok() {
-                    pos += chunk.len() as u64;
-                    partial.extend_from_slice(&chunk);
-                    if let Some(end) = partial.iter().rposition(|b| *b == b'\n') {
-                        let complete: Vec<u8> = partial.drain(..=end).collect();
-                        for line in String::from_utf8_lossy(&complete).lines() {
-                            self.handle(line, !first);
-                        }
-                    }
-                }
+                self.drain(f, &mut pos, &mut partial, !first);
                 if first {
                     first = false;
                     self.loading.store(false, Ordering::Relaxed);
@@ -363,10 +434,16 @@ impl Logs {
                 }
                 // Rotation: the path now names another file (the end of the old
                 // one was read above), or the file was truncated
-                match std::fs::metadata(&path) {
-                    Ok(m) if m.ino() != ino || m.len() < pos => file = None,
-                    Err(_) => file = None,
-                    _ => {}
+                let rotated = match std::fs::metadata(&path) {
+                    Ok(m) => m.ino() != ino || m.len() < pos,
+                    Err(_) => true,
+                };
+                if rotated {
+                    // Lines written to the old file just before the rotation
+                    if let Some(f) = file.as_mut() {
+                        self.drain(f, &mut pos, &mut partial, true);
+                    }
+                    file = None;
                 }
             } else if first {
                 first = false;
@@ -396,6 +473,15 @@ mod tests {
         assert_eq!(k("fd7a:115c:a1e0::1"), "tailscale");
         assert_eq!(k("fd00::1"), "local");
         assert_eq!(k("2001:db8::1"), "public");
+    }
+
+    #[test]
+    fn hosts() {
+        assert_eq!(host_name("Example.COM:443"), "example.com");
+        assert_eq!(host_name("[2001:db8::1]:443"), "2001:db8::1");
+        assert_eq!(host_name("a.example.com"), "a.example.com");
+        assert_eq!(kind(&"::ffff:192.168.1.5".parse().unwrap()), "local");
+        assert_eq!(cut("é".repeat(10), 5), "éé…");
     }
 
     #[test]
