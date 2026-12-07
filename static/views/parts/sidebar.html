@@ -1,0 +1,44 @@
+<aside class="w-60 shrink-0 border-r border-neutral-800 bg-neutral-900/60 flex flex-col min-h-0">
+  <div class="px-4 pt-4 pb-3 flex items-center gap-2">
+    <a href="/sites" class="flex items-center gap-2 hover:opacity-80" title="Accueil">
+      <svg viewBox="0 0 32 32" class="w-6 h-6"><circle cx="16" cy="16" r="14" fill="#10b981"/><path d="M10 16h12M16 10v12" stroke="#052e16" stroke-width="3" stroke-linecap="round"/></svg>
+      <span class="font-semibold tracking-tight">Caddy</span>
+    </a>
+    <button class="ml-auto flex items-center gap-1.5 text-[11px] text-neutral-500" :title="conn === 'closed' ? 'Cliquer pour recharger la page' : 'Flux en direct du journal d\'accès'" @click="conn === 'closed' && location.reload()">
+      <span class="w-2 h-2 rounded-full" :class="{ on: 'bg-emerald-500 animate-pulse', retry: 'bg-amber-500', closed: 'bg-rose-500', off: 'bg-neutral-600' }[conn]"></span>
+      <span x-text="{ on: 'en direct', retry: 'reconnexion…', closed: 'déconnecté', off: 'hors ligne' }[conn]"></span>
+    </button>
+  </div>
+  <div class="px-3 space-y-2">
+    <button @click="openEditor(null)" class="w-full flex items-center gap-2 px-3 py-2 rounded-md border border-emerald-700/60 bg-emerald-950/40 text-emerald-400 text-sm hover:bg-emerald-900/40">
+      <svg viewBox="0 0 20 20" class="w-4 h-4" fill="currentColor"><path d="M10 4a1 1 0 0 1 1 1v4h4a1 1 0 1 1 0 2h-4v4a1 1 0 1 1-2 0v-4H5a1 1 0 1 1 0-2h4V5a1 1 0 0 1 1-1z"/></svg>
+      Nouveau site
+    </button>
+    <input x-model.debounce.150ms="search" type="search" placeholder="Rechercher un site…" class="w-full px-3 py-1.5 rounded-md bg-neutral-950 border border-neutral-800 text-sm placeholder-neutral-500 focus:outline-none focus:border-neutral-600">
+  </div>
+  <nav class="mt-4">
+    <div class="px-4 mb-1 text-[11px] font-medium tracking-wider text-neutral-500 uppercase">Outils</div>
+    <template x-for="v in NAV" :key="v.id">
+      <a :href="v.path" class="flex items-center gap-3 px-4 py-2 text-sm text-neutral-300 hover:bg-neutral-800/60" :class="view === v.id && 'bg-neutral-800 text-white'">
+        <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2"><path :d="v.icon"/></svg>
+        <span x-text="v.label"></span>
+      </a>
+    </template>
+  </nav>
+  <div class="mt-4 px-4 mb-1 flex items-center text-[11px] font-medium tracking-wider text-neutral-500 uppercase">
+    Sites <span class="ml-auto normal-case tracking-normal text-neutral-600" title="Requêtes de la dernière heure">1 h</span>
+  </div>
+  <div class="flex-1 min-h-0 overflow-y-auto pb-3">
+    <template x-for="s in sideSites" :key="s.name">
+      <button @click="openLogs(s)" :title="'Requêtes de ' + (s.hosts[0] || s.name)" class="w-full flex items-center gap-2.5 px-4 py-1.5 text-left text-sm hover:bg-neutral-800/60" :class="!s.enabled && 'opacity-40'">
+        <span class="w-6 h-6 shrink-0 rounded-full grid place-items-center text-[11px] font-semibold text-white" :style="{ background: avatarColor(s.name) }" x-text="initial(s)"></span>
+        <span class="truncate" x-text="shortHost(s.hosts[0] || s.name)"></span>
+        <span x-show="traffic[s.name]?.hour" class="ml-auto text-[10px] px-1.5 rounded-full" :class="traffic[s.name]?.blocked ? 'bg-rose-900/60 text-rose-300' : 'bg-neutral-800 text-neutral-400'" x-text="num(traffic[s.name]?.hour)"></span>
+      </button>
+    </template>
+  </div>
+  <div class="px-4 py-2 border-t border-neutral-800 text-[10px] text-neutral-600 flex">
+    <a href="https://db-ip.com" target="_blank" rel="noopener" class="hover:text-neutral-400">IP Geolocation by DB-IP</a>
+    <span class="ml-auto" x-text="info && 'v' + info.version"></span>
+  </div>
+</aside>

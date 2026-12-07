@@ -1,0 +1,26 @@
+<section class="flex flex-col flex-1 min-h-0">
+  <header class="h-14 shrink-0 px-6 flex items-center gap-3 border-b border-neutral-800">
+    <h1 class="text-lg font-semibold">Carte des clients</h1>
+  </header>
+  <div class="px-6 py-2 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-neutral-900 text-[12px] text-neutral-400">
+    <span x-text="mapInfo.count"></span>
+    <div class="ml-auto flex flex-wrap items-center gap-3">
+      <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-full bg-cyan-400"></i>&lt;1 h</span>
+      <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-full bg-blue-500"></i>&lt;1 j</span>
+      <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-full bg-amber-500"></i>&lt;3 j</span>
+      <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-full bg-neutral-500"></i>plus ancien</span>
+      <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-full border-2 border-emerald-400 bg-emerald-900"></i>serveur</span>
+      <span class="text-neutral-500 ml-2">Depuis</span>
+      <div class="flex items-center gap-1">
+        <template x-for="[l, v] in SINCE" :key="v">
+          <button @click="mapSince(v)" class="px-2 py-0.5 rounded text-[11px] uppercase" :class="mapInfo.since === v ? 'bg-emerald-900/70 text-emerald-300' : 'text-neutral-400 hover:bg-neutral-800'" x-text="l"></button>
+        </template>
+      </div>
+      <label class="flex items-center gap-1.5 ml-2"><input type="checkbox" x-model="mapInfo.anim"> Visualiser les requêtes</label>
+    </div>
+  </div>
+  <div class="relative flex-1 min-h-0">
+    <div x-mount="map" class="absolute inset-0"></div>
+    <div x-show="info && !info.geo" class="absolute top-3 left-14 z-[500] px-3 py-2 rounded-md bg-amber-950/90 border border-amber-800 text-amber-200 text-xs">Base de géolocalisation en cours de téléchargement : les adresses publiques apparaîtront ensuite.</div>
+  </div>
+</section>

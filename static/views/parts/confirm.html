@@ -1,0 +1,12 @@
+<div x-show="confirm" x-transition.opacity class="fixed inset-0 z-[1050] bg-black/70 backdrop-blur-sm py-10 px-4" @mousedown.self="confirm?.busy || (confirm = null)" @keydown.escape.window="confirm?.busy || (confirm = null)">
+  <template x-if="confirm">
+    <div class="mx-auto max-w-lg rounded-xl border border-neutral-800 bg-neutral-900 shadow-2xl p-6">
+      <h2 class="text-lg font-semibold" x-text="confirm.title"></h2>
+      <p class="mt-2 text-sm text-neutral-400" x-text="confirm.text"></p>
+      <div class="mt-6 flex justify-end gap-2">
+        <button @click="confirm = null" class="btn">Annuler</button>
+        <button @click="runConfirm()" :disabled="confirm.busy" class="disabled:opacity-50 px-3 py-1.5 rounded-md bg-rose-600 text-sm text-white hover:bg-rose-500" x-text="confirm.ok"></button>
+      </div>
+    </div>
+  </template>
+</div>

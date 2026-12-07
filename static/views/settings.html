@@ -1,0 +1,110 @@
+<section class="flex flex-col flex-1 min-h-0">
+  <header class="h-14 shrink-0 px-6 flex items-center gap-3 border-b border-neutral-800">
+    <h1 class="text-lg font-semibold">Réglages</h1>
+    <span class="text-sm text-neutral-500" x-text="settings && 'enregistrés dans ' + settings.file"></span>
+  </header>
+  <div class="flex-1 min-h-0 overflow-y-auto px-6 py-6 space-y-8 max-w-5xl" x-show="settings">
+    <div x-show="settings && !settings.snippets_file" class="rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200">
+      Aucun fichier de snippets à côté du Caddyfile : créez par exemple <code>snippets.caddy</code> et ajoutez <code>import snippets.caddy</code> au Caddyfile pour pouvoir en ajouter depuis cette page.
+    </div>
+
+    <section>
+      <h2 class="text-sm font-semibold text-neutral-200">Ce que le formulaire ajoute aux sites</h2>
+      <p class="text-xs text-neutral-400 mt-1 max-w-3xl">Un site créé avec le formulaire est un fichier qui importe vos snippets. Choisissez ici quel snippet correspond à chaque option. Avec « (aucun) », l'option n'apparaît pas dans le formulaire.</p>
+      <div class="mt-3 grid gap-6 xl:grid-cols-[1fr_24rem]">
+        <div class="divide-y divide-neutral-800 border-y border-neutral-800">
+          <template x-for="r in ROLES" :key="r.key">
+            <div class="py-3 grid grid-cols-[15rem_1fr] gap-4">
+              <div>
+                <div class="text-sm text-neutral-100" x-text="r.title"></div>
+                <div class="mt-0.5 text-[11px] text-emerald-400/80" x-text="r.when"></div>
+              </div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-3 flex-wrap">
+                  <select x-model="set.roles[r.key]" x-effect="snippetNames; $nextTick(() => $el.value = set.roles[r.key] ?? '')" class="inp w-56">
+                    <option value="">(aucun)</option>
+                    <template x-for="n in snippetNames" :key="n"><option :value="n" x-text="n" :selected="set.roles[r.key] === n"></option></template>
+                  </select>
+                  <code x-show="set.roles[r.key]" class="text-xs text-neutral-300" x-text="roleLine(r, set.roles[r.key])"></code>
+                  <span x-show="set.roles[r.key] && !snippetNames.includes(set.roles[r.key])" class="text-xs text-amber-400">⚠ snippet introuvable</span>
+                  <span x-show="!set.roles[r.key]" class="text-xs text-neutral-500" x-text="r.none"></span>
+                </div>
+                <p class="mt-1.5 text-xs text-neutral-500" x-text="r.help"></p>
+                <details x-show="snippetBody(set.roles[r.key])" class="mt-1.5 text-xs">
+                  <summary class="cursor-pointer text-neutral-500 hover:text-neutral-300" x-text="'Contenu de ' + set.roles[r.key]"></summary>
+                  <pre class="mt-1 rounded bg-neutral-950 border border-neutral-800 p-2 font-mono text-[11px] text-neutral-400 overflow-x-auto" x-text="snippetBody(set.roles[r.key])"></pre>
+                </details>
+              </div>
+            </div>
+          </template>
+        </div>
+        <div>
+          <div class="text-xs text-neutral-500 mb-1.5">Exemple : un site avec toutes les options cochées</div>
+          <pre class="rounded-lg bg-neutral-950 border border-neutral-800 p-3 font-mono text-[11px] leading-5 overflow-x-auto"><template x-for="(l, i) in roleExample()" :key="i"><div class="flex gap-4 justify-between"><span class="text-neutral-200 whitespace-pre" x-text="l[0]"></span><span class="text-emerald-400/70" x-text="l[1]"></span></div></template></pre>
+        </div>
+      </div>
+      <div class="mt-3 flex justify-end"><button @click="saveRoles()" class="btn-ok">Enregistrer</button></div>
+    </section>
+
+    <section>
+      <h2 class="text-sm font-semibold text-neutral-200">Qui peut accéder au site</h2>
+      <p class="text-xs text-neutral-500 mt-1">Les choix proposés dans le formulaire, en plus d'« Internet ». Chacun est un snippet qui ferme la connexion des adresses non autorisées.</p>
+      <div class="mt-3 space-y-3">
+        <p x-show="!set.access.length" class="text-sm text-neutral-500">Aucune restriction : tous les sites sont joignables par tout le monde.</p>
+        <template x-for="a in set.access" :key="a.snippet">
+          <div class="rounded-lg border border-neutral-800 p-4 space-y-3">
+            <div class="flex items-center gap-3 flex-wrap">
+              <input x-model="a.label" class="inp w-56" placeholder="Libellé">
+              <code class="text-xs text-neutral-400" x-text="'import ' + a.snippet"></code>
+              <span class="text-[11px]" :class="used(a.snippet).length ? 'text-neutral-500' : 'text-neutral-600'" x-text="usedText(a.snippet)"></span>
+              <span class="flex-1"></span>
+              <button @click="removeAccess(a)" class="btn-del">Retirer</button>
+              <button @click="saveAccess(a)" class="btn-ok">Enregistrer</button>
+            </div>
+            <label x-show="a.editable" class="block"><span class="text-xs text-neutral-400">Adresses autorisées, une par ligne <span class="text-neutral-600">(IP, plage CIDR ou private_ranges ; les autres voient la connexion fermée)</span></span>
+              <textarea x-model="a.ranges" class="mt-1 w-full h-24 inp font-mono text-[12px]"></textarea></label>
+            <p x-show="!a.editable" class="text-xs text-neutral-500">Ce snippet ne contient pas qu'une liste d'adresses : modifiez-le dans la section Snippets ci-dessous. Seul le libellé est modifiable ici.</p>
+          </div>
+        </template>
+      </div>
+      <div class="mt-3 rounded-lg border border-dashed border-neutral-700 p-4 space-y-3">
+        <div class="text-sm">Ajouter une restriction</div>
+        <div class="flex gap-3 flex-wrap">
+          <input x-model="set.newAccess.name" class="inp w-48 font-mono" placeholder="nom (ex. lan)">
+          <input x-model="set.newAccess.label" class="inp w-56" placeholder="libellé (ex. Réseau local)">
+        </div>
+        <textarea x-model="set.newAccess.ranges" class="w-full h-20 inp font-mono text-[12px]" placeholder="private_ranges&#10;203.0.113.0/24"></textarea>
+        <p class="text-[11px] text-neutral-500">Si le snippet existe déjà et ne contient pas que des adresses, il est seulement ajouté à la liste.</p>
+        <div class="flex justify-end"><button @click="addAccess()" class="btn-ok" :disabled="!set.newAccess.name.trim()">Ajouter</button></div>
+      </div>
+    </section>
+
+    <section>
+      <h2 class="text-sm font-semibold text-neutral-200">Snippets</h2>
+      <p class="text-xs text-neutral-500 mt-1">Les blocs <code>(nom) { … }</code> du Caddyfile et des fichiers <code>*.caddy</code> voisins. Chaque modification est validée par Caddy puis appliquée, ou annulée.</p>
+      <div class="mt-3 space-y-2">
+        <template x-for="x in set.snippets" :key="x.name">
+          <details class="rounded-lg border border-neutral-800">
+            <summary class="px-4 py-2.5 cursor-pointer flex items-center gap-3">
+              <code class="text-sm text-neutral-100" x-text="x.name"></code>
+              <span class="text-[11px] text-neutral-500" x-text="x.file + (x.args ? ' · ' + x.args + ' argument' + (x.args > 1 ? 's' : '') : '')"></span>
+              <span class="text-[11px]" :class="used(x.name).length ? 'text-neutral-500' : 'text-neutral-600'" x-text="usedText(x.name)"></span>
+            </summary>
+            <div class="px-4 pb-4 space-y-2">
+              <textarea x-model="x.body" @keydown.tab.prevent="insertTab($event)" spellcheck="false" class="code w-full h-56 inp font-mono text-[12px] leading-relaxed"></textarea>
+              <div class="flex justify-end gap-2"><button @click="deleteSnippet(x)" class="btn-del">Supprimer</button><button @click="saveSnippet(x)" class="btn-ok">Enregistrer</button></div>
+            </div>
+          </details>
+        </template>
+      </div>
+      <details x-show="settings?.snippets_file" class="mt-3 rounded-lg border border-dashed border-neutral-700">
+        <summary class="px-4 py-2.5 cursor-pointer text-sm">Nouveau snippet <span class="text-[11px] text-neutral-500" x-text="'dans ' + settings?.snippets_file"></span></summary>
+        <div class="px-4 pb-4 space-y-2">
+          <input x-model="set.newSnip.name" @input="newSnipName()" class="inp w-48 font-mono" placeholder="nom">
+          <textarea x-model="set.newSnip.text" @input="set.newSnip.auto = false" @keydown.tab.prevent="insertTab($event)" spellcheck="false" class="code w-full h-40 inp font-mono text-[12px]" placeholder="(nom) {&#10;&#9;…&#10;}"></textarea>
+          <div class="flex justify-end"><button @click="createSnippet()" class="btn-ok" :disabled="!set.newSnip.name.trim()">Créer</button></div>
+        </div>
+      </details>
+    </section>
+  </div>
+</section>

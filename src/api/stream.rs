@@ -1,0 +1,72 @@
+//! The page's only stream (Server-Sent Events) and the worker that feeds
+//! it with what changes outside requests.
+
+use super::Shared;
+use super::traffic::{host_stats, recent_events};
+use crate::app::{ApiResult, App};
+use axum::extract::State;
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::Json;
+use serde_json::{json, Value};
+use std::convert::Infallible;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::{Stream, StreamExt};
+
+
+pub fn info_value(app: &App) -> Value {
+    json!({
+        "base_domain": app.cfg.base_domain,
+        "home": app.cfg.home,
+        "snippets": app.snippets(),
+        "geo": app.geo.ready(),
+        "loading": app.logs.loading.load(Ordering::Relaxed),
+        "backlog_days": app.cfg.backlog_days,
+        "version": env!("CARGO_PKG_VERSION"),
+    })
+}
+
+pub async fn info(State(app): Shared) -> ApiResult {
+    Ok(Json(info_value(&app)))
+}
+
+/// First `hello` (settings, last requests, sites, statistics), then each
+/// request as it is logged and the named events (site list when it changes,
+/// statistics every minute…)
+pub async fn events(State(app): Shared) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    // Subscribed before the state is read: nothing falls between the two
+    let requests = BroadcastStream::new(app.logs.tx.subscribe())
+        .filter_map(|m| m.ok().map(|json| Ok(Event::default().data(json.as_str()))));
+    let named = BroadcastStream::new(app.ui.subscribe())
+        .filter_map(|m| m.ok().map(|(name, json)| Ok(Event::default().event(name).data(json.as_str()))));
+    let hello = json!({
+        "info": info_value(&app),
+        "recent": recent_events(&app, &[]),
+        "sites": app.sites_value().ok(),
+        "stats": host_stats(&app),
+    });
+    let first = tokio_stream::once(Ok(Event::default().event("hello").data(hello.to_string())));
+    Sse::new(first.chain(requests.merge(named))).keep_alive(KeepAlive::default())
+}
+
+/// Every minute: statistics while a page is open, and the site list when
+/// the files were changed by hand
+pub fn spawn_ticker(app: Arc<App>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        tick.tick().await;
+        loop {
+            tick.tick().await;
+            if app.ui.receiver_count() == 0 {
+                continue;
+            }
+            // A change is being applied: files may be about to be put back,
+            // and the change sends the site list itself when done
+            let Ok(_idle) = app.edit.try_lock() else { continue };
+            app.push("stats", &json!({ "stats": host_stats(&app), "info": info_value(&app) }));
+            app.notify_sites();
+        }
+    });
+}

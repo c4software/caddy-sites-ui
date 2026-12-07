@@ -1,0 +1,199 @@
+// Page state shared by every view: start, live stream, navigation, toasts,
+// confirmation dialog and display helpers.
+
+import { api } from '../lib/api.js';
+import { CLASSES, blocked, clock, hostKey, num, size, statusClass, where } from '../lib/format.js';
+import { MAX_EVENTS, live, nextId } from '../lib/live.js';
+import { geomap } from '../views/geomap.js';
+import { graph } from '../views/graph.js';
+
+/** Menu entries: view id, path, label, icon */
+export const NAV = [
+  { id: 'sites', path: '/sites', label: 'Sites', icon: 'M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01' },
+  { id: 'flux', path: '/flux', label: 'Flux des requêtes', icon: 'M4 6h16M4 12h16M4 18h10' },
+  { id: 'carte', path: '/carte', label: 'Carte', icon: 'M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14' },
+  { id: 'visu', path: '/visualiseur', label: 'Visualiseur', icon: 'M12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM5 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM19 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM6 17a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM18 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM10 10.5 6.5 7.5M14 10.5l3.5-3M10.3 13.8 7.3 17.5M14 13.5l2.8 3' },
+  { id: 'reglages', path: '/reglages', label: 'Réglages', icon: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M14 6a2 2 0 1 0 4 0 2 2 0 0 0-4 0M8 12a2 2 0 1 0 4 0 2 2 0 0 0-4 0M16 18a2 2 0 1 0 4 0 2 2 0 0 0-4 0' },
+];
+
+/** Older links (#flux…) still lead to the right page */
+const LEGACY_HASH = { '#sites': '/sites', '#flux': '/flux', '#carte': '/carte', '#visu': '/visualiseur', '#reglages': '/reglages' };
+
+export const FEED_MAX = 400;
+
+export const navigate = (path) => window.PineconeRouter.navigate(path);
+
+export const core = () => ({
+  NAV,
+  CLASSES,
+  fatal: '',
+  conn: 'off',
+  /** Id of the current view (NAV), set on every navigation */
+  view: '',
+  info: null,
+  /** Resolved once /api/info is read: views that need it wait for it */
+  ready: null,
+  toasts: [],
+  confirm: null,
+
+  init() {
+    geomap.ui = this;
+    graph.ui = this;
+    this.ready = this.start();
+    this.$watch('feed.q', () => this.feedRefresh());
+  },
+
+  async start() {
+    try {
+      this.info = await api('GET', '/api/info');
+    } catch (e) {
+      this.fatal = `Serveur injoignable : ${e.message}`;
+      throw e;
+    }
+    // Everything else comes from the stream: last requests, sites, statistics
+    this.connect();
+    // The settings view loads them itself
+    if (location.pathname !== '/reglages') this.loadSettings().catch(() => {});
+    setInterval(() => this.flush(), 300);
+    setInterval(() => {
+      if (live.dirty) this.computeTraffic();
+      this.rate();
+      this.vis.nodes = graph.nodes.size;
+      this.vis.links = graph.links.size;
+    }, 2000);
+  },
+
+  /** Global route handler: which view is shown, and what it loads */
+  onRoute(ctx) {
+    const legacy = LEGACY_HASH[location.hash];
+    // Navigating from a handler replaces the route, without a history entry
+    if (legacy) return navigate(legacy);
+    const first = `/${ctx.path.split('/')[1] || ''}`;
+    this.view = NAV.find((n) => n.path === first)?.id || '';
+  },
+
+  toast(msg, err) {
+    const id = nextId();
+    this.toasts.push({ id, msg, err: !!err, detail: err ? [err.message !== msg ? err.message : '', err.detail].filter(Boolean).join('\n') : '' });
+    setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), err ? 9000 : 3500);
+  },
+
+  async runConfirm() {
+    const c = this.confirm;
+    if (!c || c.busy) return;
+    c.busy = true;
+    try {
+      await c.action();
+      if (this.confirm === c) this.confirm = null;
+    } catch (e) {
+      this.toast(e.message, e);
+    } finally {
+      c.busy = false;
+    }
+  },
+
+  // -------------------------------------------------------------- live stream
+
+  connect() {
+    const es = new EventSource('/api/events');
+    es.onopen = () => (this.conn = 'on');
+    es.onerror = () => {
+      // Closed (expired session, not an event stream): the browser stops trying
+      if (es.readyState === EventSource.CLOSED) {
+        this.conn = 'closed';
+        setTimeout(() => this.connect(), 15000);
+      } else this.conn = 'retry';
+    };
+    es.onmessage = (m) => {
+      try { this.addEvents([JSON.parse(m.data)], true); } catch { /* line ignored */ }
+    };
+    const on = (name, fn) => es.addEventListener(name, (m) => {
+      try { fn(JSON.parse(m.data)); } catch (e) { console.error(name, e); }
+    });
+    // On every (re)connection: the whole state, replacing the previous one
+    on('hello', (d) => {
+      Object.assign(this.info, d.info);
+      live.events = [];
+      live.pending = [];
+      this.addEvents(d.recent, false);
+      this.stats = d.stats;
+      live.counts = new Map();
+      if (d.sites) this.applySites(d.sites);
+      else this.computeTraffic();
+      if (this.view === 'flux') this.feedEnter();
+      if (graph.canvas) graph.rebuild();
+      if (geomap.map) geomap.load();
+    });
+    on('sites', (d) => this.applySites(d));
+    on('stats', (d) => {
+      Object.assign(this.info, d.info);
+      this.stats = d.stats;
+      live.counts = new Map();
+      this.computeTraffic();
+    });
+  },
+
+  addEvents(list, fresh) {
+    for (const ev of list) {
+      ev._id = nextId();
+      live.events.push(ev);
+      if (!fresh) continue;
+      live.times.push(ev.ts);
+      const h = hostKey(ev.host);
+      if (live.known.has(h)) {
+        const c = live.counts.get(h) || { total: 0, blocked: 0, errors: 0 };
+        c.total++;
+        if (blocked(ev.status)) c.blocked++;
+        if (ev.status >= 500) c.errors++;
+        live.counts.set(h, c);
+        live.dirty = true;
+      }
+      live.pending.push(ev);
+      geomap.add(ev);
+      graph.add(ev);
+    }
+    if (live.events.length > MAX_EVENTS) live.events.splice(0, live.events.length - MAX_EVENTS);
+    if (live.pending.length > FEED_MAX) live.pending.splice(0, live.pending.length - FEED_MAX);
+  },
+
+  /** Adds the requests received to the feed and the visualizer, in batches */
+  flush() {
+    const fresh = live.pending;
+    live.pending = [];
+    if (!fresh.length) return;
+    if (this.view === 'flux') this.feedAdd(fresh);
+    if (this.view === 'visu' && this.vis.feed) {
+      const shown = fresh.filter((e) => !this.vis.nolocal || e.kind === 'public');
+      if (shown.length) this.vis.packets = [...shown.slice(-30).reverse(), ...this.vis.packets].slice(0, 120);
+    }
+  },
+
+  rate() {
+    const t = Date.now() / 1000;
+    live.times = live.times.filter((x) => x > t - 60);
+    this.feed.rate = live.times.length;
+  },
+
+  // -------------------------------------------------------------- display helpers
+
+  num,
+  clock,
+  size,
+  where,
+  cls(ev) { return CLASSES[statusClass(ev.status)]; },
+
+  shortHost(h) {
+    const base = this.info?.base_domain;
+    h = String(h ?? '').replace(/^https?:\/\//, '');
+    return base && h.endsWith(`.${base}`) ? h.slice(0, -base.length - 1) : h;
+  },
+
+  /** Tab inserts a tab in code fields */
+  insertTab(ev) {
+    const t = ev.target;
+    const [a, b] = [t.selectionStart, t.selectionEnd];
+    t.value = t.value.slice(0, a) + '\t' + t.value.slice(b);
+    t.selectionStart = t.selectionEnd = a + 1;
+    t.dispatchEvent(new Event('input'));
+  },
+});

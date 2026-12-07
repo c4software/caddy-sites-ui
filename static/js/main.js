@@ -1,0 +1,25 @@
+// Entry point: one Alpine component for the page, made of one part per domain,
+// and the routes of the views (Pinecone Router, real paths).
+//
+// Loaded as a module before Pinecone Router and Alpine (deferred scripts run
+// in order), so that alpine:init is listened to in time.
+
+import { compose, includeDirective, mountDirective, preload } from './lib/alpine.js';
+import { core } from './state/core.js';
+import { editor } from './state/editor.js';
+import { feed } from './state/feed.js';
+import { settings } from './state/settings.js';
+import { sites } from './state/sites.js';
+import { visual } from './state/visual.js';
+import { geomap } from './views/geomap.js';
+import { graph } from './views/graph.js';
+
+// Parts of every page and of list rows: fetched at once, before Alpine starts
+preload(['sidebar', 'editor', 'confirm', 'toasts', 'site-traffic', 'site-actions'].map((p) => `/views/parts/${p}.html`));
+
+document.addEventListener('alpine:init', () => {
+  const Alpine = window.Alpine;
+  includeDirective(Alpine);
+  mountDirective(Alpine, { map: geomap, graph });
+  Alpine.data('ui', () => compose(core(), sites(), feed(), visual(), editor(), settings()));
+});

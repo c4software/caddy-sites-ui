@@ -1,0 +1,99 @@
+<div x-show="ed" x-transition.opacity class="fixed inset-0 z-[1000] bg-black/70 backdrop-blur-sm overflow-y-auto py-10 px-4" @mousedown.self="closeEditor()" @keydown.escape.window="closeEditor()">
+  <template x-if="ed">
+    <div class="mx-auto w-full max-w-5xl rounded-xl border border-neutral-800 bg-neutral-900 shadow-2xl">
+      <div class="flex items-center gap-3 px-6 py-4 border-b border-neutral-800">
+        <h2 class="text-lg font-semibold truncate" x-text="ed.site ? 'Modifier ' + (ed.site.hosts[0] || ed.site.name) : 'Nouveau site'"></h2>
+        <div class="ml-auto flex rounded-md border border-neutral-700 overflow-hidden text-xs">
+          <button @click="editorMode('form')" class="px-3 py-1.5" :class="ed.mode === 'form' ? 'bg-neutral-200 text-neutral-900' : 'text-neutral-400 hover:bg-neutral-800'">Formulaire</button>
+          <button @click="editorMode('text')" class="px-3 py-1.5" :class="ed.mode === 'text' ? 'bg-neutral-200 text-neutral-900' : 'text-neutral-400 hover:bg-neutral-800'">Texte (Caddyfile)</button>
+        </div>
+        <button @click="closeEditor()" class="p-1 text-neutral-500 hover:text-white" title="Fermer">✕</button>
+      </div>
+
+      <div :class="ed.mode === 'form' && 'grid grid-cols-1 lg:grid-cols-[1fr_380px]'">
+        <div class="p-6 space-y-4" :class="ed.mode === 'form' && 'border-r border-neutral-800'">
+          <div x-show="ed.site" class="text-xs text-neutral-500">Fichier <code class="text-neutral-300" x-text="ed.site && 'sites/' + ed.site.name + (ed.site.enabled ? '.caddy' : '.caddy.off')"></code></div>
+          <label x-show="!ed.site" class="block"><span class="text-xs text-neutral-400">Nom du fichier</span>
+            <div class="mt-1 flex items-center rounded-md border border-neutral-700 bg-neutral-950 focus-within:border-neutral-500">
+              <input x-model="ed.name" @input="ed.nameTouched = true; nameToHost(); previewSoon()" class="flex-1 bg-transparent px-3 py-2 text-sm focus:outline-none" placeholder="mon-service" autocomplete="off">
+              <span class="pr-3 text-sm text-neutral-500">.caddy</span></div></label>
+
+          <!-- Text mode -->
+          <template x-if="ed.mode === 'text'">
+            <div class="space-y-4">
+              <div x-show="ed.site && !ed.site.spec" class="rounded-md border border-violet-900 bg-violet-950/40 px-4 py-3 text-sm text-violet-200">
+                Ce site utilise des directives que le formulaire ne gère pas (plusieurs blocs, <code>handle</code>, règles propres…) : il se modifie en texte.
+                <span x-show="bricks().length">Briques disponibles : <template x-for="b in bricks()" :key="b"><code class="mr-1" x-text="'import ' + b"></code></template></span>
+              </div>
+              <textarea x-model="ed.raw" @keydown.tab.prevent="insertTab($event)" spellcheck="false" class="code w-full h-[28rem] rounded-md border border-neutral-700 bg-neutral-950 p-4 font-mono text-[13px] leading-relaxed focus:outline-none focus:border-neutral-500"></textarea>
+            </div>
+          </template>
+
+          <!-- Form mode -->
+          <template x-if="ed.mode === 'form'">
+            <div class="space-y-4" @input.debounce.100ms="previewSoon()" @change="previewSoon()">
+              <label class="block"><span class="text-xs text-neutral-400">Domaines <span class="text-neutral-600">(séparés par des virgules)</span></span>
+                <input x-model="ed.hosts" @input="ed.hostTouched = true; hostToName()" class="mt-1 w-full inp py-2" :placeholder="'app.' + (info?.base_domain || 'example.com')" autocomplete="off"></label>
+              <label class="block"><span class="text-xs text-neutral-400">Cible <span class="text-neutral-600">(conteneur:port, IP:port ou https://hôte:port)</span></span>
+                <input x-model="ed.spec.upstream" class="mt-1 w-full inp py-2 font-mono" placeholder="mon-conteneur:8080" autocomplete="off"></label>
+              <label class="block"><span class="text-xs text-neutral-400">Description <span class="text-neutral-600">(commentaire en tête du fichier)</span></span>
+                <input x-model="ed.spec.description" class="mt-1 w-full inp py-2"></label>
+              <div>
+                <span class="text-xs text-neutral-400">Qui peut accéder au site</span>
+                <div class="mt-1 grid grid-cols-1 gap-2" :style="{ gridTemplateColumns: 'repeat(' + accessOptions().length + ', minmax(0, 1fr))' }">
+                  <template x-for="o in accessOptions()" :key="o.value">
+                    <label class="flex items-start gap-2 rounded-md border px-3 py-2 cursor-pointer" :class="ed.spec.access === o.value ? 'border-emerald-600 bg-emerald-950/30' : 'border-neutral-700'">
+                      <input type="radio" :value="o.value" x-model="ed.spec.access" class="mt-1">
+                      <span><span class="text-sm" x-text="o.label"></span><span class="block text-[11px] text-neutral-500" x-text="o.help"></span></span>
+                    </label>
+                  </template>
+                </div>
+              </div>
+              <div class="divide-y divide-neutral-800 border-y border-neutral-800">
+                <label x-show="info.snippets.sso" class="flex items-start gap-3 py-2.5 cursor-pointer">
+                  <span class="switch mt-0.5"><input type="checkbox" x-model="ed.spec.sso"><span></span></span>
+                  <span class="flex-1"><span class="text-sm text-neutral-100">Connexion obligatoire (SSO)</span><span class="block text-xs text-neutral-500">Demande une connexion avant d'afficher le site (<code x-text="'import ' + info.snippets.sso"></code>)</span></span>
+                </label>
+                <div x-show="info.snippets.public" class="py-2.5">
+                  <label class="flex items-start gap-3 cursor-pointer">
+                    <span class="switch mt-0.5"><input type="checkbox" x-model="ed.protectOn"><span></span></span>
+                    <span class="flex-1"><span class="text-sm text-neutral-100">Protection Internet</span>
+                      <span class="block text-xs text-neutral-500">Protections des sites exposés, avec une limite de requêtes par IP (<code x-text="'import ' + info.snippets.public + ' <zone> <req/min>'"></code>)</span></span>
+                  </label>
+                  <div class="mt-2 ml-12 flex items-center gap-2 text-xs text-neutral-400" :style="{ opacity: ed.protectOn ? 1 : 0.35 }">
+                    Limite <input x-model.number="ed.rate" type="number" min="1" class="w-20 rounded border border-neutral-700 bg-neutral-950 px-2 py-1 text-neutral-200"> requêtes/min par IP · zone
+                    <input x-model="ed.zone" :placeholder="defaultZone()" class="w-28 rounded border border-neutral-700 bg-neutral-950 px-2 py-1 font-mono text-neutral-200">
+                  </div>
+                </div>
+                <template x-for="t in TOGGLES" :key="t.key">
+                  <label class="flex items-start gap-3 py-2.5 cursor-pointer">
+                    <span class="switch mt-0.5"><input type="checkbox" x-model="ed.spec[t.key]"><span></span></span>
+                    <span class="flex-1"><span class="text-sm text-neutral-100" x-text="t.label"></span><span class="block text-xs text-neutral-500" x-text="t.help"></span></span>
+                  </label>
+                </template>
+              </div>
+              <label class="flex items-center gap-3"><span class="text-sm">Taille maximale des envois</span>
+                <input x-model="ed.spec.max_body" class="w-28 inp font-mono" placeholder="illimitée">
+                <span class="text-xs text-neutral-500">ex. 10MB, 64KB</span></label>
+              <div x-show="!(ed.spec.access || ed.protectOn || ed.spec.sso)" class="rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200">⚠ Ce site sera joignable depuis Internet sans aucune protection. Activez au moins la protection Internet ou la connexion obligatoire.</div>
+            </div>
+          </template>
+        </div>
+        <div x-show="ed.mode === 'form'" class="p-6 bg-neutral-950/50 rounded-br-xl">
+          <div class="text-xs text-neutral-400 mb-2">Fichier généré</div>
+          <pre class="font-mono text-[12px] leading-relaxed whitespace-pre-wrap break-all" :class="ed.previewErr ? 'text-rose-300' : 'text-neutral-300'" x-text="ed.preview"></pre>
+        </div>
+      </div>
+
+      <div x-show="ed.error" class="mx-6 mb-4 rounded-md border border-rose-800 bg-rose-950/60 px-4 py-3 text-sm text-rose-200">
+        <div class="font-medium" x-text="ed.error"></div>
+        <pre x-show="ed.detail" class="mt-2 text-[12px] whitespace-pre-wrap text-rose-300/90 max-h-56 overflow-auto" x-text="ed.detail"></pre>
+      </div>
+      <div class="flex items-center gap-3 px-6 py-4 border-t border-neutral-800">
+        <span class="text-xs text-neutral-500">Chaque enregistrement est vérifié par <code>caddy validate</code> puis rechargé ; en cas d'erreur, rien ne change.</span>
+        <button @click="closeEditor()" class="ml-auto btn">Annuler</button>
+        <button @click="saveSite()" :disabled="ed.saving" class="btn-ok px-4 font-medium" x-text="ed.saving ? 'Vérification par Caddy…' : 'Enregistrer'"></button>
+      </div>
+    </div>
+  </template>
+</div>

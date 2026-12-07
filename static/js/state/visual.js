@@ -1,0 +1,37 @@
+// Options of the map and the visualizer; the drawing itself is in views/.
+
+import { KIND } from '../lib/format.js';
+import { SINCE, geomap } from '../views/geomap.js';
+import { graph } from '../views/graph.js';
+
+export const NODE_LEGEND = [
+  ['#22c55e', 'Caddy', true],
+  ['#3b82f6', 'Site'],
+  [KIND.public.color, 'Client Internet'],
+  [KIND.local.color, 'Client local'],
+  [KIND.tailscale.color, 'Client Tailscale'],
+];
+
+export const visual = () => ({
+  SINCE,
+  NODE_LEGEND,
+  mapInfo: { since: 86400, anim: true, count: '' },
+  vis: { controls: true, feed: true, group: 'ip', nolocal: false, windowOn: true, window: 10, drift: true, orbit: false, rep: 200, speed: 1, nodes: 0, links: 0, tip: null, packets: [] },
+
+  // The map and the graph are not reactive (Leaflet, canvas): called, not exposed
+  mapSince(v) {
+    this.mapInfo.since = v;
+    geomap.load();
+  },
+  graphRebuild() { graph.rebuild(); },
+  graphStretch() { graph.stretch(); },
+  graphReset() {
+    graph.reset();
+    this.vis.packets = [];
+  },
+
+  fullscreen(el) {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else el.requestFullscreen?.();
+  },
+});

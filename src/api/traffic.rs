@@ -1,0 +1,91 @@
+//! Traffic read from the access log: client addresses, last requests,
+//! per-host counters.
+
+use super::Shared;
+use crate::app::{now, ApiResult, App};
+use crate::logs;
+use axum::extract::{Query, State};
+use axum::Json;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+
+#[derive(Deserialize)]
+pub struct Since {
+    since: Option<f64>,
+}
+
+/// Client addresses with a position, seen in the last `since` seconds
+pub async fn ips(State(app): Shared, Query(q): Query<Since>) -> ApiResult {
+    let limit = q.since.map(|s| now() - s).unwrap_or(0.0);
+    let agg = app.logs.agg.lock().unwrap();
+    let list: Vec<Value> = agg
+        .ips
+        .values()
+        .filter(|s| s.last >= limit && s.lat.is_some())
+        .map(|s| {
+            let mut hosts: Vec<(&String, &u64)> = s.hosts.iter().collect();
+            hosts.sort_by(|a, b| b.1.cmp(a.1));
+            hosts.truncate(6);
+            json!({
+                "ip": s.ip, "kind": s.kind, "cc": s.cc, "country": s.country, "city": s.city,
+                "lat": s.lat, "lon": s.lon, "count": s.count, "first": s.first, "last": s.last,
+                "hosts": hosts, "status": s.status,
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "ips": list, "total": agg.ips.len() })))
+}
+
+#[derive(Deserialize)]
+pub struct RecentQuery {
+    /// Comma-separated hosts: only their requests
+    host: Option<String>,
+}
+
+pub async fn recent(State(app): Shared, Query(q): Query<RecentQuery>) -> ApiResult {
+    let hosts: Vec<String> =
+        q.host.unwrap_or_default().split(',').map(|h| h.trim().to_lowercase()).filter(|h| !h.is_empty()).collect();
+    Ok(Json(json!({ "events": recent_events(&app, &hosts) })))
+}
+
+/// Last requests, all of them or those of some hosts
+pub fn recent_events(app: &App, hosts: &[String]) -> Value {
+    let agg = app.logs.agg.lock().unwrap();
+    let mut events: Vec<&logs::Event> = agg
+        .recent
+        .iter()
+        .rev()
+        .filter(|e| hosts.is_empty() || hosts.iter().any(|h| logs::host_name(&e.host) == *h))
+        .take(logs::RECENT_SENT)
+        .collect();
+    events.reverse();
+    json!(events)
+}
+
+/// Per host: last 24 h, last hour, and requests per hour
+pub fn host_stats(app: &App) -> Value {
+    let minute = (now() / 60.0) as i64;
+    let agg = app.logs.agg.lock().unwrap();
+    let stats: HashMap<&String, Value> = agg
+        .hosts
+        .iter()
+        .map(|(host, minutes)| {
+            let (mut day, mut hour) = (logs::Bucket::default(), 0);
+            let mut spark = vec![0u64; 24];
+            for (m, b) in minutes {
+                day.total += b.total;
+                day.blocked += b.blocked;
+                day.errors += b.errors;
+                if *m > minute - 60 {
+                    hour += b.total;
+                }
+                let h = ((minute - m) / 60).clamp(0, 23) as usize;
+                spark[23 - h] += b.total;
+            }
+            (host, json!({ "day": day, "hour": hour, "spark": spark }))
+        })
+        .collect();
+    json!(stats)
+}

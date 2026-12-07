@@ -1,0 +1,47 @@
+<section class="flex flex-col flex-1 min-h-0">
+  <header class="h-14 shrink-0 px-6 flex items-center gap-3 border-b border-neutral-800">
+    <h1 class="text-lg font-semibold">Flux des requêtes</h1>
+    <span class="text-sm text-neutral-500" x-text="feed.rate + ' requêtes dans la dernière minute'"></span>
+    <div class="ml-auto flex items-center gap-3">
+      <label class="flex items-center gap-2 text-sm text-neutral-400"><input type="checkbox" x-model="feed.nolocal" @change="feedRefresh()"> Masquer le réseau local</label>
+      <button @click="feed.paused = !feed.paused; feed.paused || feedRefresh()" class="btn" :class="feed.paused && 'bg-amber-900'" x-text="feed.paused ? 'Reprendre' : 'Pause'"></button>
+    </div>
+  </header>
+  <div class="px-6 py-3 flex flex-wrap items-center gap-2 border-b border-neutral-900">
+    <span x-show="feed.site" class="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-full bg-emerald-950 border border-emerald-800 text-xs text-emerald-200">
+      <span x-text="feed.site && ('Site : ' + shortHost(feed.site.hosts[0] || feed.site.name) + (feed.site.hosts.length > 1 ? ' +' + (feed.site.hosts.length - 1) : ''))"></span>
+      <button @click="clearFeedSite()" class="w-5 h-5 grid place-items-center rounded-full hover:bg-emerald-900" title="Tous les sites">✕</button>
+    </span>
+    <input x-model.debounce.200ms="feed.q" type="search" placeholder="Filtrer : domaine, chemin, IP, pays…" class="w-80 px-3 py-1.5 rounded-md bg-neutral-900 border border-neutral-800 text-sm placeholder-neutral-500 focus:outline-none focus:border-neutral-600">
+    <template x-for="[k, l, c] in FEED_CLASSES" :key="k">
+      <button @click="feed.cls = k; feedRefresh()" class="px-2.5 py-1 rounded-full text-xs border border-neutral-700 text-neutral-400" :style="feed.cls === k ? { borderColor: c, color: c } : {}" x-text="l"></button>
+    </template>
+  </div>
+  <div class="flex-1 min-h-0 overflow-auto">
+    <table class="w-full text-[13px] table-fixed">
+      <thead class="sticky top-0 bg-neutral-950 z-10">
+        <tr class="text-left text-[11px] uppercase tracking-wider text-neutral-500">
+          <th class="py-2 pl-6 pr-3 font-medium w-24">Heure</th>
+          <th class="py-2 pr-3 font-medium w-16">Code</th>
+          <th class="py-2 pr-3 font-medium">Requête</th>
+          <th class="py-2 pr-3 font-medium w-80">Client</th>
+          <th class="py-2 pr-6 font-medium w-36 text-right">Durée · taille</th>
+        </tr>
+      </thead>
+      <tbody>
+        <template x-for="ev in feed.rows" :key="ev._id">
+          <tr class="border-b border-neutral-900 hover:bg-neutral-900/60" :class="ev._fresh && 'row-new'" :title="ev.ua">
+            <td class="py-1.5 pl-6 pr-3 font-mono text-neutral-500" x-text="clock(ev.ts)"></td>
+            <td class="py-1.5 pr-3"><span class="px-1.5 py-0.5 rounded font-mono text-[11px] font-semibold" :style="{ color: cls(ev).color, background: cls(ev).color + '1f' }" x-text="ev.status || '—'"></span></td>
+            <td class="py-1.5 pr-3 truncate"><span class="font-mono text-neutral-500" x-text="ev.method"></span>
+              <span class="text-neutral-200 font-medium" x-text="shortHost(ev.host)"></span><span class="font-mono text-neutral-400" x-text="ev.path"></span></td>
+            <td class="py-1.5 pr-3 truncate"><button @click="feed.q = ev.ip" class="font-mono text-neutral-300 hover:text-emerald-400" x-text="ev.ip"></button>
+              <span class="text-neutral-500 text-xs ml-1" x-text="where(ev)"></span></td>
+            <td class="py-1.5 pr-6 text-right font-mono text-neutral-500 text-xs" x-text="ev.ms + ' ms · ' + size(ev.size)"></td>
+          </tr>
+        </template>
+        <tr x-show="!feed.rows.length"><td colspan="5" class="py-10 text-center text-neutral-500" x-text="feed.site ? 'Aucune requête récente pour ce site' : 'Aucune requête pour ce filtre'"></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>

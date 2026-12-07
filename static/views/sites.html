@@ -1,0 +1,96 @@
+<section class="flex flex-col flex-1 min-h-0">
+  <header class="h-14 shrink-0 px-6 flex items-center gap-3 border-b border-neutral-800">
+    <h1 class="text-lg font-semibold">Sites</h1>
+    <span class="text-sm text-neutral-500" x-text="shown.length === sites.length ? sites.length + ' fichiers' : shown.length + ' sur ' + sites.length"></span>
+    <div class="ml-auto flex items-center gap-2">
+      <button @click="reloadCaddy()" class="btn text-neutral-300" title="Relit tous les fichiers (caddy reload)">Recharger Caddy</button>
+      <button @click="openEditor(null)" class="btn-ok font-medium">Nouveau site</button>
+    </div>
+  </header>
+  <div class="px-6 py-3 flex flex-wrap items-center gap-2 border-b border-neutral-900">
+    <input x-model.debounce.150ms="search" type="search" placeholder="Filtrer : domaine, cible, nom…" class="w-64 px-3 py-1.5 rounded-md bg-neutral-900 border border-neutral-800 text-sm placeholder-neutral-500 focus:outline-none focus:border-neutral-600">
+    <template x-for="[k, l] in FILTERS" :key="k">
+      <button @click="filter = k" class="px-2.5 py-1 rounded-full text-xs border" :class="filter === k ? 'bg-neutral-200 text-neutral-900 border-neutral-200' : 'border-neutral-700 text-neutral-400 hover:border-neutral-500'">
+        <span x-text="l"></span> <span class="opacity-60" x-text="filterCount(k)"></span>
+      </button>
+    </template>
+    <div class="ml-auto flex rounded-md border border-neutral-700 overflow-hidden">
+      <button @click="setLayout('list')" class="px-2 py-1.5 text-neutral-400 hover:text-white" :class="layout === 'list' && 'bg-neutral-800'" title="Liste">
+        <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+      <button @click="setLayout('grid')" class="px-2 py-1.5 text-neutral-400 hover:text-white" :class="layout === 'grid' && 'bg-neutral-800'" title="Grille">
+        <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1"/></svg></button>
+    </div>
+  </div>
+  <div class="flex-1 min-h-0 overflow-auto px-6 pb-8">
+    <p x-show="!shown.length" class="py-10 text-center text-neutral-500">Aucun site</p>
+
+    <!-- Grid -->
+    <template x-if="layout === 'grid' && shown.length">
+    <div class="pt-4 grid gap-3 grid-cols-[repeat(auto-fill,minmax(20rem,1fr))]">
+      <template x-for="s in shown" :key="s.name">
+        <div class="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4 flex flex-col gap-3" :class="!s.enabled && 'opacity-50'">
+          <div class="flex items-start gap-3">
+            <span class="w-8 h-8 shrink-0 rounded-full grid place-items-center text-xs font-semibold text-white" :style="{ background: avatarColor(s.name) }" x-text="initial(s)"></span>
+            <div class="min-w-0 flex-1">
+              <template x-for="h in hostsOf(s)" :key="h"><a :href="hrefOf(h)" target="_blank" rel="noopener" class="block font-medium text-neutral-100 hover:text-emerald-400 truncate" :title="h" x-text="h"></a></template>
+              <div class="text-xs text-neutral-500 truncate" :title="s.description" x-text="s.description.split('\n')[0] || s.name + '.caddy'"></div>
+            </div>
+            <label class="switch" :title="s.enabled ? 'Désactiver' : 'Activer'"><input type="checkbox" :checked="s.enabled" @change="toggle(s, $event.target)"><span></span></label>
+          </div>
+          <div class="font-mono text-xs text-neutral-400 truncate" :title="s.features.upstreams.join(', ')" x-text="'→ ' + (s.features.upstreams.slice(0, 2).join(', ') || '—') + (s.features.upstreams.length > 2 ? ' +' + (s.features.upstreams.length - 2) : '')"></div>
+          <div class="flex flex-wrap gap-1 items-center">
+            <template x-for="(b, i) in badges(s)" :key="i"><span class="px-1.5 py-0.5 rounded border text-[11px]" :class="b[0]" x-text="b[1]"></span></template>
+            <span x-show="exposed(s)" class="text-amber-400 text-[11px]" title="Joignable depuis Internet sans protection ni connexion">⚠ exposé sans protection</span>
+          </div>
+          <div class="mt-auto flex items-center justify-between border-t border-neutral-800 pt-3">
+            <div x-include="/views/parts/site-traffic.html"></div>
+            <div class="whitespace-nowrap">
+              <span x-include="/views/parts/site-actions.html"></span>
+            </div>
+          </div>
+        </div>
+      </template>
+    </div>
+    </template>
+
+    <!-- List -->
+    <template x-if="layout === 'list' && shown.length">
+    <table class="w-full text-sm">
+      <thead class="sticky top-0 bg-neutral-950 z-10">
+        <tr class="text-left text-[11px] uppercase tracking-wider text-neutral-500">
+          <th class="py-3 pr-3 font-medium w-14">Actif</th>
+          <th class="py-3 pr-3 font-medium">Domaine</th>
+          <th class="py-3 pr-3 font-medium">Cible</th>
+          <th class="py-3 pr-3 font-medium">Accès et protections</th>
+          <th class="py-3 pr-3 font-medium w-60">Trafic 24 h</th>
+          <th class="py-3 font-medium w-24"></th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-neutral-900">
+        <template x-for="s in shown" :key="s.name">
+          <tr class="hover:bg-neutral-900/50" :class="!s.enabled && 'opacity-50'">
+            <td class="py-3 pr-3"><label class="switch" :title="s.enabled ? 'Désactiver' : 'Activer'"><input type="checkbox" :checked="s.enabled" @change="toggle(s, $event.target)"><span></span></label></td>
+            <td class="py-3 pr-3">
+              <template x-for="h in hostsOf(s)" :key="h"><a :href="hrefOf(h)" target="_blank" rel="noopener" class="block font-medium text-neutral-100 hover:text-emerald-400 truncate max-w-xs" :title="h" x-text="h"></a></template>
+              <div class="text-xs text-neutral-500 truncate max-w-xs" :title="s.description" x-text="s.description.split('\n')[0] || s.name + '.caddy'"></div>
+            </td>
+            <td class="py-3 pr-3 font-mono text-xs text-neutral-400">
+              <template x-for="(u, i) in s.features.upstreams.slice(0, 3)" :key="i"><div class="truncate max-w-[16rem]" :title="u" x-text="u"></div></template>
+              <span x-show="!s.features.upstreams.length">—</span>
+              <div x-show="s.features.upstreams.length > 3" class="text-neutral-600" x-text="'+' + (s.features.upstreams.length - 3)"></div>
+            </td>
+            <td class="py-3 pr-3"><div class="flex flex-wrap gap-1 items-center">
+              <template x-for="(b, i) in badges(s)" :key="i"><span class="px-1.5 py-0.5 rounded border text-[11px]" :class="b[0]" x-text="b[1]"></span></template>
+              <span x-show="exposed(s)" class="text-amber-400 text-[11px]" title="Joignable depuis Internet sans protection ni connexion">⚠ exposé sans protection</span>
+            </div></td>
+            <td class="py-3 pr-3"><div x-include="/views/parts/site-traffic.html"></div></td>
+            <td class="py-3 text-right whitespace-nowrap">
+              <span x-include="/views/parts/site-actions.html"></span>
+            </td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+    </template>
+  </div>
+</section>

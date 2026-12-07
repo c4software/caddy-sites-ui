@@ -112,7 +112,7 @@ pub fn discover(conf_dir: &Path, caddyfile: &Path) -> Vec<SnippetInfo> {
             let [name] = n.tokens.as_slice() else { continue };
             let Some(name) = name.strip_prefix('(').and_then(|x| x.strip_suffix(')')) else { continue };
             let Some(body) = n.children.as_ref() else { continue };
-            let text_body = lines[n.span.0..=n.span.1.min(lines.len() - 1)].join("\n");
+            let text_body = lines[n.span.0.min(lines.len())..(n.span.1 + 1).min(lines.len())].join("\n");
             let args = (0..10).take_while(|i| text_body.contains(&format!("{{args[{i}]}}"))).count();
             out.push(SnippetInfo {
                 name: name.to_string(),
@@ -149,7 +149,7 @@ pub fn replace_snippet(text: &str, name: &str, new: Option<&str>) -> Result<Stri
             if let Some(new) = new {
                 out += new;
             }
-            let mut rest = &lines[n.span.1 + 1..];
+            let mut rest = &lines[(n.span.1 + 1).min(lines.len())..];
             if new.is_none() && out.ends_with("\n\n") && rest.first().map(|l| l.trim().is_empty()).unwrap_or(false) {
                 rest = &rest[1..];
             }
@@ -206,18 +206,19 @@ pub fn bootstrap(admin: &str, email: &str, log_path: &str, sites_subdir: &str) -
         render_access("local", &["private_ranges".to_string()])
     );
     let saved = Saved {
-        tls: String::new(),
-        tls_no_hsts: "base".into(),
-        sso: String::new(),
-        public: String::new(),
-        access: vec![AccessProfile { snippet: "local".into(), label: "Réseau local".into() }],
+        roles: Roles {
+            tls_no_hsts: "base".into(),
+            access: vec![AccessProfile { snippet: "local".into(), label: "Réseau local".into() }],
+            ..Default::default()
+        },
     };
     Bootstrap { caddyfile, snippets, saved }
 }
 
-/// Roles saved by the page
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Saved {
+/// Which snippet plays which role in the site form
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Roles {
     pub tls: String,
     pub tls_no_hsts: String,
     pub sso: String,
@@ -225,9 +226,51 @@ pub struct Saved {
     pub access: Vec<AccessProfile>,
 }
 
+/// Everything the settings page saves, in caddy-sites-ui.json
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Saved {
+    /// At the top level of the file (its first format)
+    #[serde(flatten)]
+    pub roles: Roles,
+}
+
+impl Saved {
+    pub fn roles(&self) -> Roles {
+        self.roles.clone()
+    }
+
+    pub fn set_roles(&mut self, roles: Roles) {
+        self.roles = roles;
+    }
+
+    /// A deleted snippet no longer plays any role
+    pub fn forget_snippet(&mut self, name: &str) {
+        let r = &mut self.roles;
+        for role in [&mut r.tls, &mut r.tls_no_hsts, &mut r.sso, &mut r.public] {
+            if *role == name {
+                role.clear();
+            }
+        }
+        r.access.retain(|a| a.snippet != name);
+    }
+}
+
 impl From<&Snippets> for Saved {
     fn from(s: &Snippets) -> Saved {
-        Saved {
+        Saved { roles: Roles::from(s) }
+    }
+}
+
+impl From<Saved> for Snippets {
+    fn from(s: Saved) -> Snippets {
+        s.roles.into()
+    }
+}
+
+impl From<&Snippets> for Roles {
+    fn from(s: &Snippets) -> Roles {
+        Roles {
             tls: s.tls.clone(),
             tls_no_hsts: s.tls_no_hsts.clone(),
             sso: s.sso.clone(),
@@ -237,33 +280,38 @@ impl From<&Snippets> for Saved {
     }
 }
 
-impl From<Saved> for Snippets {
-    fn from(s: Saved) -> Snippets {
+impl From<Roles> for Snippets {
+    fn from(s: Roles) -> Snippets {
         Snippets { tls: s.tls, tls_no_hsts: s.tls_no_hsts, sso: s.sso, public: s.public, access: s.access, bodies: Default::default() }
     }
 }
 
-pub fn load(conf_dir: &Path, defaults: &Snippets) -> Snippets {
+/// Saved settings, or the environment's when there is no file yet
+pub fn load(conf_dir: &Path, defaults: &Snippets) -> Saved {
     let path = conf_dir.join(FILE);
     match std::fs::read_to_string(&path) {
         Ok(text) => match serde_json::from_str::<Saved>(&text).map_err(|e| e.to_string()).and_then(|s| check(&s).map(|_| s)) {
-            Ok(s) => s.into(),
+            Ok(s) => s,
             Err(e) => {
                 eprintln!("settings: {} unreadable ({e}), using the environment", path.display());
-                defaults.clone()
+                Saved::from(defaults)
             }
         },
-        Err(_) => match check(&Saved::from(defaults)) {
-            Ok(()) => defaults.clone(),
-            Err(e) => {
-                eprintln!("settings: environment ignored ({e})");
-                Saved { tls: String::new(), tls_no_hsts: String::new(), sso: String::new(), public: String::new(), access: vec![] }.into()
+        Err(_) => {
+            let env = Saved::from(defaults);
+            match check(&env) {
+                Ok(()) => env,
+                Err(e) => {
+                    eprintln!("settings: environment ignored ({e})");
+                    Saved::default()
+                }
             }
-        },
+        }
     }
 }
 
-pub fn check(s: &Saved) -> Result<(), String> {
+pub fn check(saved: &Saved) -> Result<(), String> {
+    let s = &saved.roles;
     for n in [&s.tls, &s.tls_no_hsts, &s.sso, &s.public] {
         if !n.is_empty() && !ok_snippet_name(n) {
             return Err(format!("nom de snippet invalide : {n}"));

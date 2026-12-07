@@ -1,0 +1,188 @@
+// World map of client addresses (Leaflet). Mounted when the map view is shown,
+// removed when it is left; requests that arrive meanwhile are drawn live.
+
+import { api } from '../lib/api.js';
+import { CLASSES, KIND, ago, blocked, el, flag, now, num, statusClass } from '../lib/format.js';
+
+export const SINCE = [['1 h', 3600], ['1 j', 86400], ['3 j', 259200], ['7 j', 604800], ['Tout', 0]];
+const MAX_IPS = 20000;
+const MAX_FLYING = 40;
+
+function color(last) {
+  const d = now() - last;
+  if (d < 3600) return '#22d3ee';
+  if (d < 86400) return '#3b82f6';
+  if (d < 259200) return '#f59e0b';
+  return '#71717a';
+}
+
+function baseLayers() {
+  return {
+    'Clair (OpenStreetMap)': L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }),
+    'Sombre (Esri)': L.layerGroup([
+      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', { maxZoom: 16, attribution: '© Esri, HERE, Garmin, © OpenStreetMap' }),
+      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', { maxZoom: 16 }),
+    ]),
+    'Topographique (OpenTopoMap)': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { maxZoom: 17, attribution: '© OpenStreetMap, SRTM · style © OpenTopoMap (CC-BY-SA)' }),
+    'Satellite (Esri)': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: '© Esri' }),
+  };
+}
+
+export const geomap = {
+  /** Page state (info, mapInfo, shortHost, showIp…) */
+  ui: null,
+  map: null,
+  renderer: null,
+  markers: new Map(),
+  ips: new Map(),
+  home: null,
+  flying: 0,
+  gen: 0,
+  recolorTimer: 0,
+
+  mount(container) {
+    this.unmount();
+    const base = baseLayers();
+    const h = this.ui.info.home;
+    this.map = L.map(container, { worldCopyJump: true, layers: [base['Sombre (Esri)']] }).setView([h.lat, h.lon], 4);
+    this.renderer = L.canvas({ padding: 0.3 });
+    L.control.layers(base, null, { collapsed: false, position: 'topright' }).addTo(this.map);
+    this.home = L.circleMarker([h.lat, h.lon], { radius: 9, color: '#34d399', weight: 3, fillColor: '#064e3b', fillOpacity: 1 })
+      .addTo(this.map)
+      .bindTooltip(el('span', {}, h.name), { permanent: true, direction: 'right', offset: [10, 0], className: 'home-label' });
+    this.recolorTimer = setInterval(() => this.recolor(), 30000);
+    // The container may have been laid out after the map was created
+    requestAnimationFrame(() => this.map?.invalidateSize());
+    this.load();
+  },
+
+  unmount() {
+    clearInterval(this.recolorTimer);
+    this.gen++;
+    if (this.map) this.map.remove();
+    this.map = this.renderer = this.home = null;
+    this.recolorTimer = 0;
+    this.markers.clear();
+    this.ips.clear();
+    this.flying = 0;
+  },
+
+  popup(ip) {
+    const s = this.ips.get(ip);
+    if (!s) return el('div', {}, ip);
+    const statuses = el('div', { class: 'mt-1' });
+    Object.entries(s.status || {}).sort((a, b) => b[1] - a[1]).forEach(([k, v], i) => {
+      if (i) statuses.append(' · ');
+      statuses.append(el('span', { style: { color: CLASSES[k]?.color || '' } }, `${CLASSES[k]?.short || k} ${num(v)}`));
+    });
+    const hosts = el('div', { class: 'mt-2 border-t border-neutral-700 pt-1.5' },
+      ...(s.hosts || []).map(([h, n]) => el('div', { class: 'flex justify-between gap-4' }, el('span', {}, this.ui.shortHost(h)), el('span', { class: 'text-neutral-500' }, num(n)))));
+    return el('div', { class: 'min-w-56' },
+      el('div', { class: 'text-sm font-semibold' }, `${flag(s.cc)} ${s.ip}`),
+      el('div', { class: 'text-neutral-400' }, [s.city, s.country].filter(Boolean).join(', ') || KIND[s.kind]?.label || ''),
+      el('div', { class: 'mt-1.5' }, `${num(s.count)} requêtes · vu ${ago(s.last)}`),
+      statuses,
+      hosts,
+      el('button', { class: 'mt-2 text-emerald-400 hover:underline', onclick: () => this.ui.showIp(s.ip) }, 'Voir ses requêtes →'));
+  },
+
+  draw(s) {
+    if (s.kind !== 'public' || s.lat == null) return;
+    const r = 4 + Math.min(10, Math.log10(s.count + 1) * 3);
+    let m = this.markers.get(s.ip);
+    if (!m) {
+      m = L.circleMarker([s.lat, s.lon], { renderer: this.renderer, radius: r, color: '#fff', weight: 1.5, fillOpacity: 0.9 }).addTo(this.map);
+      m.bindPopup(() => this.popup(s.ip));
+      this.markers.set(s.ip, m);
+    }
+    m.setRadius(r);
+    m.setStyle({ fillColor: color(s.last) });
+  },
+
+  /** Loads the addresses of the chosen period; markers are updated in place */
+  async load() {
+    if (!this.map) return;
+    const since = this.ui.mapInfo.since;
+    const gen = ++this.gen;
+    try {
+      const d = await api('GET', `/api/ips${since ? `?since=${since}` : ''}`);
+      // A newer request (another period, view left) took over
+      if (gen !== this.gen || !this.map) return;
+      this.ips = new Map(d.ips.map((s) => [s.ip, s]));
+      for (const [ip, m] of this.markers) {
+        if (!this.ips.has(ip)) { m.remove(); this.markers.delete(ip); }
+      }
+      let pub = 0, local = 0;
+      for (const s of d.ips) {
+        if (s.kind === 'public') { pub++; this.draw(s); } else local++;
+      }
+      const label = SINCE.find(([, v]) => v === since)?.[0] || '';
+      this.ui.mapInfo.count = `${num(pub)} adresses publiques ${since ? `sur ${label}` : 'en mémoire'} · ${num(local)} du réseau local ou de Tailscale`;
+      this.home.setTooltipContent(el('span', {}, `${this.ui.info.home.name} · ${num(local)} clients locaux`));
+    } catch (e) {
+      if (gen === this.gen) this.ui.toast('Carte : chargement impossible', e);
+    }
+  },
+
+  /** A request seen live: its marker, and an arc to the server */
+  add(ev) {
+    if (!this.map || ev.kind !== 'public' || ev.lat == null) return;
+    let s = this.ips.get(ev.ip);
+    if (!s) {
+      if (this.ips.size >= MAX_IPS) return;
+      s = { ip: ev.ip, kind: ev.kind, cc: ev.cc, country: ev.country, city: ev.city, lat: ev.lat, lon: ev.lon, count: 0, first: ev.ts, last: ev.ts, hosts: [], status: {} };
+      this.ips.set(ev.ip, s);
+    }
+    s.count++;
+    s.last = ev.ts;
+    const c = statusClass(ev.status);
+    s.status[c] = (s.status[c] || 0) + 1;
+    const h = s.hosts.find((x) => x[0] === ev.host);
+    if (h) h[1]++;
+    else if (s.hosts.length < 20) s.hosts.push([ev.host, 1]);
+    this.draw(s);
+    if (this.ui.mapInfo.anim && !document.hidden && this.flying < MAX_FLYING) this.shoot(ev);
+  },
+
+  shoot(ev) {
+    const home = this.ui.info.home;
+    const from = L.latLng(ev.lat, ev.lon);
+    const to = L.latLng(home.lat, home.lon);
+    const c = CLASSES[statusClass(ev.status)].color;
+    const pts = [];
+    const lift = Math.min(8, from.distanceTo(to) / 800000);
+    for (let i = 0; i <= 24; i++) {
+      const t = i / 24;
+      pts.push([from.lat + (to.lat - from.lat) * t + Math.sin(Math.PI * t) * lift, from.lng + (to.lng - from.lng) * t]);
+    }
+    const map = this.map;
+    const line = L.polyline(pts, { color: c, weight: 1.5, opacity: 0.7, className: 'arc', interactive: false }).addTo(map);
+    const dot = L.circleMarker(pts[0], { radius: 3.5, color: c, fillColor: c, fillOpacity: 1, weight: 0, interactive: false }).addTo(map);
+    this.flying++;
+    let done = false;
+    const end = () => {
+      if (done) return;
+      done = true;
+      line.remove(); dot.remove();
+      if (this.map === map) this.flying--;
+    };
+    setTimeout(end, 3000); // even when the tab is hidden (no animation frame)
+    const start = performance.now();
+    const stop = blocked(ev.status) ? 0.82 : 1;
+    const step = (t) => {
+      if (done || this.map !== map) return;
+      const k = Math.min(1, (t - start) / 1100);
+      dot.setLatLng(pts[Math.round(k * stop * 24)]);
+      if (k < 1) requestAnimationFrame(step);
+      else {
+        if (stop < 1) dot.setStyle({ radius: 7, fillOpacity: 0.3 });
+        setTimeout(end, 350);
+      }
+    };
+    requestAnimationFrame(step);
+  },
+
+  recolor() {
+    this.markers.forEach((m, ip) => { const s = this.ips.get(ip); if (s) m.setStyle({ fillColor: color(s.last) }); });
+  },
+};

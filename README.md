@@ -2,8 +2,8 @@
 
 A small web UI for [Caddy](https://caddyserver.com) in the spirit of Nginx Proxy Manager, but
 lighter: each site is a plain Caddyfile that stays readable and editable by hand, and the UI
-watches the traffic live. Single Rust binary, page embedded in it (Alpine.js, Tailwind and Leaflet from
-CDNs). The interface is in French.
+watches the traffic live. Single Rust binary, page embedded in it (Alpine.js with Pinecone Router,
+Tailwind and Leaflet from CDNs). The interface is in French.
 
 ![Sites](docs/sites.png)
 
@@ -183,6 +183,17 @@ cargo test
 cargo run          # with CONF_DIR, LOG_DIR… pointing to a test directory
 docker build -t caddy-sites-ui .
 ```
+
+Layout:
+- `src/`: `main.rs` starts the workers and the server; `app.rs` holds the shared state; `api/` the HTTP
+  handlers (sites, settings, traffic, event stream); `web.rs` serves the page; `caddy.rs` applies changes
+  (write, `caddy validate`, reload, put back on failure); `sites.rs`, `settings.rs` read and write
+  Caddyfiles; `logs.rs`, `geo.rs` follow the access log and locate addresses.
+- `static/`: the page, a single-page app with real paths (`/sites`, `/flux/<site>`, `/carte`…).
+  `index.html` is the shell and its routes; `views/*.html` the views, `views/parts/` fragments included
+  with `x-include`; `js/state/` one part of the page state per domain, `js/views/` the map and the graph
+  (drawn outside Alpine), `js/lib/` shared helpers. Debug builds read `static/` from disk: reload the page
+  after an edit.
 
 CI (`.github/workflows/build.yml`) runs Clippy and the tests, then builds the image and publishes it to
 `ghcr.io/c4software/caddy-sites-ui`. Tags:

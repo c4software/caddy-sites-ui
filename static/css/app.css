@@ -1,0 +1,38 @@
+/* Styles not covered by Tailwind classes: scrollbars, Leaflet, switch, buttons, animations */
+:root { color-scheme: dark; }
+[x-cloak] { display: none !important; }
+body { font-family: ui-sans-serif, system-ui, "Inter", "Segoe UI", sans-serif; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+* { scrollbar-width: thin; scrollbar-color: #3f3f46 transparent; }
+.leaflet-container { background: #0a0a0a; font: inherit; }
+.leaflet-popup-content-wrapper, .leaflet-popup-tip { background: #18181b; color: #e4e4e7; border: 1px solid #3f3f46; }
+.leaflet-popup-content { margin: 10px 12px; font-size: 12px; line-height: 1.45; }
+.leaflet-control-layers { background: #f4f4f5; color: #18181b; font-size: 12px; }
+.leaflet-bar a { background: #fafafa; color: #18181b; }
+.leaflet-control-attribution { background: rgba(250,250,250,.85) !important; font-size: 10px; }
+.home-label { background: #052e16; color: #bbf7d0; border: 1px solid #16a34a; font-weight: 600; }
+.home-label::before { display: none; }
+@keyframes dash { to { stroke-dashoffset: -40; } }
+.arc { stroke-dasharray: 6 8; animation: dash .6s linear infinite; }
+@keyframes flash { from { background: rgba(16,185,129,.18); } to { background: transparent; } }
+.row-new { animation: flash 1.2s ease-out; }
+.switch { position: relative; width: 34px; height: 20px; flex: none; display: inline-block; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.switch span { position: absolute; inset: 0; background: #3f3f46; border-radius: 999px; transition: .15s; cursor: pointer; }
+.switch span::before { content: ""; position: absolute; width: 14px; height: 14px; left: 3px; top: 3px; background: #e4e4e7; border-radius: 50%; transition: .15s; }
+.switch input:checked + span { background: #10b981; }
+.switch input:checked + span::before { transform: translateX(14px); }
+.switch input:disabled + span { opacity: .4; cursor: not-allowed; }
+input[type=range], input[type=checkbox], input[type=radio] { accent-color: #10b981; }
+textarea.code { tab-size: 4; }
+.inp { border-radius: .375rem; border: 1px solid #404040; background: #0a0a0a; padding: .375rem .75rem; font-size: .875rem; }
+.inp:focus { outline: none; border-color: #737373; }
+.btn { padding: .375rem .75rem; border-radius: .375rem; border: 1px solid #404040; font-size: .875rem; }
+.btn:hover { background: #262626; }
+.btn-ok { padding: .375rem .75rem; border-radius: .375rem; background: #059669; color: #fff; font-size: .875rem; }
+.btn-ok:hover { background: #10b981; }
+.btn-ok:disabled { opacity: .5; }
+.btn-del { padding: .375rem .75rem; border-radius: .375rem; border: 1px solid #881337; color: #fda4af; font-size: .875rem; }
+.btn-del:hover { background: #4c0519; }
