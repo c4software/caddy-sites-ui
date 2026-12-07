@@ -2,6 +2,16 @@
 
 import { api } from '../lib/api.js';
 
+/** What a form site does */
+export const KINDS = [
+  { key: 'proxy', label: 'Application', help: 'Relaie vers un conteneur ou un service' },
+  { key: 'redirect', label: 'Redirection', help: 'Renvoie vers une autre adresse' },
+  { key: 'static', label: 'Fichiers', help: "Sert les fichiers d'un dossier" },
+];
+
+/** Container suggestions shown at once */
+const SUGGESTIONS = 8;
+
 export const TOGGLES = [
   { key: 'hsts', label: 'HSTS', help: "Le navigateur n'utilisera plus que HTTPS pour ce domaine (2 ans)" },
   { key: 'streaming', label: 'Envoi immédiat (streaming)', help: 'Pour les flux, SSE et réponses longues : chaque morceau part tout de suite (flush_interval -1)' },
@@ -14,14 +24,17 @@ let previewAbort = null;
 
 export const editor = () => ({
   TOGGLES,
+  KINDS,
   ed: null,
+  /** Running containers from the server: null until asked, then { available, error?, containers } */
+  dockers: null,
 
   openEditor(site) {
     if (!this.info) return;
     const sn = this.info.snippets;
     const spec = site?.spec
       ? JSON.parse(JSON.stringify(site.spec))
-      : { hosts: [], description: '', upstream: '', hsts: true, access: sn.access[0]?.snippet || '', sso: false, protect: null, streaming: false, insecure_tls: false, max_body: '' };
+      : { kind: 'proxy', hosts: [], description: '', upstream: '', redirect_to: '', keep_path: true, temporary: false, root: '', browse: false, hsts: true, access: sn.access[0]?.snippet || '', sso: false, protect: null, streaming: false, insecure_tls: false, max_body: '' };
     this.ed = {
       site: site || null,
       mode: site && !site.spec ? 'text' : 'form',
@@ -40,6 +53,51 @@ export const editor = () => ({
       detail: '',
       saving: false,
     };
+    this.previewSoon();
+    if (!site) this.loadContainers();
+  },
+
+  async loadContainers() {
+    try {
+      this.dockers = await api('GET', '/api/containers');
+    } catch (e) {
+      this.dockers = { available: false, error: e.message };
+    }
+  },
+
+  /** One suggestion per container and port, filtered by what the target field holds */
+  get suggestions() {
+    const e = this.ed;
+    if (!e || !this.dockers?.available) return [];
+    const q = e.spec.upstream.trim().toLowerCase();
+    const out = [];
+    for (const c of this.dockers.containers) {
+      const ports = c.ports.length ? c.ports : [null];
+      for (const p of ports) {
+        const target = p ? `${c.name}:${p}` : c.name;
+        if (q && !`${target} ${c.service} ${c.project} ${c.image}`.toLowerCase().includes(q)) continue;
+        if (target === e.spec.upstream.trim()) continue;
+        out.push({ ...c, port: p, target });
+      }
+    }
+    // Containers no site uses first
+    out.sort((a, b) => (a.used_by.length > 0) - (b.used_by.length > 0));
+    return out.slice(0, SUGGESTIONS);
+  },
+
+  /** Fills the target, and the name and domain while they are not typed */
+  pickContainer(s) {
+    const e = this.ed;
+    e.spec.upstream = s.target;
+    if (!e.site && !e.nameTouched) {
+      e.name = (s.service || s.name).toLowerCase().replace(/[^a-z0-9_.-]/g, '-').replace(/^[^a-z0-9]+/, '');
+      this.nameToHost();
+    }
+    this.previewSoon();
+  },
+
+  setKind(k) {
+    this.ed.spec.kind = k;
     this.previewSoon();
   },
 
@@ -61,8 +119,12 @@ export const editor = () => ({
       ...e.spec,
       hosts: e.hosts.split(/[\s,]+/).filter(Boolean),
       description: e.spec.description.trim(),
-      upstream: e.spec.upstream.trim(),
-      max_body: e.spec.max_body.trim(),
+      upstream: e.spec.kind === 'proxy' ? e.spec.upstream.trim() : '',
+      redirect_to: e.spec.kind === 'redirect' ? e.spec.redirect_to.trim() : '',
+      root: e.spec.kind === 'static' ? e.spec.root.trim() : '',
+      streaming: e.spec.kind === 'proxy' && e.spec.streaming,
+      insecure_tls: e.spec.kind === 'proxy' && e.spec.insecure_tls,
+      max_body: e.spec.kind === 'redirect' ? '' : e.spec.max_body.trim(),
       sso: !!(this.info.snippets.sso && e.spec.sso),
       protect: this.info.snippets.public && e.protectOn ? { zone: e.zone.trim() || this.defaultZone(), rate: +e.rate || 600 } : null,
     };

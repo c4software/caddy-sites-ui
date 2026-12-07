@@ -132,6 +132,13 @@ export const sites = () => ({
     return `${h.ok ? 'Répond' : `Injoignable : ${h.error}`} depuis ${new Date(h.since * 1000).toLocaleString('fr-FR')}`;
   },
 
+  /** What a site without a target does */
+  noTarget(s) {
+    if (s.spec?.kind === 'redirect') return `redirige vers ${s.spec.redirect_to}`;
+    if (s.spec?.kind === 'static') return `fichiers de ${s.spec.root}`;
+    return '—';
+  },
+
   exposed(s) {
     const f = s.features;
     return !f.access && !f.http_only && !f.crowdsec && !f.sso;
@@ -149,6 +156,8 @@ export const sites = () => ({
     if (f.appsec) b.push(['bg-rose-950 text-rose-300 border-rose-900', 'AppSec']);
     if (f.rate_limit) b.push(['bg-rose-950 text-rose-300 border-rose-900', 'Débit']);
     if (f.hsts) b.push(['bg-neutral-900 text-neutral-400 border-neutral-800', 'HSTS']);
+    if (s.spec?.kind === 'redirect') b.push(['bg-neutral-900 text-neutral-300 border-neutral-700', 'Redirection']);
+    if (s.spec?.kind === 'static') b.push(['bg-neutral-900 text-neutral-300 border-neutral-700', 'Fichiers']);
     if (s.spec?.streaming) b.push(['bg-neutral-900 text-neutral-400 border-neutral-800', 'Flux']);
     if (!s.spec) b.push(['bg-violet-950 text-violet-300 border-violet-900', 'Texte']);
     return b;

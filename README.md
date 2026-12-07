@@ -10,6 +10,9 @@ Tailwind and Leaflet from CDNs). The interface is in French.
 - **Sites**: list or grid, with a search box and filters, access, protections and 24 h traffic
   for each site. You can create, edit, enable/disable and delete sites, and open a site's requests in one click.
   Simple sites are edited with a form, with a live preview of the generated file. The form covers:
+  - what the site does: forward to an application (target picked among the running containers when
+    the Docker API is reachable), redirect to another address (path kept or not, 301 or 302), or serve
+    the files of a folder;
   - domains and target;
   - who may reach the site;
   - login;
@@ -140,7 +143,11 @@ Then:
 2. Give the UI access to Caddy's admin endpoint (a shared unix socket, or `localhost:2019` in the same network namespace).
 3. Have your sites log in JSON (`log { output file … ; format json }`), usually from a shared snippet.
 4. Optionally, mount Caddy's data directory read-only at `/caddy-data` for the certificates view.
-5. In **Réglages**, pick which of your snippets the form uses. A site file is shown with the form when it only holds what the form writes: the chosen snippets, `request_body`, and a single `reverse_proxy`. Other files open in the text editor.
+   For container suggestions in the form, give read access to the Docker API: preferably a socket proxy
+   that only allows listing containers (`DOCKER_HOST=tcp://docker-proxy:2375`, e.g. `CONTAINERS=1` with
+   tecnativa/docker-socket-proxy), or the socket itself mounted read-only (`/var/run/docker.sock:ro`,
+   which still gives full control of Docker to whoever controls this container).
+5. In **Réglages**, pick which of your snippets the form uses. A site file is shown with the form when it only holds what the form writes: the chosen snippets, `request_body`, and a single `reverse_proxy`, `redir`, or `root` + `file_server`. Other files open in the text editor.
 
 The UI runs `caddy validate` with its own Caddy binary. If you use plugins (DNS providers,
 CrowdSec, rate limiting…), build the image on a Caddy image with the same modules:
@@ -181,6 +188,7 @@ The roles are saved in `caddy-sites-ui.json` next to the Caddyfile. The `SNIPPET
 | `BACKLOG_DAYS` | `7` | rotated logs read at startup |
 | `GEO_DIR` | `/geo` | DB-IP City Lite database, refreshed monthly; `off` disables geolocation |
 | `CADDY_DATA_DIR` | `/caddy-data` | Caddy's data directory, read-only: certificates (`.crt` files only) |
+| `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker API for container suggestions (`unix://` or `tcp://`, one GET of the containers); off when unreachable |
 | `BASE_DOMAIN` | `example.com` | suggested suffix for new sites |
 | `HOME_NAME`, `HOME_LAT`, `HOME_LON` | `Caddy`, Paris | server position on the map |
 | `LISTEN` | `0.0.0.0:8080` | |

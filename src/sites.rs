@@ -147,12 +147,44 @@ pub struct Protect {
     pub rate: u32,
 }
 
+/// What a form site does
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// Forwards to a target (reverse_proxy)
+    #[default]
+    Proxy,
+    /// Sends visitors to another address (redir)
+    Redirect,
+    /// Serves the files of a directory (file_server)
+    Static,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct SiteSpec {
+    #[serde(default)]
+    pub kind: Kind,
     pub hosts: Vec<String>,
     #[serde(default)]
     pub description: String,
+    /// Target of a proxy
+    #[serde(default)]
     pub upstream: String,
+    /// Address of a redirection: https://… or a domain
+    #[serde(default)]
+    pub redirect_to: String,
+    /// Keep the path of the request (`{uri}` appended)
+    #[serde(default)]
+    pub keep_path: bool,
+    /// 302 instead of 301
+    #[serde(default)]
+    pub temporary: bool,
+    /// Folder served by a static site, as Caddy sees it
+    #[serde(default)]
+    pub root: String,
+    /// List the files of folders without an index
+    #[serde(default)]
+    pub browse: bool,
     /// Strict-Transport-Security header (TLS snippet with or without HSTS)
     #[serde(default = "yes")]
     pub hsts: bool,
@@ -198,6 +230,21 @@ fn ok_upstream(u: &str) -> bool {
     !u.is_empty() && u.chars().all(|c| c.is_ascii_alphanumeric() || ".-_:/[]".contains(c))
 }
 
+/// Address of a redirection: http(s)://… or a bare domain, plain URL characters
+/// (no spaces, quotes, braces: nothing Caddy would read as a placeholder or a new token)
+fn ok_url(u: &str) -> bool {
+    let rest = u.strip_prefix("https://").or_else(|| u.strip_prefix("http://")).unwrap_or(u);
+    !rest.is_empty()
+        && u.len() <= 500
+        && !rest.starts_with('/')
+        && rest.chars().all(|c| c.is_ascii_alphanumeric() || "-._~:/?&=%+@!$,;#[]".contains(c))
+}
+
+/// Folder of a static site: an absolute path, plain characters
+fn ok_root(p: &str) -> bool {
+    p.starts_with('/') && p.len() <= 300 && !p.contains("..") && p.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c))
+}
+
 fn ok_size(s: &str) -> bool {
     // Only spaces may separate the number and the unit (render removes them)
     let s = s.trim_matches(' ').replace(' ', "");
@@ -227,8 +274,14 @@ impl SiteSpec {
         if let Some(h) = self.hosts.iter().find(|h| !ok_host(h)) {
             return Err(format!("domaine invalide : {h}"));
         }
-        if !ok_upstream(&self.upstream) {
-            return Err(format!("cible invalide : {}", self.upstream));
+        match self.kind {
+            Kind::Proxy if !ok_upstream(&self.upstream) => return Err(format!("cible invalide : {}", self.upstream)),
+            Kind::Redirect if !ok_url(&self.redirect_to) => return Err(format!("adresse de redirection invalide : {}", self.redirect_to)),
+            Kind::Static if !ok_root(&self.root) => return Err(format!("dossier invalide (chemin absolu attendu) : {}", self.root)),
+            _ => {}
+        }
+        if self.kind != Kind::Proxy && (self.streaming || self.insecure_tls) {
+            return Err("streaming et cible HTTPS non vérifiée ne concernent que les sites relayés".into());
         }
         if !self.access.is_empty() && !sn.access.iter().any(|a| a.snippet == self.access) {
             return Err(format!("accès inconnu : {}", self.access));
@@ -282,20 +335,40 @@ impl SiteSpec {
         if !self.max_body.is_empty() {
             out += &format!("\trequest_body {{\n\t\tmax_size {}\n\t}}\n", self.max_body.replace(' ', ""));
         }
-        if self.streaming || self.insecure_tls {
-            out += &format!("\treverse_proxy {} {{\n", self.upstream);
-            if self.streaming {
-                out += "\t\tflush_interval -1\n";
+        match self.kind {
+            Kind::Redirect => {
+                let code = if self.temporary { "temporary" } else { "permanent" };
+                out += &format!("\tredir {}{} {code}\n", self.redirect_url(), if self.keep_path { "{uri}" } else { "" });
             }
-            if self.insecure_tls {
-                out += "\t\ttransport http {\n\t\t\ttls_insecure_skip_verify\n\t\t}\n";
+            Kind::Static => {
+                out += &format!("\troot * {}\n\tfile_server{}\n", self.root, if self.browse { " browse" } else { "" });
             }
-            out += "\t}\n";
-        } else {
-            out += &format!("\treverse_proxy {}\n", self.upstream);
+            Kind::Proxy => self.render_proxy(&mut out),
         }
         out += "}\n";
         out
+    }
+
+    /// Redirection address with its scheme, without the trailing / when the path is kept
+    fn redirect_url(&self) -> String {
+        let u = self.redirect_to.trim();
+        let u = if u.contains("://") { u.to_string() } else { format!("https://{u}") };
+        if self.keep_path { u.trim_end_matches('/').to_string() } else { u }
+    }
+
+    fn render_proxy(&self, out: &mut String) {
+        if self.streaming || self.insecure_tls {
+            *out += &format!("\treverse_proxy {} {{\n", self.upstream);
+            if self.streaming {
+                *out += "\t\tflush_interval -1\n";
+            }
+            if self.insecure_tls {
+                *out += "\t\ttransport http {\n\t\t\ttls_insecure_skip_verify\n\t\t}\n";
+            }
+            *out += "\t}\n";
+        } else {
+            *out += &format!("\treverse_proxy {}\n", self.upstream);
+        }
     }
 
     /// Reads a file written by `render` (or by hand in the same shape)
@@ -312,6 +385,8 @@ impl SiteSpec {
             ..Default::default()
         };
         let (mut tls, mut plain, mut header, mut proxy) = (false, false, false, false);
+        // What the site does: proxy, redirection, or root + file_server
+        let (mut redirect, mut root, mut files) = (false, false, false);
         for n in body {
             let t: Vec<&str> = n.tokens.iter().map(String::as_str).collect();
             match (t.as_slice(), &n.children) {
@@ -333,6 +408,24 @@ impl SiteSpec {
                     }
                     _ => return None,
                 },
+                (["redir", to, code], None) if !redirect && (*code == "permanent" || *code == "temporary") => {
+                    redirect = true;
+                    spec.kind = Kind::Redirect;
+                    spec.temporary = *code == "temporary";
+                    match to.strip_suffix("{uri}") {
+                        Some(base) => (spec.redirect_to, spec.keep_path) = (base.to_string(), true),
+                        None => spec.redirect_to = to.to_string(),
+                    }
+                }
+                (["root", "*", dir], None) if !root => {
+                    root = true;
+                    spec.root = dir.to_string();
+                }
+                (["file_server", rest @ ..], None) if !files && (rest.is_empty() || rest == ["browse"]) => {
+                    files = true;
+                    spec.kind = Kind::Static;
+                    spec.browse = !rest.is_empty();
+                }
                 (["reverse_proxy", up], c) if !proxy => {
                     proxy = true;
                     spec.upstream = up.to_string();
@@ -355,7 +448,13 @@ impl SiteSpec {
         // The base lines must be exactly the ones `render` writes
         spec.hsts = tls || header;
         let ok_base = base_lines(spec.hsts, sn) == (tls, plain, header);
-        (ok_base && proxy && spec.check(sn).is_ok()).then_some(spec)
+        // Exactly one action: a proxy, a redirection, or a folder served
+        let one = match (proxy, redirect, root || files) {
+            (true, false, false) | (false, true, false) => true,
+            (false, false, true) => root && files,
+            _ => false,
+        };
+        (ok_base && one && spec.check(sn).is_ok()).then_some(spec)
     }
 }
 
@@ -616,6 +715,41 @@ mod tests {
         assert_eq!(SiteSpec::from_text(&text, &base), Some(spec));
         // Snippets set but not imported: not a form site
         assert!(SiteSpec::from_text("a.example.com {\n\treverse_proxy a:1\n}\n", &base).is_none());
+    }
+
+    #[test]
+    fn redirect_and_static() {
+        let r = SiteSpec {
+            kind: Kind::Redirect,
+            hosts: vec!["old.example.com".into()],
+            redirect_to: "new.example.com/".into(),
+            keep_path: true,
+            hsts: true,
+            ..Default::default()
+        };
+        r.check(&sn()).unwrap();
+        let text = r.render(&sn());
+        assert_eq!(text, "old.example.com {\n\timport base_hsts\n\tredir https://new.example.com{uri} permanent\n}\n");
+        let back = SiteSpec::from_text(&text, &sn()).unwrap();
+        assert_eq!((back.kind, back.keep_path, back.temporary), (Kind::Redirect, true, false));
+        assert_eq!(back.render(&sn()), text);
+        let tmp = SiteSpec { keep_path: false, temporary: true, redirect_to: "https://x.example.com/page".into(), ..r.clone() };
+        assert!(tmp.render(&sn()).contains("redir https://x.example.com/page temporary"));
+        for bad in ["", "https://", "a b", "x{uri}", "\"q\"", "/local"] {
+            assert!(SiteSpec { redirect_to: bad.into(), ..r.clone() }.check(&sn()).is_err(), "{bad}");
+        }
+
+        let s = SiteSpec { kind: Kind::Static, hosts: vec!["files.example.com".into()], root: "/srv/files".into(), browse: true, hsts: true, access: "lan".into(), ..Default::default() };
+        let text = s.render(&sn());
+        assert_eq!(text, "files.example.com {\n\timport base_hsts\n\timport lan\n\troot * /srv/files\n\tfile_server browse\n}\n");
+        assert_eq!(SiteSpec::from_text(&text, &sn()), Some(s.clone()));
+        for bad in ["srv", "/srv/../etc", "/srv/a b", "/srv/{x}"] {
+            assert!(SiteSpec { root: bad.into(), ..s.clone() }.check(&sn()).is_err(), "{bad}");
+        }
+        assert!(SiteSpec { streaming: true, ..s.clone() }.check(&sn()).is_err());
+        // Two actions in one site, or root without file_server: text mode
+        assert!(SiteSpec::from_text("a.example.com {\n\timport base_hsts\n\tredir https://b.example.com permanent\n\treverse_proxy a:1\n}\n", &sn()).is_none());
+        assert!(SiteSpec::from_text("a.example.com {\n\timport base_hsts\n\troot * /srv\n}\n", &sn()).is_none());
     }
 
     #[test]

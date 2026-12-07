@@ -35,8 +35,57 @@
             <div class="space-y-4" @input.debounce.100ms="previewSoon()" @change="previewSoon()">
               <label class="block"><span class="text-xs text-neutral-400">Domaines <span class="text-neutral-600">(séparés par des virgules)</span></span>
                 <input x-model="ed.hosts" @input="ed.hostTouched = true; hostToName()" class="mt-1 w-full inp py-2" :placeholder="'app.' + (info?.base_domain || 'example.com')" autocomplete="off"></label>
-              <label class="block"><span class="text-xs text-neutral-400">Cible <span class="text-neutral-600">(conteneur:port, IP:port ou https://hôte:port)</span></span>
-                <input x-model="ed.spec.upstream" class="mt-1 w-full inp py-2 font-mono" placeholder="mon-conteneur:8080" autocomplete="off"></label>
+              <div>
+                <span class="text-xs text-neutral-400">Le site</span>
+                <div class="mt-1 grid grid-cols-3 gap-2">
+                  <template x-for="k in KINDS" :key="k.key">
+                    <button type="button" @click="setKind(k.key)" class="text-left rounded-md border px-3 py-2" :class="ed.spec.kind === k.key ? 'border-emerald-600 bg-emerald-950/30' : 'border-neutral-700 hover:border-neutral-500'">
+                      <span class="text-sm" x-text="k.label"></span><span class="block text-[11px] text-neutral-500" x-text="k.help"></span>
+                    </button>
+                  </template>
+                </div>
+              </div>
+              <!-- Application: target, with the running containers -->
+              <div x-show="ed.spec.kind === 'proxy'">
+                <label class="block"><span class="text-xs text-neutral-400">Cible <span class="text-neutral-600">(conteneur:port, IP:port ou https://hôte:port)</span></span>
+                  <input x-model="ed.spec.upstream" class="mt-1 w-full inp py-2 font-mono" placeholder="mon-conteneur:8080" autocomplete="off"></label>
+                <div x-show="suggestions.length" class="mt-2">
+                  <div class="text-[11px] text-neutral-500 mb-1">Conteneurs en cours d'exécution</div>
+                  <div class="mt-1 flex flex-wrap gap-1.5">
+                    <template x-for="s in suggestions" :key="s.target">
+                      <button type="button" @click="pickContainer(s)" class="rounded-md border border-neutral-700 px-2 py-1 text-left hover:border-emerald-600 hover:bg-emerald-950/30"
+                        :title="s.image + (s.networks.length ? ' · réseaux ' + s.networks.join(', ') : '') + (s.used_by.length ? ' · déjà utilisé par ' + s.used_by.join(', ') : '')">
+                        <span class="font-mono text-xs text-neutral-200" x-text="s.target"></span>
+                        <span class="block text-[10px] text-neutral-500" x-text="(s.project ? s.project + ' · ' : '') + s.image.split('@')[0] + (s.used_by.length ? ' · utilisé par ' + s.used_by.join(', ') : '')"></span>
+                      </button>
+                    </template>
+                  </div>
+                  <p class="mt-1 text-[11px] text-neutral-600">Caddy doit partager un réseau Docker avec le conteneur pour joindre son nom.</p>
+                </div>
+                <p x-show="!ed.site && dockers && !dockers.available" class="mt-1 text-[11px] text-neutral-600" x-text="'Suggestions de conteneurs indisponibles : ' + (dockers?.error || '')"></p>
+              </div>
+              <!-- Redirection -->
+              <div x-show="ed.spec.kind === 'redirect'" class="space-y-2">
+                <label class="block"><span class="text-xs text-neutral-400">Vers <span class="text-neutral-600">(adresse ou domaine)</span></span>
+                  <input x-model="ed.spec.redirect_to" class="mt-1 w-full inp py-2 font-mono" placeholder="https://nouveau.example.com" autocomplete="off"></label>
+                <label class="flex items-start gap-3 cursor-pointer">
+                  <span class="switch mt-0.5"><input type="checkbox" x-model="ed.spec.keep_path"><span></span></span>
+                  <span class="flex-1"><span class="text-sm text-neutral-100">Garder le chemin</span><span class="block text-xs text-neutral-500">/page?x=1 mène à la même page sur la nouvelle adresse</span></span>
+                </label>
+                <label class="flex items-start gap-3 cursor-pointer">
+                  <span class="switch mt-0.5"><input type="checkbox" x-model="ed.spec.temporary"><span></span></span>
+                  <span class="flex-1"><span class="text-sm text-neutral-100">Temporaire (302)</span><span class="block text-xs text-neutral-500">Sinon permanente (301) : navigateurs et moteurs de recherche la retiennent</span></span>
+                </label>
+              </div>
+              <!-- Static files -->
+              <div x-show="ed.spec.kind === 'static'" class="space-y-2">
+                <label class="block"><span class="text-xs text-neutral-400">Dossier <span class="text-neutral-600">(chemin dans le conteneur Caddy)</span></span>
+                  <input x-model="ed.spec.root" class="mt-1 w-full inp py-2 font-mono" placeholder="/srv/mon-site" autocomplete="off"></label>
+                <label class="flex items-start gap-3 cursor-pointer">
+                  <span class="switch mt-0.5"><input type="checkbox" x-model="ed.spec.browse"><span></span></span>
+                  <span class="flex-1"><span class="text-sm text-neutral-100">Lister les fichiers</span><span class="block text-xs text-neutral-500">Affiche le contenu des dossiers sans page index.html</span></span>
+                </label>
+              </div>
               <label class="block"><span class="text-xs text-neutral-400">Description <span class="text-neutral-600">(commentaire en tête du fichier)</span></span>
                 <input x-model="ed.spec.description" class="mt-1 w-full inp py-2"></label>
               <div>
@@ -67,13 +116,13 @@
                   </div>
                 </div>
                 <template x-for="t in TOGGLES" :key="t.key">
-                  <label class="flex items-start gap-3 py-2.5 cursor-pointer">
+                  <label x-show="t.key === 'hsts' || ed.spec.kind === 'proxy'" class="flex items-start gap-3 py-2.5 cursor-pointer">
                     <span class="switch mt-0.5"><input type="checkbox" x-model="ed.spec[t.key]"><span></span></span>
                     <span class="flex-1"><span class="text-sm text-neutral-100" x-text="t.label"></span><span class="block text-xs text-neutral-500" x-text="t.help"></span></span>
                   </label>
                 </template>
               </div>
-              <label class="flex items-center gap-3"><span class="text-sm">Taille maximale des envois</span>
+              <label x-show="ed.spec.kind !== 'redirect'" class="flex items-center gap-3"><span class="text-sm">Taille maximale des envois</span>
                 <input x-model="ed.spec.max_body" class="w-28 inp font-mono" placeholder="illimitée">
                 <span class="text-xs text-neutral-500">ex. 10MB, 64KB</span></label>
               <div x-show="!(ed.spec.access || ed.protectOn || ed.spec.sso)" class="rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200">⚠ Ce site sera joignable depuis Internet sans aucune protection. Activez au moins la protection Internet ou la connexion obligatoire.</div>

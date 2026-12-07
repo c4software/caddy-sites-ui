@@ -37,7 +37,7 @@
             </div>
             <label class="switch" :title="s.enabled ? 'Désactiver' : 'Activer'"><input type="checkbox" :checked="s.enabled" @change="toggle(s, $event.target)"><span></span></label>
           </div>
-          <div class="font-mono text-xs truncate" :class="siteDown(s) ? 'text-rose-300' : 'text-neutral-400'" :title="s.features.upstreams.map((u) => u + ' · ' + healthTitle(u)).join('\n')" x-text="'→ ' + (s.features.upstreams.slice(0, 2).join(', ') || '—') + (s.features.upstreams.length > 2 ? ' +' + (s.features.upstreams.length - 2) : '')"></div>
+          <div class="font-mono text-xs truncate" :class="siteDown(s) ? 'text-rose-300' : 'text-neutral-400'" :title="s.features.upstreams.map((u) => u + ' · ' + healthTitle(u)).join('\n')" x-text="'→ ' + (s.features.upstreams.slice(0, 2).join(', ') || noTarget(s)) + (s.features.upstreams.length > 2 ? ' +' + (s.features.upstreams.length - 2) : '')"></div>
           <div class="flex flex-wrap gap-1 items-center">
             <template x-for="(b, i) in badges(s)" :key="i"><span class="px-1.5 py-0.5 rounded border text-[11px]" :class="b[0]" x-text="b[1]"></span></template>
             <span x-show="exposed(s)" class="text-amber-400 text-[11px]" title="Joignable depuis Internet sans protection ni connexion">⚠ exposé sans protection</span>
@@ -76,7 +76,7 @@
             </td>
             <td class="py-3 pr-3 font-mono text-xs text-neutral-400">
               <template x-for="(u, i) in s.features.upstreams.slice(0, 3)" :key="i"><div class="flex items-center gap-1.5 max-w-[16rem]" :title="healthTitle(u)"><span class="w-2 h-2 shrink-0 rounded-full" :class="!upHealth(u) ? 'bg-neutral-700' : upHealth(u).ok ? 'bg-emerald-500' : 'bg-rose-500 animate-pulse'"></span><span class="truncate" :class="upHealth(u)?.ok === false && s.enabled && 'text-rose-300'" x-text="u"></span></div></template>
-              <span x-show="!s.features.upstreams.length">—</span>
+              <span x-show="!s.features.upstreams.length" class="truncate block max-w-[16rem]" x-text="noTarget(s)"></span>
               <div x-show="s.features.upstreams.length > 3" class="text-neutral-600" x-text="'+' + (s.features.upstreams.length - 3)"></div>
             </td>
             <td class="py-3 pr-3"><div class="flex flex-wrap gap-1 items-center">

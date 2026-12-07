@@ -15,6 +15,7 @@ mod bootstrap;
 mod caddy;
 mod certs;
 mod config;
+mod docker;
 mod geo;
 mod health;
 mod history;

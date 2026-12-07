@@ -69,6 +69,8 @@ pub struct Config {
     pub geo_dir: Option<PathBuf>,
     /// Caddy's data directory, read-only: certificates
     pub caddy_data_dir: PathBuf,
+    /// Docker API for container suggestions: unix:// socket or tcp:// socket proxy
+    pub docker: Option<crate::docker::Endpoint>,
     pub base_domain: String,
     pub home: Home,
     pub snippets: Snippets,
@@ -114,6 +116,7 @@ impl Config {
             backlog_days: env("BACKLOG_DAYS", "7").parse().unwrap_or(7),
             geo_dir: (geo != "off").then(|| PathBuf::from(geo)),
             caddy_data_dir: PathBuf::from(env("CADDY_DATA_DIR", "/caddy-data")),
+            docker: crate::docker::endpoint(&env("DOCKER_HOST", "unix:///var/run/docker.sock")),
             base_domain: env("BASE_DOMAIN", "example.com"),
             home: Home {
                 name: env("HOME_NAME", "Caddy"),
