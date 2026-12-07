@@ -5,7 +5,7 @@ use crate::caddy::{self, Caddy};
 use crate::config::{Config, Snippets};
 use crate::geo::Geo;
 use crate::logs::Logs;
-use crate::{settings, sites};
+use crate::{health, settings, sites};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -22,6 +22,8 @@ pub struct App {
     pub logs: Arc<Logs>,
     pub geo: Arc<Geo>,
     pub caddy: Caddy,
+    /// Last check of the site targets
+    pub health: health::Checks,
     /// Held by each change, from reading files to saving settings
     pub edit: tokio::sync::Mutex<()>,
     /// Named events of the page stream besides requests (site list, statistics…)
@@ -35,6 +37,7 @@ impl App {
         App {
             settings: RwLock::new(settings::load(&cfg.conf_dir, &cfg.snippets)),
             caddy: Caddy::new(cfg.clone()),
+            health: health::Checks::default(),
             cfg,
             logs,
             geo,
@@ -78,6 +81,17 @@ impl App {
         let sn = self.snippets();
         let list = sites::list(&self.cfg.sites_dir, &sn)?;
         Ok(json!({ "sites": list, "roles": sn }))
+    }
+
+    /// Targets of the enabled sites
+    pub fn upstreams(&self) -> Vec<String> {
+        let sn = self.snippets();
+        sites::list(&self.cfg.sites_dir, &sn)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|s| s.enabled)
+            .flat_map(|s| s.features.upstreams)
+            .collect()
     }
 
     pub fn site_file(&self, name: &str, enabled: bool) -> PathBuf {

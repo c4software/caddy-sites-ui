@@ -46,6 +46,7 @@ pub async fn events(State(app): Shared) -> Sse<impl Stream<Item = Result<Event, 
         "recent": recent_events(&app, &[]),
         "sites": app.sites_value().ok(),
         "stats": host_stats(&app),
+        "health": app.health.snapshot(),
     });
     let first = tokio_stream::once(Ok(Event::default().event("hello").data(hello.to_string())));
     Sse::new(first.chain(requests.merge(named))).keep_alive(KeepAlive::default())
@@ -67,6 +68,23 @@ pub fn spawn_ticker(app: Arc<App>) {
             let Ok(_idle) = app.edit.try_lock() else { continue };
             app.push("stats", &json!({ "stats": host_stats(&app), "info": info_value(&app) }));
             app.notify_sites();
+        }
+    });
+}
+
+/// Every 30 s: checks the targets of the enabled sites, and sends their
+/// state to the pages when one changed
+pub fn spawn_health(app: Arc<App>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(crate::health::INTERVAL);
+        loop {
+            tokio::select! {
+                _ = tick.tick() => {}
+                _ = app.health.now.notified() => tick.reset(),
+            }
+            if app.health.run(app.upstreams()).await {
+                app.push("health", &json!(app.health.snapshot()));
+            }
         }
     });
 }

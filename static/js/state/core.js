@@ -118,6 +118,7 @@ export const core = () => ({
       live.pending = [];
       this.addEvents(d.recent, false);
       this.stats = d.stats;
+      this.health = d.health || {};
       live.counts = new Map();
       if (d.sites) this.applySites(d.sites);
       else this.computeTraffic();
@@ -126,6 +127,7 @@ export const core = () => ({
       if (geomap.map) geomap.load();
     });
     on('sites', (d) => this.applySites(d));
+    on('health', (d) => (this.health = d));
     on('stats', (d) => {
       Object.assign(this.info, d.info);
       this.stats = d.stats;

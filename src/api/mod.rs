@@ -56,6 +56,7 @@ async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Respons
         let res = next.run(req).await;
         if res.status().is_success() {
             app.notify_sites();
+            app.health.now.notify_one();
         }
         res
     })

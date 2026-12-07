@@ -31,7 +31,7 @@
   <div class="flex-1 min-h-0 overflow-y-auto pb-3">
     <template x-for="s in sideSites" :key="s.name">
       <button @click="openLogs(s)" :title="'Requêtes de ' + (s.hosts[0] || s.name)" class="w-full flex items-center gap-2.5 px-4 py-1.5 text-left text-sm hover:bg-neutral-800/60" :class="!s.enabled && 'opacity-40'">
-        <span class="w-6 h-6 shrink-0 rounded-full grid place-items-center text-[11px] font-semibold text-white" :style="{ background: avatarColor(s.name) }" x-text="initial(s)"></span>
+        <span class="relative w-6 h-6 shrink-0 rounded-full grid place-items-center text-[11px] font-semibold text-white" :style="{ background: avatarColor(s.name) }"><span x-text="initial(s)"></span><span x-show="siteDown(s)" class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-neutral-900" title="Cible injoignable"></span></span>
         <span class="truncate" x-text="shortHost(s.hosts[0] || s.name)"></span>
         <span x-show="traffic[s.name]?.hour" class="ml-auto text-[10px] px-1.5 rounded-full" :class="traffic[s.name]?.blocked ? 'bg-rose-900/60 text-rose-300' : 'bg-neutral-800 text-neutral-400'" x-text="num(traffic[s.name]?.hour)"></span>
       </button>

@@ -15,6 +15,7 @@ mod bootstrap;
 mod caddy;
 mod config;
 mod geo;
+mod health;
 mod history;
 mod logs;
 mod settings;
@@ -37,6 +38,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let app = Arc::new(app::App::new(cfg.clone(), logs, geo));
     api::stream::spawn_ticker(app.clone());
+    api::stream::spawn_health(app.clone());
 
     let router = api::router(app.clone()).fallback(web::serve).with_state(app);
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;

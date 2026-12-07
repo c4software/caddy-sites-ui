@@ -11,6 +11,7 @@ export const FILTERS = [
   ['public', 'Internet'],
   ['unprotected', 'Internet sans protection'],
   ['advanced', 'Mode texte'],
+  ['down', 'Cible injoignable'],
   ['off', 'Désactivés'],
 ];
 
@@ -22,6 +23,8 @@ export const sites = () => ({
   sites: [],
   /** Statistics per host, from the server */
   stats: {},
+  /** State of each target checked by the server: { ok, error, since } */
+  health: {},
   /** Counters per site name, computed from stats + live requests */
   traffic: {},
   search: '',
@@ -106,6 +109,7 @@ export const sites = () => ({
       case 'public': return !x.access && !x.http_only;
       case 'unprotected': return this.exposed(s);
       case 'advanced': return !s.spec;
+      case 'down': return this.siteDown(s);
       case 'off': return !s.enabled;
       default: return true;
     }
@@ -116,6 +120,16 @@ export const sites = () => ({
   setLayout(l) {
     this.layout = l;
     localStorage.setItem('sites-layout', l);
+  },
+
+  /** Check of a target, if it was checked */
+  upHealth(u) { return this.health[u]; },
+  /** An enabled site with a target that does not answer */
+  siteDown(s) { return s.enabled && s.features.upstreams.some((u) => this.health[u]?.ok === false); },
+  healthTitle(u) {
+    const h = this.health[u];
+    if (!h) return 'Non vérifiée (adresse locale, socket ou valeur variable)';
+    return `${h.ok ? 'Répond' : `Injoignable : ${h.error}`} depuis ${new Date(h.since * 1000).toLocaleString('fr-FR')}`;
   },
 
   exposed(s) {

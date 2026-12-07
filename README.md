@@ -22,6 +22,10 @@ Tailwind and Leaflet from CDNs). The interface is in French.
   Other files are edited as text.
 - **Safe changes**: every change is checked with `caddy validate`, then applied with
   `caddy reload`. When either fails, the files are put back as they were and the error is shown.
+- **Target health**: every 30 s (and right after a change), a TCP connection to each target of the enabled
+  sites; a target that does not answer shows red in the list and the sidebar, with the reason and since when,
+  and a filter lists those sites. Loopback addresses, Unix sockets and placeholders are not checked (they are
+  Caddy's, not this container's): the container must reach the targets, e.g. on Caddy's Docker network.
 - **History**: each file changed through the page keeps its last 50 versions (in
   `.caddy-sites-ui/history/` next to the Caddyfile), including changes found made by hand in between and
   deletions. Any version can be compared with the current file and restored, with the same checks; a site
