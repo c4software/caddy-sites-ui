@@ -73,8 +73,6 @@ pub struct Config {
     pub docker: Option<crate::docker::Endpoint>,
     /// Seconds between two checks of the targets; none: not checked
     pub health_interval: Option<u64>,
-    /// Alerts on (ALERTS=off turns them off, whatever the channels)
-    pub alerts: bool,
     pub base_domain: String,
     pub home: Home,
     pub snippets: Snippets,
@@ -126,7 +124,6 @@ impl Config {
                 Ok(s) => Some(s.max(5)),
                 Err(_) => Some(30),
             },
-            alerts: !matches!(env("ALERTS", "on").to_ascii_lowercase().as_str(), "off" | "0" | "false" | "no"),
             base_domain: env("BASE_DOMAIN", "example.com"),
             home: Home {
                 name: env("HOME_NAME", "Caddy"),

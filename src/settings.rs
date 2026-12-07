@@ -250,7 +250,6 @@ pub struct Saved {
     pub block_snippet: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<crate::blocks::Block>,
-    pub alerts: crate::alerts::AlertSettings,
 }
 
 fn block_snippet() -> String {
@@ -259,7 +258,7 @@ fn block_snippet() -> String {
 
 impl Default for Saved {
     fn default() -> Saved {
-        Saved { roles: Roles::default(), block_snippet: block_snippet(), blocks: vec![], alerts: Default::default() }
+        Saved { roles: Roles::default(), block_snippet: block_snippet(), blocks: vec![] }
     }
 }
 
@@ -342,7 +341,6 @@ pub fn check(saved: &Saved) -> Result<(), String> {
     if !ok_snippet_name(&saved.block_snippet) {
         return Err(format!("nom de snippet invalide : {}", saved.block_snippet));
     }
-    saved.alerts.check()?;
     if saved.blocks.len() > crate::blocks::MAX_ENTRIES {
         return Err(format!("trop d'adresses bloquées (au plus {})", crate::blocks::MAX_ENTRIES));
     }
@@ -377,6 +375,16 @@ mod tests {
     use super::*;
 
     const SNIPPETS: &str = "# Base\n(base) {\n\ttls internal\n}\n\n# Local\n(local_only) {\n\t@hors_local not remote_ip 192.168.0.0/16 10.0.0.0/8\n\tabort @hors_local\n}\n\n(limit) {\n\trate_limit {\n\t\tzone {args[0]} {\n\t\t\tevents {args[1]}\n\t\t}\n\t}\n}\n";
+
+    #[test]
+    fn old_file_with_alerts_still_loads() {
+        // Written by 0.2/0.3, which had alert thresholds
+        let text = r#"{"tls":"base","block_snippet":"blocage","alerts":{"down_minutes":3,"errors_5min":25,"refused_5min":500,"certs":true}}"#;
+        let s: Saved = serde_json::from_str(text).unwrap();
+        assert_eq!(s.roles.tls, "base");
+        assert_eq!(s.block_snippet, "blocage");
+        assert!(!serde_json::to_string(&s).unwrap().contains("alerts"));
+    }
 
     #[test]
     fn discovers() {

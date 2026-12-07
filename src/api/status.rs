@@ -1,0 +1,83 @@
+//! State for a monitoring tool (Home Assistant, Uptime Kuma, Gatus…):
+//! targets that do not answer, server errors and refused requests over the
+//! last 5 minutes, certificates that expire. Read-only: this tool sends
+//! nothing, the monitoring tool polls this and decides when to warn.
+
+use super::stats::host_of;
+use super::Shared;
+use crate::app::{internal, now, ApiResult};
+use crate::sites;
+use axum::extract::State;
+use axum::Json;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+pub async fn get(State(app): Shared) -> ApiResult {
+    let t = now() as i64;
+    let list = sites::list(&app.cfg.sites_dir, &app.snippets()).map_err(|e| internal("sites illisibles", e))?;
+
+    // Targets that do not answer, with the enabled sites using them
+    let health = app.health.snapshot();
+    let mut by_target: HashMap<&str, Vec<String>> = HashMap::new();
+    for site in list.iter().filter(|x| x.enabled) {
+        for u in &site.features.upstreams {
+            by_target.entry(u.as_str()).or_default().push(site.name.clone());
+        }
+    }
+    let mut down: Vec<(&str, Vec<String>, u64, String)> = by_target
+        .into_iter()
+        .filter_map(|(u, sites)| health.get(u).filter(|h| !h.ok).map(|h| (u, sites, h.since, h.error.clone())))
+        .collect();
+    down.sort();
+    let down: Vec<Value> = down
+        .into_iter()
+        .map(|(u, sites, since, error)| json!({ "target": u, "sites": sites, "since": since, "minutes": (t - since as i64).max(0) / 60, "error": error }))
+        .collect();
+
+    // Last 5 whole minutes and the current one
+    let from = t / 60 - 5;
+    let (mut refused, mut error_total, mut errors) = (0u64, 0u64, Vec::new());
+    {
+        let agg = app.logs.agg.lock().unwrap();
+        for m in agg.hosts.values() {
+            refused += m.range(from..).map(|(_, b)| b.blocked).sum::<u64>();
+            error_total += m.range(from..).map(|(_, b)| b.errors).sum::<u64>();
+        }
+        // Per enabled site (a host shared by two sites counts for both)
+        for site in list.iter().filter(|x| x.enabled) {
+            let mut hosts: Vec<String> = site.hosts.iter().map(|h| host_of(h)).collect();
+            hosts.sort();
+            hosts.dedup();
+            let n: u64 = hosts.iter().filter_map(|h| agg.hosts.get(h)).map(|m| m.range(from..).map(|(_, b)| b.errors).sum::<u64>()).sum();
+            if n > 0 {
+                errors.push((site.name.clone(), n));
+            }
+        }
+    }
+    errors.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+    // Certificates in use that expire soon or have expired
+    let certs_all = super::certs::certs_value(&app).map_err(|e| internal("certificats illisibles", e))?;
+    let certs: Vec<Value> = certs_all["certs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["used"].as_array().is_some_and(|u| !u.is_empty()) && matches!(c["state"].as_str(), Some("expiring" | "expired")))
+        .map(|c| json!({ "name": c["names"][0].as_str().unwrap_or("?"), "state": c["state"], "not_after": c["not_after"] }))
+        .collect();
+
+    Ok(Json(json!({
+        "ok": down.is_empty() && certs.is_empty(),
+        // The log history is still being read: the 5-minute counts may be low
+        "ready": !app.logs.loading.load(std::sync::atomic::Ordering::Relaxed),
+        "health_checks": app.cfg.health_interval.is_some(),
+        "targets_down": down.len(),
+        "down": down,
+        "errors_5min": error_total,
+        "errors": errors.into_iter().map(|(site, count)| json!({ "site": site, "count": count })).collect::<Vec<_>>(),
+        "refused_5min": refused,
+        "certs_expiring": certs.len(),
+        "certs": certs,
+        "ts": t,
+    })))
+}

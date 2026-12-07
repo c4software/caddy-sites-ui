@@ -44,7 +44,6 @@ export const settings = () => ({
     }
     this.loadSettings().catch((e) => this.toast('Réglages illisibles', e));
     this.loadHistoryFiles();
-    this.loadAlerts();
   },
 
   roleLine(r, name) { return r.key === 'public' ? `import ${name} <zone> <requêtes/min>` : `import ${name}`; },

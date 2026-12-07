@@ -50,9 +50,8 @@ Tailwind and Leaflet from CDNs). The interface is in French.
     read from the log files, rotated ones included, with the same filters;
   - traffic, one page with three tabs: clients on the world map; live, the map and the feed together
     with arcs for the requests the filters keep; graph of clients → Caddy → sites;
-  - alerts to Telegram and/or a webhook (Home Assistant or any JSON receiver): a target that stops
-    answering and when it answers again, a burst of server errors on a site, a burst of refused requests,
-    a certificate close to expiry; thresholds on the settings page, with a test button;
+  - a JSON status for monitoring tools, `/api/status` (see [Monitoring](#monitoring)): this tool sends
+    no alerts itself;
   - blocked addresses: block one from the feed, the map or the statistics, for an hour to a month or
     without limit, with a reason; Caddy closes its connections on every site, and an expired block is
     taken out by itself;
@@ -190,6 +189,62 @@ edited as text. A snippet still used by a site cannot be removed.
 The roles are saved in `caddy-sites-ui.json` next to the Caddyfile. The `SNIPPET_*` and
 `ACCESS_SNIPPETS` variables only give the initial values when that file does not exist.
 
+## Monitoring
+
+caddy-sites-ui sends no alerts: when to warn, how often and where is the job of the monitoring tool you
+already run. It gives that tool what it sees, at `GET /api/status`:
+
+```json
+{
+  "ok": false,
+  "ready": true,
+  "health_checks": true,
+  "targets_down": 1,
+  "down": [{ "target": "https://192.0.2.10:5001", "sites": ["nas"], "since": 1765100000, "minutes": 12, "error": "pas de réponse" }],
+  "errors_5min": 31,
+  "errors": [{ "site": "cloud", "count": 31 }],
+  "refused_5min": 240,
+  "certs_expiring": 0,
+  "certs": [],
+  "ts": 1765100720
+}
+```
+
+- `ok`: no target down and no certificate in use that expires within the warning delay or has expired;
+- `down`: targets of enabled sites that do not answer the TCP check (none when `HEALTH_INTERVAL=0`);
+- `errors_5min`, `refused_5min`: server errors (5xx) and requests refused by Caddy over the last 5
+  minutes, all hosts, from the access log; `errors` splits the 5xx by enabled site (`ready` is false while the history is still being read at startup);
+- `certs`: certificates in use, `state` `expiring` or `expired`, `not_after` in seconds.
+
+Like every read of the API, it has no authentication of its own: poll it from inside (the Docker
+network, or a port published on `127.0.0.1`), not through the public site.
+
+Home Assistant, with a REST sensor (`configuration.yaml`, or a package):
+
+```yaml
+rest:
+  - resource: http://127.0.0.1:8089/api/status
+    scan_interval: 60
+    sensor:
+      - name: Caddy cibles injoignables
+        value_template: "{{ value_json.targets_down }}"
+        json_attributes: [down]
+      - name: Caddy erreurs serveur 5 min
+        value_template: "{{ value_json.errors_5min }}"
+        json_attributes: [errors]
+      - name: Caddy requêtes refusées 5 min
+        value_template: "{{ value_json.refused_5min }}"
+      - name: Caddy certificats à renouveler
+        value_template: "{{ value_json.certs_expiring }}"
+        json_attributes: [certs]
+```
+
+then an automation on these sensors (above 0 for a few minutes, above a threshold…) sends the
+notification. Uptime Kuma (*HTTP(s) - Json Query*, `ok`) or Gatus (`[BODY].ok == true`) work the same way.
+
+Up to 0.3.0 the tool sent alerts itself (`ALERT_TELEGRAM_*`, `ALERT_WEBHOOK_URL`, `ALERTS`): these
+variables are now ignored, with a line in the log at startup.
+
 ## Environment
 
 | Variable | Default | |
@@ -204,10 +259,7 @@ The roles are saved in `caddy-sites-ui.json` next to the Caddyfile. The `SNIPPET
 | `GEO_DIR` | `/geo` | DB-IP City Lite database, refreshed monthly; `off` disables geolocation |
 | `CADDY_DATA_DIR` | `/caddy-data` | Caddy's data directory, read-only: certificates (`.crt` files only) |
 | `HEALTH_INTERVAL` | `30` | Seconds between two TCP checks of the targets (at least 5); `0` turns the checks off |
-| `ALERTS` | `on` | `off` turns the alerts off, whatever channel is set |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker API for container suggestions (`unix://` or `tcp://`, one GET of the containers); off when unreachable |
-| `ALERT_TELEGRAM_TOKEN`, `ALERT_TELEGRAM_CHAT` | — | Telegram bot token and chat id for alerts |
-| `ALERT_WEBHOOK_URL` | — | Alerts as JSON `POST` (`title`, `kind`, `subject`, `message`, `ts`), e.g. a Home Assistant webhook (`https://ha.example.com/api/webhook/<id>`) |
 | `BASE_DOMAIN` | `example.com` | suggested suffix for new sites |
 | `HOME_NAME`, `HOME_LAT`, `HOME_LON` | `Caddy`, Paris | server position on the map |
 | `LISTEN` | `0.0.0.0:8080` | |

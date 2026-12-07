@@ -1,6 +1,5 @@
 //! HTTP API, under /api. Reads are GET; every change goes through `guard`.
 
-pub mod alerts;
 mod blocks;
 mod certs;
 mod containers;
@@ -9,6 +8,7 @@ mod overview;
 mod settings;
 mod sites;
 mod stats;
+mod status;
 pub mod stream;
 mod traffic;
 
@@ -46,8 +46,8 @@ async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Respons
     if req.headers().get("x-requested-by").map(|v| v != "caddy-sites-ui").unwrap_or(true) {
         return refuse(StatusCode::FORBIDDEN, "En-tête x-requested-by manquant");
     }
-    // Preview of the form, test message: change nothing
-    if matches!(req.uri().path(), "/api/render" | "/api/alerts/test") {
+    // Preview of the form: changes nothing
+    if req.uri().path() == "/api/render" {
         return next.run(req).await;
     }
     let (parts, body) = req.into_parts();
@@ -92,8 +92,7 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
         .route("/api/blocks", get(blocks::list).post(blocks::add))
         .route("/api/blocks/remove", post(blocks::remove))
         .route("/api/blocks/setup", post(blocks::setup))
-        .route("/api/alerts", get(alerts::get).put(alerts::put))
-        .route("/api/alerts/test", post(alerts::test))
+        .route("/api/status", get(status::get))
         .route("/api/ips", get(traffic::ips))
         .route("/api/recent", get(traffic::recent))
         .route("/api/search", get(traffic::search))

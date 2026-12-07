@@ -9,7 +9,6 @@
 //! - `app`: state shared by the API and the workers
 //! - `api`: HTTP handlers, `web`: the page
 
-mod alerts;
 mod api;
 mod app;
 mod blocks;
@@ -46,7 +45,10 @@ async fn main() -> anyhow::Result<()> {
     api::stream::spawn_ticker(app.clone());
     api::stream::spawn_health(app.clone());
     api::stream::spawn_blocks(app.clone());
-    api::alerts::spawn(app.clone());
+    // Alerts were taken out in 0.4.0: say so to those who had set them
+    if ["ALERTS", "ALERT_WEBHOOK_URL", "ALERT_TELEGRAM_TOKEN", "ALERT_TELEGRAM_CHAT"].iter().any(|v| std::env::var(v).is_ok_and(|s| !s.trim().is_empty())) {
+        eprintln!("alerts: no longer sent by caddy-sites-ui (ALERTS, ALERT_* ignored); poll /api/status from a monitoring tool, see the README");
+    }
 
     let router = api::router(app.clone()).fallback(web::serve).with_state(app);
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
