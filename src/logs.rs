@@ -195,7 +195,7 @@ impl Logs {
             s
         });
         // Database downloaded after this IP was first seen
-        if stat.kind == "public" && stat.lat.is_none() && stat.count.is_multiple_of(50) {
+        if stat.kind == "public" && stat.lat.is_none() {
             if let Some(p) = self.geo.lookup(ip) {
                 (stat.cc, stat.country, stat.city, stat.lat, stat.lon) = (p.cc, p.country, p.city, p.lat, p.lon);
             }
@@ -241,6 +241,29 @@ impl Logs {
             if let Ok(json) = serde_json::to_string(&ev) {
                 let _ = self.tx.send(Arc::new(json));
             }
+        }
+    }
+
+    /// Locates the addresses seen before the database was available
+    fn locate_missing(&self) {
+        let mut agg = self.agg.lock().unwrap();
+        let mut n = 0;
+        for s in agg.ips.values_mut().filter(|s| s.kind == "public" && s.lat.is_none()) {
+            let Ok(ip) = s.ip.parse::<IpAddr>() else { continue };
+            if let Some(p) = self.geo.lookup(ip) {
+                (s.cc, s.country, s.city, s.lat, s.lon) = (p.cc, p.country, p.city, p.lat, p.lon);
+                n += 1;
+            }
+        }
+        for ev in agg.recent.iter_mut().filter(|e| e.kind == "public" && e.lat.is_none()) {
+            if let Ok(ip) = ev.ip.parse::<IpAddr>() {
+                if let Some(p) = self.geo.lookup(ip) {
+                    (ev.cc, ev.country, ev.city, ev.lat, ev.lon) = (p.cc, p.country, p.city, p.lat, p.lon);
+                }
+            }
+        }
+        if n > 0 {
+            eprintln!("geo: {n} addresses located");
         }
     }
 
@@ -306,7 +329,12 @@ impl Logs {
         let mut partial: Vec<u8> = Vec::new();
         let mut first = true;
         let mut last_prune = std::time::Instant::now();
+        let mut geo_ready = self.geo.ready();
         loop {
+            if !geo_ready && self.geo.ready() {
+                geo_ready = true;
+                self.locate_missing();
+            }
             if file.is_none() {
                 if let Ok(f) = File::open(&path) {
                     ino = f.metadata().map(|m| m.ino()).unwrap_or(0);
