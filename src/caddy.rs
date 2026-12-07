@@ -85,7 +85,7 @@ fn clean(output: &str) -> String {
 
 impl Caddy {
     pub fn new(cfg: Arc<Config>) -> Caddy {
-        Caddy { history: History::new(&cfg.conf_dir, &cfg.sites_dir), cfg, lock: Mutex::new(()) }
+        Caddy { history: History::new(&cfg.conf_dir, &cfg.caddyfile, &cfg.sites_dir), cfg, lock: Mutex::new(()) }
     }
 
     async fn run(&self, args: &[&str]) -> Result<(), String> {

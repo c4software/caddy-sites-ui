@@ -3,7 +3,10 @@
 
 import { api } from '../lib/api.js';
 import { flag } from '../lib/format.js';
-import { STAT_CLASSES } from './stats.js';
+import { STAT_CLASSES, periods } from './stats.js';
+
+/** Latest request of the dashboard: older answers are dropped */
+let dashSeq = 0;
 
 /** Key figures: label, value, previous value, colour of the bars, values per hour */
 const TILES = [
@@ -20,11 +23,13 @@ export const dashboard = () => ({
   dashHours: 24,
 
   async loadDash() {
+    const seq = ++dashSeq;
     try {
       await this.ready;
-      this.dash = await api('GET', `/api/overview?hours=${this.dashHours}`);
+      const d = await api('GET', `/api/overview?hours=${this.dashHours}`);
+      if (seq === dashSeq) this.dash = d;
     } catch (e) {
-      this.toast('Tableau de bord illisible', e);
+      if (seq === dashSeq) this.toast('Tableau de bord illisible', e);
     }
   },
   dashEnter() { this.loadDash(); },
@@ -32,10 +37,7 @@ export const dashboard = () => ({
     this.dashHours = h;
     this.loadDash();
   },
-  get dashPeriods() {
-    const max = this.dash?.max_hours || 24 * (this.info?.backlog_days || 7);
-    return [['24 h', 24], [`${max / 24} j`, max]];
-  },
+  get dashPeriods() { return periods(this.dash?.max_hours || 24 * (this.info?.backlog_days || 7)); },
 
   /** Each tile: { label, text, sub, trend, bars, color } */
   get dashTiles() {
@@ -78,6 +80,7 @@ export const dashboard = () => ({
   dashCountry(c) {
     if (c.cc === 'local') return 'Réseau local';
     if (c.cc === 'tailscale') return 'Tailscale';
+    if (c.cc === '?') return 'Pays inconnu';
     return `${flag(c.cc)} ${c.cc}`;
   },
   openSite(name) {

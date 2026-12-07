@@ -1,7 +1,11 @@
 //! Statistics per site and per hour, over the days of history kept: response
 //! classes, response times (histogram), volume, and the most requested paths,
-//! clients and countries. Each hour keeps at most `TOP` entries of each list;
-//! the rest is counted as "other". Read by the statistics page of a site.
+//! clients and countries. Each hour keeps at most `TOP` entries of each list,
+//! the most frequent ones (Space-Saving: a new entry takes the place of the
+//! smallest and inherits its count, so a burst of one-off entries cannot push
+//! out a frequent one); what the lists leave out is reported as "other".
+//! Hosts are bounded too: when full, a new host replaces the least requested.
+//! Read by the statistics page of a site and the dashboard.
 
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -11,7 +15,7 @@ pub const DUR_EDGES: [f64; 14] = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0,
 /// Response classes, in this order: success, redirection, client error, refused by Caddy, server error
 pub const CLASSES: [&str; 5] = ["2xx", "3xx", "4xx", "refused", "5xx"];
 /// Entries of each list kept per hour
-const TOP: usize = 40;
+const TOP: usize = 80;
 /// Hosts followed in detail
 pub const MAX_HOSTS: usize = 150;
 /// Entries of each list in a report
@@ -38,14 +42,16 @@ pub fn class_index(status: u16) -> usize {
     }
 }
 
-/// Counts a key, or "other" (empty key) when the hour already has TOP of them
+/// Counts a key; when the hour already has TOP of them, it replaces the
+/// smallest and starts from its count (Space-Saving)
 fn bump(map: &mut HashMap<String, u64>, key: &str) {
     if let Some(n) = map.get_mut(key) {
         *n += 1;
     } else if map.len() < TOP {
         map.insert(key.to_string(), 1);
-    } else {
-        *map.entry(String::new()).or_default() += 1;
+    } else if let Some((min_key, min)) = map.iter().min_by_key(|(_, n)| **n).map(|(k, n)| (k.clone(), *n)) {
+        map.remove(&min_key);
+        map.insert(key.to_string(), min + 1);
     }
 }
 
@@ -64,6 +70,8 @@ pub struct Request<'a> {
 #[derive(Default)]
 pub struct Detail {
     pub hosts: HashMap<String, BTreeMap<i64, Hour>>,
+    /// Requests of each host over the hours kept, to pick the one to drop
+    totals: HashMap<String, u64>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -111,24 +119,37 @@ pub fn percentile(hist: &[u64], q: f64) -> Option<f64> {
     None
 }
 
-/// The largest entries, "other" last (empty key)
-fn top(map: HashMap<String, u64>) -> Vec<(String, u64)> {
-    let other = map.get("").copied().unwrap_or(0);
-    let mut v: Vec<(String, u64)> = map.into_iter().filter(|(k, _)| !k.is_empty()).collect();
+/// The largest entries, then "other" (empty key): the rest of `total`
+fn top(map: HashMap<String, u64>, total: u64) -> Vec<(String, u64)> {
+    let mut v: Vec<(String, u64)> = map.into_iter().collect();
     v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    let rest: u64 = v.iter().skip(REPORT_TOP).map(|x| x.1).sum::<u64>() + other;
     v.truncate(REPORT_TOP);
+    let rest = total.saturating_sub(v.iter().map(|x| x.1).sum());
     if rest > 0 {
         v.push((String::new(), rest));
     }
     v
 }
 
+/// Whether a site address covers a host of the log (`*.example.com` one label)
+fn covers(site: &str, host: &str) -> bool {
+    match site.strip_prefix("*.") {
+        Some(base) => host.split_once('.').is_some_and(|(l, rest)| !l.is_empty() && rest == base),
+        None => site == host,
+    }
+}
+
 impl Detail {
     pub fn add(&mut self, host: &str, r: &Request) {
         if self.hosts.len() >= MAX_HOSTS && !self.hosts.contains_key(host) {
-            return;
+            // The least requested host makes room: scanners with made-up
+            // hosts replace each other, not the sites
+            if let Some(min) = self.totals.iter().min_by_key(|(_, n)| **n).map(|(k, _)| k.clone()) {
+                self.hosts.remove(&min);
+                self.totals.remove(&min);
+            }
         }
+        *self.totals.entry(host.to_string()).or_default() += 1;
         let h = self.hosts.entry(host.to_string()).or_default().entry((r.ts / 3600.0) as i64 * 3600).or_default();
         h.total += 1;
         h.bytes += r.bytes;
@@ -137,7 +158,7 @@ impl Detail {
         h.dur[i] += 1;
         bump(&mut h.paths, r.path);
         bump(&mut h.ips, r.ip);
-        bump(&mut h.countries, r.country);
+        bump(&mut h.countries, if r.country.is_empty() { "?" } else { r.country });
     }
 
     /// Drops the hours before `since` (seconds)
@@ -146,9 +167,11 @@ impl Detail {
             *hours = hours.split_off(&(since / 3600 * 3600));
         }
         self.hosts.retain(|_, h| !h.is_empty());
+        self.totals = self.hosts.iter().map(|(k, h)| (k.clone(), h.values().map(|x| x.total).sum())).collect();
     }
 
-    /// Hours from `since` to `now` (seconds) for these hosts, every hour present
+    /// Hours from `since` to `now` (seconds) for these hosts (`*.example.com`
+    /// covers the hosts one label below), every hour present
     pub fn report(&self, hosts: &[String], since: i64, now: i64) -> Report {
         let (first, last) = (since / 3600 * 3600, now / 3600 * 3600);
         let mut r = Report::default();
@@ -160,8 +183,10 @@ impl Detail {
                 *into.entry(k.clone()).or_default() += v;
             }
         };
-        for host in hosts {
-            let Some(hours) = self.hosts.get(host) else { continue };
+        let mut seen: Vec<&String> = self.hosts.keys().filter(|h| hosts.iter().any(|s| covers(s, h))).collect();
+        seen.sort();
+        for host in seen {
+            let hours = &self.hosts[host];
             for (t, h) in hours.range(first..=last) {
                 r.total += h.total;
                 r.bytes += h.bytes;
@@ -180,7 +205,7 @@ impl Detail {
         }
         r.hours = by_hour.into_iter().map(|(t, classes)| Point { t, classes }).collect();
         (r.p50, r.p90, r.p99) = (percentile(&dur, 0.5), percentile(&dur, 0.9), percentile(&dur, 0.99));
-        (r.paths, r.ips, r.countries) = (top(paths), top(ips), top(countries));
+        (r.paths, r.ips, r.countries) = (top(paths, r.total), top(ips, r.total), top(countries, r.total));
         r
     }
 }
@@ -235,14 +260,44 @@ mod tests {
     #[test]
     fn lists_are_bounded() {
         let mut d = Detail::default();
-        for i in 0..(TOP + 10) {
+        // A frequent path, then a scan of many one-off paths
+        for _ in 0..50 {
+            d.add("a", &req(3600.0, 200, 1.0, "/", "1.1.1.1"));
+        }
+        for i in 0..(TOP * 3) {
             d.add("a", &req(3600.0, 404, 1.0, &format!("/scan/{i}"), "9.9.9.9"));
         }
         let h = &d.hosts["a"][&3600];
-        assert_eq!(h.paths.len(), TOP + 1, "TOP paths and other");
-        assert_eq!(h.paths[""], 10);
+        assert_eq!(h.paths.len(), TOP);
+        assert_eq!(h.paths["/"], 50, "the frequent path stays");
         let r = d.report(&["a".into()], 3600, 3600);
+        assert_eq!(r.paths[0], ("/".to_string(), 50));
         assert_eq!(r.paths.len(), REPORT_TOP + 1);
-        assert_eq!(r.paths.last().unwrap(), &(String::new(), (TOP - REPORT_TOP + 10) as u64));
+        let listed: u64 = r.paths.iter().map(|p| p.1).sum();
+        assert_eq!(listed, r.total, "other is the rest");
+    }
+
+    #[test]
+    fn hosts_are_bounded() {
+        let mut d = Detail::default();
+        for _ in 0..10 {
+            d.add("site.example.com", &req(3600.0, 200, 1.0, "/", "1.1.1.1"));
+        }
+        for i in 0..(MAX_HOSTS * 2) {
+            d.add(&format!("junk{i}.test"), &req(3600.0, 404, 1.0, "/", "9.9.9.9"));
+        }
+        assert!(d.hosts.len() <= MAX_HOSTS);
+        assert_eq!(d.report(&["site.example.com".into()], 3600, 3600).total, 10);
+    }
+
+    #[test]
+    fn wildcards() {
+        let mut d = Detail::default();
+        d.add("a.example.com", &req(3600.0, 200, 1.0, "/", "1.1.1.1"));
+        d.add("b.example.com", &req(3600.0, 200, 1.0, "/", "1.1.1.1"));
+        d.add("x.a.example.com", &req(3600.0, 200, 1.0, "/", "1.1.1.1"));
+        assert_eq!(d.report(&["*.example.com".into()], 3600, 3600).total, 2);
+        // Listed twice (a host and the wildcard covering it): counted once
+        assert_eq!(d.report(&["*.example.com".into(), "a.example.com".into()], 3600, 3600).total, 2);
     }
 }

@@ -16,7 +16,7 @@
         <input x-model="blk.reason" maxlength="200" class="mt-1 w-full inp py-2" placeholder="scan de /wp-login.php…"></label>
       <div x-show="blk.error" class="rounded-md border border-rose-800 bg-rose-950/60 px-3 py-2 text-sm text-rose-200" x-text="blk.error"></div>
       <div class="flex justify-end gap-2">
-        <button type="button" @click="blk = null" class="btn">Annuler</button>
+        <button type="button" @click="blk?.busy || (blk = null)" :disabled="blk.busy" class="btn disabled:opacity-50">Annuler</button>
         <button :disabled="blk.busy" class="disabled:opacity-50 px-3 py-1.5 rounded-md bg-rose-600 text-sm text-white hover:bg-rose-500" x-text="blk.busy ? 'Vérification par Caddy…' : 'Bloquer'"></button>
       </div>
     </form>

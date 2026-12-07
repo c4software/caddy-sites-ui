@@ -346,6 +346,9 @@ pub fn check(saved: &Saved) -> Result<(), String> {
     if saved.blocks.len() > crate::blocks::MAX_ENTRIES {
         return Err(format!("trop d'adresses bloquées (au plus {})", crate::blocks::MAX_ENTRIES));
     }
+    if let Some(b) = saved.blocks.iter().find(|b| crate::blocks::normalize(&b.ip).as_deref() != Ok(b.ip.as_str())) {
+        return Err(format!("adresse bloquée invalide : {}", b.ip));
+    }
     let s = &saved.roles;
     for n in [&s.tls, &s.tls_no_hsts, &s.sso, &s.public] {
         if !n.is_empty() && !ok_snippet_name(n) {

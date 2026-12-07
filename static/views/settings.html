@@ -107,7 +107,7 @@
       </details>
     </section>
 
-    <section x-show="al">
+    <template x-if="al"><section>
       <h2 class="text-sm font-semibold text-neutral-200">Alertes</h2>
       <p class="text-xs text-neutral-500 mt-1">Vérifiées chaque minute. Chaque problème est signalé une fois quand il commence ; un pic est signalé de nouveau une heure plus tard au plus tôt. Un seuil à 0 désactive l'alerte.</p>
       <div class="mt-3 flex flex-wrap gap-2 text-xs">
@@ -115,9 +115,9 @@
         <span class="px-2 py-1 rounded border" :class="alertsInfo?.channels.webhook ? 'border-emerald-800 text-emerald-300' : 'border-neutral-800 text-neutral-500'" x-text="'Webhook : ' + (alertsInfo?.channels.webhook ? 'configuré' : 'non configuré (ALERT_WEBHOOK_URL)')"></span>
       </div>
       <div class="mt-3 grid gap-2 max-w-2xl text-sm">
-        <label class="flex items-center gap-3"><span class="flex-1">Cible injoignable depuis</span><input type="number" min="0" x-model="al.down_minutes" class="inp w-24 text-right"><span class="w-40 text-neutral-500">minutes</span></label>
-        <label class="flex items-center gap-3"><span class="flex-1">Erreurs serveur (5xx) d'un site</span><input type="number" min="0" x-model="al.errors_5min" class="inp w-24 text-right"><span class="w-40 text-neutral-500">en 5 minutes</span></label>
-        <label class="flex items-center gap-3"><span class="flex-1">Requêtes refusées par Caddy, tous sites</span><input type="number" min="0" x-model="al.refused_5min" class="inp w-24 text-right"><span class="w-40 text-neutral-500">en 5 minutes</span></label>
+        <label class="flex items-center gap-3"><span class="flex-1">Cible injoignable depuis</span><input type="number" min="0" x-model.number="al.down_minutes" class="inp w-24 text-right"><span class="w-40 text-neutral-500">minutes</span></label>
+        <label class="flex items-center gap-3"><span class="flex-1">Erreurs serveur (5xx) d'un site</span><input type="number" min="0" x-model.number="al.errors_5min" class="inp w-24 text-right"><span class="w-40 text-neutral-500">en 5 minutes</span></label>
+        <label class="flex items-center gap-3"><span class="flex-1">Requêtes refusées par Caddy, tous sites</span><input type="number" min="0" x-model.number="al.refused_5min" class="inp w-24 text-right"><span class="w-40 text-neutral-500">en 5 minutes</span></label>
         <label class="flex items-center gap-3 cursor-pointer"><span class="switch"><input type="checkbox" x-model="al.certs"><span></span></span><span>Certificat qui expire bientôt ou a expiré (une fois par jour)</span></label>
       </div>
       <div class="mt-3 flex gap-2">
@@ -137,7 +137,7 @@
           </template>
         </div>
       </div>
-    </section>
+    </section></template>
 
     <section>
       <h2 class="text-sm font-semibold text-neutral-200">Historique des modifications</h2>

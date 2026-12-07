@@ -23,7 +23,8 @@
         au <input type="datetime-local" x-model="feed.to" @change="feedRefresh()" class="inp py-1 text-xs"></span>
     </template>
     <span x-show="logSearch?.loading">Lecture des journaux…</span>
-    <span x-show="logSearch && !search.loading && !search.error" x-text="num(logSearch?.total) + ' requête' + (logSearch?.total > 1 ? 's' : '') + ' trouvée' + (logSearch?.total > 1 ? 's' : '') + (logSearch?.total > feed.rows.length ? ' · ' + num(feed.rows.length) + ' affichées, les plus récentes' : '') + ' · ' + logSearch?.ms + ' ms'"></span>
+    <span x-show="logSearch && !logSearch.loading && !logSearch.error" x-text="num(logSearch?.total) + ' requête' + (logSearch?.total > 1 ? 's' : '') + ' trouvée' + (logSearch?.total > 1 ? 's' : '') + (logSearch?.total > feed.rows.length ? ' · ' + num(feed.rows.length) + ' affichées, les plus récentes' : '') + ' · ' + logSearch?.ms + ' ms'"></span>
+    <span x-show="logSearch?.partial && !logSearch?.loading" class="text-amber-300" title="La lecture des journaux s'arrête après 30 s : réduisez la période ou précisez les filtres">recherche incomplète (trop longue)</span>
     <span x-show="logSearch?.error" class="text-rose-300" x-text="logSearch?.error"></span>
   </div>
 </div>

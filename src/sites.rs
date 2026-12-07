@@ -230,14 +230,35 @@ fn ok_upstream(u: &str) -> bool {
     !u.is_empty() && u.chars().all(|c| c.is_ascii_alphanumeric() || ".-_:/[]".contains(c))
 }
 
-/// Address of a redirection: http(s)://… or a bare domain, plain URL characters
-/// (no spaces, quotes, braces: nothing Caddy would read as a placeholder or a new token)
+/// Scheme of a redirection address (http:// or https://, any case) and the rest
+fn split_scheme(u: &str) -> (Option<&str>, &str) {
+    for s in ["https://", "http://"] {
+        if u.get(..s.len()).is_some_and(|p| p.eq_ignore_ascii_case(s)) {
+            return (Some(&u[..s.len()]), &u[s.len()..]);
+        }
+    }
+    (None, u)
+}
+
+/// Address of a redirection: http(s)://host… or host…, the host a domain,
+/// an IPv4 or a bracketed IPv6 with an optional port; then plain URL
+/// characters (no spaces, quotes, braces: nothing Caddy would read as a
+/// placeholder or a new token)
 fn ok_url(u: &str) -> bool {
-    let rest = u.strip_prefix("https://").or_else(|| u.strip_prefix("http://")).unwrap_or(u);
-    !rest.is_empty()
-        && u.len() <= 500
-        && !rest.starts_with('/')
-        && rest.chars().all(|c| c.is_ascii_alphanumeric() || "-._~:/?&=%+@!$,;#[]".contains(c))
+    let (_, rest) = split_scheme(u);
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => match v6.split_once(']') {
+            Some((ip, port)) if ip.parse::<std::net::Ipv6Addr>().is_ok() => port.is_empty() || port.strip_prefix(':').is_some_and(|p| p.parse::<u16>().is_ok()),
+            _ => false,
+        },
+        None => {
+            let (h, port) = authority.rsplit_once(':').unwrap_or((authority, ""));
+            (port.is_empty() || port.parse::<u16>().is_ok()) && !authority.ends_with(':') && ok_host(h) && !h.contains('*') && !h.contains(':')
+        }
+    };
+    host && u.len() <= 500 && !tail.contains("://") && tail.chars().all(|c| c.is_ascii_alphanumeric() || "-._~:/?&=%+@!$,;#[]".contains(c))
 }
 
 /// Folder of a static site: an absolute path, plain characters
@@ -352,7 +373,10 @@ impl SiteSpec {
     /// Redirection address with its scheme, without the trailing / when the path is kept
     fn redirect_url(&self) -> String {
         let u = self.redirect_to.trim();
-        let u = if u.contains("://") { u.to_string() } else { format!("https://{u}") };
+        let u = match split_scheme(u) {
+            (Some(_), _) => u.to_string(),
+            (None, _) => format!("https://{u}"),
+        };
         if self.keep_path { u.trim_end_matches('/').to_string() } else { u }
     }
 
@@ -735,7 +759,11 @@ mod tests {
         assert_eq!(back.render(&sn()), text);
         let tmp = SiteSpec { keep_path: false, temporary: true, redirect_to: "https://x.example.com/page".into(), ..r.clone() };
         assert!(tmp.render(&sn()).contains("redir https://x.example.com/page temporary"));
-        for bad in ["", "https://", "a b", "x{uri}", "\"q\"", "/local"] {
+        for good in ["new.example.com", "HTTPS://new.example.com:8443/a?b=c#d", "http://10.0.0.1/x", "https://[2001:db8::1]:443/"] {
+            assert!(SiteSpec { redirect_to: good.into(), ..r.clone() }.check(&sn()).is_ok(), "{good}");
+        }
+        for bad in ["", "https://", "a b", "x{uri}", "\"q\"", "/local", "file:///etc/passwd", "ftp://host", "javascript://x.com/%0a",
+            "https://#foo", "https://?x", "a://", "x.com/next=https://evil.test", "*.example.com", "x.com:99999", "x.com:"] {
             assert!(SiteSpec { redirect_to: bad.into(), ..r.clone() }.check(&sn()).is_err(), "{bad}");
         }
 

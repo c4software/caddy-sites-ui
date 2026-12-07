@@ -57,6 +57,7 @@ pub async fn events(State(app): Shared) -> Sse<impl Stream<Item = Result<Event, 
 pub fn spawn_ticker(app: Arc<App>) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(60));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         tick.tick().await;
         loop {
             tick.tick().await;
@@ -76,6 +77,7 @@ pub fn spawn_ticker(app: Arc<App>) {
 pub fn spawn_blocks(app: Arc<App>) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tick.tick().await;
             super::blocks::expire(&app).await;

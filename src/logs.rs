@@ -46,8 +46,9 @@ pub fn host_name(h: &str) -> String {
     cut(name.to_lowercase(), 253)
 }
 
-/// Calls `f` with each line of a reader; a bad byte or an endless line skips that line only
-fn each_line<R: Read>(reader: R, mut f: impl FnMut(&str)) {
+/// Calls `f` with each line of a reader until it returns false; a bad byte
+/// or an endless line skips that line only, without holding it in memory
+fn each_line<R: Read>(reader: R, mut f: impl FnMut(&str) -> bool) {
     let mut buf = Vec::new();
     let mut r = BufReader::with_capacity(1 << 16, reader);
     loop {
@@ -55,13 +56,38 @@ fn each_line<R: Read>(reader: R, mut f: impl FnMut(&str)) {
         match (&mut r).take(MAX_LINE as u64).read_until(b'\n', &mut buf) {
             Ok(0) | Err(_) => break,
             Ok(_) if buf.last() != Some(&b'\n') && buf.len() >= MAX_LINE => {
-                let mut skip = Vec::new();
-                let _ = r.read_until(b'\n', &mut skip);
+                // Rest of the line dropped as it is read
+                loop {
+                    let Ok(chunk) = r.fill_buf() else { return };
+                    if chunk.is_empty() {
+                        return;
+                    }
+                    match chunk.iter().position(|b| *b == b'\n') {
+                        Some(i) => {
+                            r.consume(i + 1);
+                            break;
+                        }
+                        None => {
+                            let n = chunk.len();
+                            r.consume(n);
+                        }
+                    }
+                }
             }
-            Ok(_) => f(String::from_utf8_lossy(&buf).trim_end()),
+            Ok(_) => {
+                if !f(String::from_utf8_lossy(&buf).trim_end()) {
+                    return;
+                }
+            }
         }
     }
 }
+
+/// Country code, country, city, latitude, longitude
+type Place = (String, String, String, Option<f64>, Option<f64>);
+
+/// Addresses whose place is kept during one search
+const SEARCH_PLACES: usize = 50_000;
 
 /// Requests kept in memory for the feed (all sites)
 const RECENT: usize = 20_000;
@@ -152,7 +178,7 @@ pub fn parse_line(line: &str) -> Option<Parsed> {
 
 impl Parsed {
     /// The request, placed with `place` (country code, country, city, lat, lon)
-    pub fn event(self, place: (String, String, String, Option<f64>, Option<f64>)) -> Event {
+    pub fn event(self, place: Place) -> Event {
         let (cc, country, city, lat, lon) = place;
         Event {
             ts: self.l.ts,
@@ -449,8 +475,8 @@ impl Logs {
         files.into_iter().map(|(_, p)| p).collect()
     }
 
-    /// Lines of a log file, gzipped or not
-    fn read_file(path: &std::path::Path, f: impl FnMut(&str)) {
+    /// Lines of a log file, gzipped or not, until `f` returns false
+    fn read_file(path: &std::path::Path, f: impl FnMut(&str) -> bool) {
         let Ok(file) = File::open(path) else { return };
         if path.extension().map(|e| e == "gz").unwrap_or(false) {
             each_line(GzDecoder::new(file), f);
@@ -465,40 +491,67 @@ impl Logs {
             .checked_sub(Duration::from_secs(self.cfg.backlog_days.saturating_mul(86400)))
             .unwrap_or(SystemTime::UNIX_EPOCH);
         for path in self.rotated(limit) {
-            Self::read_file(&path, |line| self.handle(line, false));
+            Self::read_file(&path, |line| {
+                self.handle(line, false);
+                true
+            });
         }
     }
 
     /// Requests of the log files matching a search, newest first: at most
-    /// `limit` of them, with how many matched in all
-    pub fn search(&self, s: &crate::search::Search) -> (Vec<Event>, u64) {
-        let since = SystemTime::UNIX_EPOCH + Duration::from_secs_f64(s.from.max(0.0));
+    /// `limit` of them, with how many matched in all, and whether the search
+    /// stopped early (`stop` set, or `budget` spent)
+    pub fn search(&self, s: &crate::search::Search, stop: &AtomicBool, budget: Duration) -> (Vec<Event>, u64, bool) {
+        let started = std::time::Instant::now();
+        // The caller checked from < to, both finite and not before 1970
+        let since = SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs_f64(s.from.clamp(0.0, 1e11))).unwrap_or(SystemTime::UNIX_EPOCH);
         let mut files = self.rotated(since);
         files.push(self.cfg.log_dir.join(&self.cfg.log_file));
         let mut found = crate::search::Found::new(s.limit);
-        let mut places = HashMap::new();
+        let mut places: HashMap<String, Place> = HashMap::new();
+        let mut cut = false;
+        let mut n = 0u32;
         for path in files {
             Self::read_file(&path, |line| {
-                let Some(ts) = line_ts(line) else { return };
+                n = n.wrapping_add(1);
+                if n.is_multiple_of(4096) && (stop.load(Ordering::Relaxed) || started.elapsed() > budget) {
+                    cut = true;
+                    return false;
+                }
+                let Some(ts) = line_ts(line) else { return true };
                 if ts < s.from || ts >= s.to || !s.may_match(line) {
-                    return;
+                    return true;
                 }
-                let Some(p) = parse_line(line) else { return };
-                if !s.hosts.is_empty() && !s.hosts.contains(&p.host) {
-                    return;
+                let Some(p) = parse_line(line) else { return true };
+                if (!s.hosts.is_empty() && !s.hosts.contains(&p.host)) || !s.may_keep(kind(&p.ip), p.l.status) {
+                    return true;
                 }
-                let place = places.entry(p.ip_text.clone()).or_insert_with(|| self.place(&p.ip_text, p.ip)).clone();
+                let place = match places.get(&p.ip_text) {
+                    Some(pl) => pl.clone(),
+                    None => {
+                        let pl = self.place(&p.ip_text, p.ip);
+                        if places.len() < SEARCH_PLACES {
+                            places.insert(p.ip_text.clone(), pl.clone());
+                        }
+                        pl
+                    }
+                };
                 let ev = p.event(place);
                 if s.matches(&ev) {
                     found.push(ev);
                 }
+                true
             });
+            if cut {
+                break;
+            }
         }
-        found.finish()
+        let (events, total) = found.finish();
+        (events, total, cut)
     }
 
     /// Where an address is: known to the statistics, else looked up
-    fn place(&self, text: &str, ip: IpAddr) -> (String, String, String, Option<f64>, Option<f64>) {
+    fn place(&self, text: &str, ip: IpAddr) -> Place {
         if let Some(s) = self.agg.lock().unwrap().ips.get(text) {
             return (s.cc.clone(), s.country.clone(), s.city.clone(), s.lat, s.lon);
         }

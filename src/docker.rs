@@ -36,25 +36,27 @@ struct RawPort {
     #[serde(rename = "PrivatePort")]
     private: u16,
     #[serde(rename = "Type", default)]
-    kind: String,
+    kind: Option<String>,
 }
+
+// Docker writes null for an empty list or map: every one is optional
 
 #[derive(Deserialize)]
 struct RawNet {
     #[serde(rename = "Networks", default)]
-    networks: HashMap<String, serde_json::Value>,
+    networks: Option<HashMap<String, serde_json::Value>>,
 }
 
 #[derive(Deserialize)]
 struct Raw {
     #[serde(rename = "Names", default)]
-    names: Vec<String>,
+    names: Option<Vec<String>>,
     #[serde(rename = "Image", default)]
-    image: String,
+    image: Option<String>,
     #[serde(rename = "State", default)]
-    state: String,
+    state: Option<String>,
     #[serde(rename = "Ports", default)]
-    ports: Vec<RawPort>,
+    ports: Option<Vec<RawPort>>,
     #[serde(rename = "Labels", default)]
     labels: Option<HashMap<String, String>>,
     #[serde(rename = "NetworkSettings")]
@@ -79,20 +81,20 @@ pub fn parse(body: &[u8]) -> Result<Vec<Container>, String> {
     let raw: Vec<Raw> = serde_json::from_slice(body).map_err(|e| format!("réponse illisible : {e}"))?;
     let mut out: Vec<Container> = raw
         .into_iter()
-        .filter(|r| r.state.is_empty() || r.state == "running")
+        .filter(|r| r.state.as_deref().is_none_or(|s| s.is_empty() || s == "running"))
         .filter_map(|r| {
-            let name = r.names.first()?.trim_start_matches('/').to_string();
+            let name = r.names.as_ref()?.first()?.trim_start_matches('/').to_string();
             let labels = r.labels.unwrap_or_default();
-            let mut ports: Vec<u16> = r.ports.iter().filter(|p| p.kind.is_empty() || p.kind == "tcp").map(|p| p.private).collect();
+            let mut ports: Vec<u16> = r.ports.unwrap_or_default().iter().filter(|p| p.kind.as_deref().is_none_or(|k| k.is_empty() || k == "tcp")).map(|p| p.private).collect();
             ports.sort();
             ports.dedup();
-            let mut networks: Vec<String> = r.net.map(|n| n.networks.into_keys().collect()).unwrap_or_default();
+            let mut networks: Vec<String> = r.net.and_then(|n| n.networks).map(|n| n.into_keys().collect()).unwrap_or_default();
             networks.sort();
             Some(Container {
                 name,
                 service: labels.get("com.docker.compose.service").cloned().unwrap_or_default(),
                 project: labels.get("com.docker.compose.project").cloned().unwrap_or_default(),
-                image: r.image,
+                image: r.image.unwrap_or_default(),
                 ports,
                 networks,
             })
@@ -153,7 +155,8 @@ mod tests {
           {"Names":["/wiki-app-1"],"Image":"wiki:2","State":"running","Ports":[{"PrivatePort":3000,"Type":"tcp"},{"PrivatePort":3000,"PublicPort":3000,"Type":"tcp"},{"PrivatePort":53,"Type":"udp"}],
            "Labels":{"com.docker.compose.service":"app","com.docker.compose.project":"wiki"},"NetworkSettings":{"Networks":{"web":{},"wiki_default":{}}}},
           {"Names":["/old"],"Image":"x","State":"exited","Ports":[]},
-          {"Names":["/bare"],"Image":"y","State":"running","Ports":[],"Labels":null}
+          {"Names":["/bare"],"Image":"y","State":"running","Ports":null,"Labels":null,"NetworkSettings":{"Networks":null}},
+          {"Names":null,"Image":null,"State":"running"}
         ]"#;
         let c = parse(body).unwrap();
         assert_eq!(c.len(), 2);

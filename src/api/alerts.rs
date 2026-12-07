@@ -44,7 +44,7 @@ pub async fn test(State(app): Shared) -> ApiResult {
     if !app.channels.any() {
         return Err(bad("Aucun canal configuré : ALERT_TELEGRAM_TOKEN + ALERT_TELEGRAM_CHAT, ou ALERT_WEBHOOK_URL"));
     }
-    let a = Alert { kind: "test", subject: String::new(), message: "✅ Test des alertes de caddy-sites-ui".into(), ts: now() as i64, failed: vec![] };
+    let a = Alert { kind: "test", subject: String::new(), message: "✅ Test des alertes de caddy-sites-ui".into(), ts: now() as i64, failed: vec![], key: String::new() };
     let a = deliver(&app, a).await;
     if a.failed.is_empty() {
         ok()
@@ -67,8 +67,10 @@ fn snapshot(app: &App) -> Result<Snapshot, std::io::Error> {
         }
     }
     for (u, sites) in by_target {
-        if let Some(h) = health.get(u).filter(|h| !h.ok) {
-            s.down.push((u.to_string(), sites, h.since as i64, h.error.clone()));
+        match health.get(u) {
+            Some(h) if !h.ok => s.down.push((u.to_string(), sites, h.since as i64, h.error.clone())),
+            Some(_) => s.up.push(u.to_string()),
+            None => {}
         }
     }
     s.down.sort();
@@ -109,6 +111,7 @@ pub fn spawn(app: Arc<App>) {
     }
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tick.tick().await;
             if app.logs.loading.load(std::sync::atomic::Ordering::Relaxed) {
@@ -122,7 +125,12 @@ pub fn spawn(app: Arc<App>) {
                 }
             };
             for a in app.alerts.evaluate(&s, &app.saved().alerts, now() as i64) {
-                deliver(&app, a).await;
+                let channels = app.channels.count();
+                let a = deliver(&app, a).await;
+                // Sent nowhere: tried again next minute (sent somewhere: not repeated)
+                if a.failed.len() >= channels {
+                    app.alerts.forget(&a.key);
+                }
             }
         }
     });

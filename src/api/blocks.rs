@@ -15,27 +15,43 @@ fn read(path: &std::path::Path) -> Result<String, ApiError> {
     std::fs::read_to_string(path).map_err(|e| internal("Lecture du fichier impossible", e))
 }
 
-/// Entries and whether blocking works: snippet present, imported by the
-/// base snippets of the form, `abort` ordered first
+/// Base snippets of the form, each once
+fn base_snippets(r: &settings::Roles) -> Vec<String> {
+    let mut v: Vec<String> = [&r.tls, &r.tls_no_hsts].into_iter().filter(|b| !b.is_empty()).cloned().collect();
+    v.dedup();
+    v
+}
+
+/// Whether the block snippet is the one this page writes (or absent)
+fn ours(app: &App, name: &str, found: &[settings::SnippetInfo]) -> bool {
+    match found.iter().find(|s| s.name == name) {
+        None => true,
+        Some(s) => {
+            let body = settings::bodies(&app.cfg.conf_dir, &app.cfg.caddyfile).remove(name).unwrap_or_default();
+            blocks::ranges_of(&body).is_some() && s.body.starts_with(&format!("({name})"))
+        }
+    }
+}
+
+/// Entries and whether blocking works: snippet present and written by this
+/// page, imported (directly or not) by the base snippets of the form,
+/// `abort` ordered first
 pub fn state(app: &App) -> Value {
     let saved = app.saved();
     let name = &saved.block_snippet;
     let found = settings::discover(&app.cfg.conf_dir, &app.cfg.caddyfile);
     let exists = found.iter().any(|s| s.name == *name);
+    let managed = ours(app, name, &found);
     let usage = app.usage();
     let users = usage.get(name).cloned().unwrap_or_default();
-    let r = &saved.roles;
-    let bases: Vec<Value> = [&r.tls, &r.tls_no_hsts]
-        .into_iter()
-        .filter(|b| !b.is_empty())
-        .map(|b| json!({ "name": b, "imports": users.contains(&format!("({b})")) }))
-        .collect();
+    let bases: Vec<Value> = base_snippets(&saved.roles).iter().map(|b| json!({ "name": b, "imports": app.reaches(b, name) })).collect();
     let order = std::fs::read_to_string(&app.cfg.caddyfile).map(|t| blocks::abort_first(&t)).unwrap_or(false);
-    let ready = exists && order && !bases.is_empty() && bases.iter().all(|b| b["imports"] == true);
+    let ready = exists && managed && order && !bases.is_empty() && bases.iter().all(|b| b["imports"] == true);
     json!({
         "snippet": name,
         "entries": saved.blocks,
         "exists": exists,
+        "managed": managed,
         "order_first": order,
         "bases": bases,
         "sites": users.iter().filter(|u| !u.starts_with('(')).collect::<Vec<_>>(),
@@ -48,11 +64,8 @@ pub async fn write(app: &App, entries: Vec<Block>) -> Result<(), ApiError> {
     let mut saved = app.saved();
     let name = saved.block_snippet.clone();
     let found = settings::discover(&app.cfg.conf_dir, &app.cfg.caddyfile);
-    if let Some(s) = found.iter().find(|s| s.name == name) {
-        let body = settings::bodies(&app.cfg.conf_dir, &app.cfg.caddyfile).remove(&name).unwrap_or_default();
-        if blocks::ranges_of(&body).is_none() || !s.body.starts_with(&format!("({name})")) {
-            return Err(bad(format!("Le snippet {name} n'a pas été écrit par cette page : renommez-le ou retirez-le")));
-        }
+    if !ours(app, &name, &found) {
+        return Err(foreign(&name));
     }
     let (path, _) = app.snippet_path(&name, &found)?;
     let ips: Vec<String> = entries.iter().map(|b| b.ip.clone()).collect();
@@ -107,7 +120,8 @@ pub struct IpBody {
 pub async fn remove(State(app): Shared, Json(b): Json<IpBody>) -> ApiResult {
     let mut entries = app.saved().blocks;
     let before = entries.len();
-    entries.retain(|e| e.ip != b.ip.trim());
+    let ip = blocks::normalize(&b.ip).unwrap_or_else(|_| b.ip.trim().to_string());
+    entries.retain(|e| e.ip != ip);
     if entries.len() == before {
         return Err(bad(format!("Adresse non bloquée : {}", b.ip)));
     }
@@ -115,19 +129,23 @@ pub async fn remove(State(app): Shared, Json(b): Json<IpBody>) -> ApiResult {
     ok()
 }
 
+fn foreign(name: &str) -> ApiError {
+    bad(format!("Le snippet {name} n'a pas été écrit par cette page : renommez-le ou retirez-le"))
+}
+
 /// Makes blocking apply everywhere, in one change checked by Caddy:
 /// the snippet, `import` in the base snippets, `order abort first`
 pub async fn setup(State(app): Shared) -> ApiResult {
     let saved = app.saved();
     let name = saved.block_snippet.clone();
-    let r = &saved.roles;
-    let bases: Vec<String> = [&r.tls, &r.tls_no_hsts].into_iter().filter(|b| !b.is_empty()).cloned().collect();
+    let bases = base_snippets(&saved.roles);
     if bases.is_empty() {
         return Err(bad("Aucun snippet de base choisi dans les réglages : le blocage n'aurait pas d'effet"));
     }
     let found = settings::discover(&app.cfg.conf_dir, &app.cfg.caddyfile);
-    let usage = app.usage();
-    let users = usage.get(&name).cloned().unwrap_or_default();
+    if !ours(&app, &name, &found) {
+        return Err(foreign(&name));
+    }
     // Every file changed, each read once, the Caddyfile included
     let mut files: Vec<(std::path::PathBuf, String)> = Vec::new();
     let text_of = |path: std::path::PathBuf, files: &mut Vec<(std::path::PathBuf, String)>| -> Result<usize, ApiError> {
@@ -146,7 +164,9 @@ pub async fn setup(State(app): Shared) -> ApiResult {
         files[i].1 = blocks::insert_first(&files[i].1, &blocks::render(&name, &ips));
     }
     for b in &bases {
-        if users.contains(&format!("({b})")) {
+        // Imported already, or through another base that gets it (base_hsts
+        // importing base): a second import would define its matcher twice
+        if app.reaches(b, &name) || bases.iter().any(|o| o != b && app.reaches(b, o)) {
             continue;
         }
         let s = found.iter().find(|s| s.name == *b).ok_or_else(|| bad(format!("Snippet de base introuvable : {b}")))?;

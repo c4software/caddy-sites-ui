@@ -58,7 +58,7 @@
             <div class="flex-1 h-full flex flex-col justify-end cursor-default hover:bg-neutral-800/40 rounded-t" @mouseenter="showTip(p, $event)">
               <div class="flex flex-col-reverse gap-[2px] rounded-t overflow-hidden">
                 <template x-for="(c, k) in STAT_CLASSES" :key="c.key">
-                  <div x-show="segHeight(p.classes[k]) * 1.92 >= 1" :style="{ height: 'calc(' + segHeight(p.classes[k]) * 0.01 + ' * 12rem)', background: c.color }"></div>
+                  <div x-show="segHeight(p.classes[k]) * 1.92 >= 1" :style="{ height: 'calc(' + segHeight(p.classes[k]) * 0.01 + ' * (12rem - 8px))', background: c.color }"></div>
                 </template>
               </div>
             </div>
@@ -115,6 +115,6 @@
         </template>
       </div>
     </div>
-    <p class="text-[11px] text-neutral-600">Chiffres tirés du journal d'accès, sur les jours d'historique gardés. Les listes gardent les 40 premières entrées de chaque heure ; le reste est compté dans « autres ».</p>
+    <p class="text-[11px] text-neutral-600">Chiffres tirés du journal d'accès, sur les jours d'historique gardés. Les listes gardent les 80 entrées les plus fréquentes de chaque heure ; le reste est compté dans « autres ».</p>
   </div>
 </section>

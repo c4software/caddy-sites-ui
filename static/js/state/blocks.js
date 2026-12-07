@@ -70,6 +70,8 @@ export const blocks = () => ({
     } catch (e) {
       b.error = e.message;
       b.busy = false;
+      // Dialog closed meanwhile: said elsewhere
+      if (this.blk !== b) this.toast(e.message, e);
     }
   },
 

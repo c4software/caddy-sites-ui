@@ -128,6 +128,25 @@ impl App {
         used
     }
 
+    /// Whether snippet `from` imports `to`, directly or through other snippets
+    pub fn reaches(&self, from: &str, to: &str) -> bool {
+        let sn = self.snippets();
+        let mut seen = std::collections::HashSet::new();
+        let mut todo = vec![from.to_string()];
+        while let Some(s) = todo.pop() {
+            if !seen.insert(s.clone()) || seen.len() > 64 {
+                continue;
+            }
+            for i in sn.bodies.get(&s).map(|b| sites::imports_nodes(b)).unwrap_or_default() {
+                if i == to {
+                    return true;
+                }
+                todo.push(i);
+            }
+        }
+        false
+    }
+
     /// File where new snippets go: the first one already holding snippets,
     /// other than the Caddyfile
     pub fn snippets_file(&self, found: &[settings::SnippetInfo]) -> Option<String> {

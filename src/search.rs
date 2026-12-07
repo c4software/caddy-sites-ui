@@ -29,16 +29,20 @@ impl Search {
         self.hosts.is_empty() || self.hosts.iter().any(|h| contains_ci(line.as_bytes(), h.as_bytes()))
     }
 
-    pub fn matches(&self, ev: &Event) -> bool {
-        if self.nolocal && ev.kind != "public" {
+    /// Test on the kind of address and the status, before placing the address
+    pub fn may_keep(&self, kind: &str, status: u16) -> bool {
+        if self.nolocal && kind != "public" {
             return false;
         }
-        let ok_class = match self.cls.as_str() {
+        match self.cls.as_str() {
             "" | "all" => true,
-            "blocked" => matches!(ev.status, 0 | 403 | 429),
-            c => status_class(ev.status) == c,
-        };
-        if !ok_class {
+            "blocked" => matches!(status, 0 | 403 | 429),
+            c => status_class(status) == c,
+        }
+    }
+
+    pub fn matches(&self, ev: &Event) -> bool {
+        if !self.may_keep(ev.kind, ev.status) {
             return false;
         }
         let q = self.q.as_str();

@@ -62,7 +62,10 @@ impl Channels {
         }
     }
     pub fn any(&self) -> bool {
-        self.webhook.is_some() || self.telegram.is_some()
+        self.count() > 0
+    }
+    pub fn count(&self) -> usize {
+        usize::from(self.webhook.is_some()) + usize::from(self.telegram.is_some())
     }
 }
 
@@ -77,6 +80,9 @@ pub struct Alert {
     /// Where it could not be sent
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub failed: Vec<String>,
+    /// Problem key it was recorded under (forgotten when it could not be sent)
+    #[serde(skip)]
+    pub key: String,
 }
 
 /// What the checks see, gathered by the caller
@@ -84,6 +90,8 @@ pub struct Alert {
 pub struct Snapshot {
     /// Targets that do not answer: (target, sites, since, error)
     pub down: Vec<(String, Vec<String>, i64, String)>,
+    /// Targets of enabled sites that answer
+    pub up: Vec<String>,
     /// Server errors per site over the last 5 minutes
     pub errors: Vec<(String, u64)>,
     /// Refused requests, all sites, over the last 5 minutes
@@ -118,24 +126,26 @@ impl Alerts {
     pub fn evaluate(&self, s: &Snapshot, cfg: &AlertSettings, now: i64) -> Vec<Alert> {
         let mut out = Vec::new();
         let mut active = self.active.lock().unwrap();
-        let mut alert = |kind, subject: String, message: String| out.push(Alert { kind, subject, message, ts: now, failed: vec![] });
+        let mut alert = |kind, key: String, subject: String, message: String| out.push(Alert { kind, subject, message, ts: now, failed: vec![], key });
 
         if cfg.down_minutes > 0 {
             for (target, sites, since, error) in &s.down {
                 let key = format!("down:{target}");
                 if now - since >= cfg.down_minutes as i64 * 60 && !active.contains_key(&key) {
-                    active.insert(key, now);
-                    alert("down", target.clone(), format!("🔴 {target} ne répond plus ({error}) depuis {} min · sites : {}", (now - since) / 60, sites.join(", ")));
+                    active.insert(key.clone(), now);
+                    alert("down", key, target.clone(), format!("🔴 {target} ne répond plus ({error}) depuis {} min · sites : {}", (now - since) / 60, sites.join(", ")));
                 }
             }
         }
-        // Targets that answer again
-        let still: Vec<String> = s.down.iter().map(|d| format!("down:{}", d.0)).collect();
-        let over: Vec<String> = active.keys().filter(|k| k.starts_with("down:") && !still.contains(k)).cloned().collect();
+        // Targets that answer again; those no longer checked (site disabled,
+        // target changed) or alerts turned off are forgotten without a word
+        let over: Vec<String> = active.keys().filter(|k| k.starts_with("down:") && !s.down.iter().any(|d| k[5..] == d.0)).cloned().collect();
         for k in over {
             active.remove(&k);
-            let target = k.trim_start_matches("down:").to_string();
-            alert("up", target.clone(), format!("🟢 {target} répond de nouveau"));
+            let target = k[5..].to_string();
+            if cfg.down_minutes > 0 && s.up.contains(&target) {
+                alert("up", String::new(), target.clone(), format!("🟢 {target} répond de nouveau"));
+            }
         }
 
         let mut burst = |key: String, cooldown: i64| -> bool {
@@ -149,23 +159,33 @@ impl Alerts {
         };
         if cfg.errors_5min > 0 {
             for (site, n) in s.errors.iter().filter(|(_, n)| *n >= cfg.errors_5min) {
-                if burst(format!("errors:{site}"), COOLDOWN) {
-                    alert("errors", site.clone(), format!("🟠 {site} : {n} erreurs serveur (5xx) en 5 minutes"));
+                let key = format!("errors:{site}");
+                if burst(key.clone(), COOLDOWN) {
+                    alert("errors", key, site.clone(), format!("🟠 {site} : {n} erreurs serveur (5xx) en 5 minutes"));
                 }
             }
         }
         if cfg.refused_5min > 0 && s.refused >= cfg.refused_5min && burst("refused".into(), COOLDOWN) {
-            alert("refused", String::new(), format!("🛡️ {} requêtes refusées par Caddy en 5 minutes", s.refused));
+            alert("refused", "refused".into(), String::new(), format!("🛡️ {} requêtes refusées par Caddy en 5 minutes", s.refused));
         }
         if cfg.certs {
             for (name, state, until) in &s.certs {
-                if burst(format!("cert:{name}"), CERT_COOLDOWN) {
+                // By state: expiring, then expired, each said once a day
+                let key = format!("cert:{name}:{state}");
+                if burst(key.clone(), CERT_COOLDOWN) {
                     let what = if state == "expired" { "a expiré" } else { "expire bientôt" };
-                    alert("cert", name.clone(), format!("📜 Le certificat de {name} {what} ({})", date(*until)));
+                    alert("cert", key, name.clone(), format!("📜 Le certificat de {name} {what} ({})", date(*until)));
                 }
             }
         }
         out
+    }
+
+    /// An alert sent nowhere: tried again at the next check
+    pub fn forget(&self, key: &str) {
+        if !key.is_empty() {
+            self.active.lock().unwrap().remove(key);
+        }
     }
 
     pub fn remember(&self, a: Alert) {
@@ -223,9 +243,25 @@ mod tests {
         // Once only
         assert!(a.evaluate(&s, &cfg, 1300).is_empty());
         s.down.clear();
+        s.up = vec!["nas:5001".into()];
         let back = a.evaluate(&s, &cfg, 1400);
         assert_eq!(back.iter().map(|x| x.kind).collect::<Vec<_>>(), ["up"]);
         assert!(a.evaluate(&s, &cfg, 1500).is_empty());
+    }
+
+    #[test]
+    fn gone_is_not_up() {
+        let a = Alerts::default();
+        let cfg = AlertSettings::default();
+        let down = Snapshot { down: vec![("nas:5001".into(), vec!["nas".into()], 1000, "refusée".into())], ..Default::default() };
+        assert_eq!(a.evaluate(&down, &cfg, 2000).len(), 1);
+        // Site disabled: the target is no longer checked, nothing said
+        assert!(a.evaluate(&Snapshot::default(), &cfg, 2100).is_empty());
+        // Not sent: forgotten, so sent again next time
+        let b = Alerts::default();
+        let sent = b.evaluate(&down, &cfg, 2000);
+        b.forget(&sent[0].key);
+        assert_eq!(b.evaluate(&down, &cfg, 2060).len(), 1);
     }
 
     #[test]
@@ -249,6 +285,9 @@ mod tests {
         let sent = a.evaluate(&s, &AlertSettings::default(), 0);
         assert!(sent[0].message.contains("expire bientôt") && sent[0].message.contains("/2026"), "{}", sent[0].message);
         assert!(a.evaluate(&s, &AlertSettings::default(), 3600).is_empty());
+        // Expired a few hours later: said at once
+        let gone = Snapshot { certs: vec![("app.example.com".into(), "expired".into(), 1_796_688_000)], ..Default::default() };
+        assert!(a.evaluate(&gone, &AlertSettings::default(), 7200)[0].message.contains("a expiré"));
         assert_eq!(date(0), "01/01/1970");
         assert_eq!(date(1_709_164_800), "29/02/2024");
     }

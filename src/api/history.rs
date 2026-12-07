@@ -38,11 +38,12 @@ pub async fn list(State(app): Shared, Query(q): Query<FileQuery>) -> ApiResult {
         let files: Vec<_> = h.files().into_iter().map(|(file, last, count)| json!({ "file": file, "last": last, "count": count })).collect();
         return Ok(Json(json!({ "files": files })));
     };
-    if !history::valid_key(&file) {
+    if !h.valid(&file) {
         return Err(bad("Fichier invalide"));
     }
     let versions: Vec<_> = h.list(&file).iter().rev().map(summary).collect();
-    Ok(Json(json!({ "file": file, "exists": h.current(&file).is_some(), "versions": versions })))
+    let exists = h.paths(&file).iter().any(|p| p.is_file());
+    Ok(Json(json!({ "file": file, "exists": exists, "versions": versions })))
 }
 
 /// A version, and what restoring it would change in the current file
@@ -64,7 +65,7 @@ pub async fn restore(State(app): Shared, Json(q): Json<VersionQuery>) -> ApiResu
         (Some(text), Some((path, _))) => Op::Write(path, text),
         (Some(text), None) => {
             let mut paths = h.paths(&q.file);
-            // A site deleted while disabled comes back disabled
+            // A deleted site comes back as it was in that version: disabled if it was
             let path = if v.off && paths.len() > 1 { paths.remove(1) } else { paths.remove(0) };
             Op::Write(path, text)
         }

@@ -11,6 +11,21 @@ use std::time::Duration;
 
 pub const INTERVAL: Duration = Duration::from_secs(30);
 const TIMEOUT: Duration = Duration::from_secs(3);
+/// For one target, whatever number of addresses its name has
+const TARGET_TIMEOUT: Duration = Duration::from_secs(6);
+/// Addresses of a name tried
+const MAX_ADDRS: usize = 4;
+/// Targets checked at the same time
+const PARALLEL: usize = 16;
+
+/// Loopback or unspecified (0.0.0.0, ::): this container, not Caddy's
+fn local_ip(ip: std::net::IpAddr) -> bool {
+    let ip = match ip {
+        std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map(std::net::IpAddr::V4).unwrap_or(ip),
+        ip => ip,
+    };
+    ip.is_loopback() || ip.is_unspecified()
+}
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Health {
@@ -48,18 +63,28 @@ pub fn address(upstream: &str) -> Option<(String, u16)> {
         _ => return None,
     };
     let rest = rest.split('/').next().unwrap_or(rest);
+    // A port range (8080-8082): the first one
+    let port_of = |p: &str| p.split('-').next()?.parse::<u16>().ok();
     let (host, port) = if let Some(v6) = rest.strip_prefix('[') {
         let (h, after) = v6.split_once(']')?;
-        (h.to_string(), after.strip_prefix(':').map(|p| p.parse().ok()).unwrap_or(Some(default_port))?)
+        let port = match after {
+            "" => default_port,
+            a => port_of(a.strip_prefix(':')?)?,
+        };
+        (h.to_string(), port)
     } else {
         match rest.rsplit_once(':') {
-            // A port range (8080-8082): the first one
-            Some((h, p)) => (h.to_string(), p.split('-').next()?.parse().ok()?),
+            // An IPv6 literal without brackets has no port
+            Some((h, _)) if h.contains(':') => (rest.to_string(), default_port),
+            Some((h, p)) => (h.to_string(), port_of(p)?),
             None => (rest.to_string(), default_port),
         }
     };
-    let lower = host.to_ascii_lowercase();
-    if host.is_empty() || lower == "localhost" || lower.starts_with("127.") || lower == "::1" {
+    let lower = host.trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() || lower == "localhost" || lower.ends_with(".localhost") {
+        return None;
+    }
+    if host.parse::<std::net::IpAddr>().is_ok_and(local_ip) || lower.split('.').next().is_some_and(|o| o == "127") {
         return None;
     }
     Some((host, port))
@@ -69,15 +94,16 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// One check: connection time, or why it failed
-pub async fn probe(host: &str, port: u16) -> Result<u64, String> {
+/// One check: connection time, or why it failed. `local`: also connect to
+/// loopback and unspecified addresses (tests only)
+async fn probe_addrs(host: &str, port: u16, local: bool) -> Result<u64, String> {
     let start = std::time::Instant::now();
     let addrs = match tokio::time::timeout(TIMEOUT, tokio::net::lookup_host((host, port))).await {
         Err(_) => return Err("nom non résolu (délai dépassé)".into()),
         Ok(Err(_)) => return Err("nom inconnu".into()),
-        Ok(Ok(a)) => a.collect::<Vec<_>>(),
+        Ok(Ok(a)) => a.filter(|a| local || !local_ip(a.ip())).take(MAX_ADDRS).collect::<Vec<_>>(),
     };
-    let mut last = String::from("aucune adresse");
+    let mut last = String::from("aucune adresse joignable d'ici");
     for addr in addrs {
         match tokio::time::timeout(TIMEOUT, tokio::net::TcpStream::connect(addr)).await {
             Ok(Ok(_)) => return Ok(start.elapsed().as_millis() as u64),
@@ -92,10 +118,21 @@ pub async fn probe(host: &str, port: u16) -> Result<u64, String> {
 impl Checks {
     /// Checks the targets given, forgets the others; true when a state changed
     pub async fn run(&self, upstreams: Vec<String>) -> bool {
-        let mut targets: Vec<(String, (String, u16))> = upstreams.into_iter().filter_map(|u| address(&u).map(|a| (u, a))).collect();
+        let targets = upstreams.into_iter().filter_map(|u| address(&u).map(|a| (u, a))).collect();
+        self.check(targets, false).await
+    }
+
+    async fn check(&self, mut targets: Vec<(String, (String, u16))>, local: bool) -> bool {
+        use futures_util::StreamExt;
         targets.sort();
         targets.dedup_by(|a, b| a.0 == b.0);
-        let results = futures_util::future::join_all(targets.iter().map(|(_, (h, p))| probe(h, *p))).await;
+        let owned: Vec<(String, u16)> = targets.iter().map(|(_, a)| a.clone()).collect();
+        let results: Vec<Result<u64, String>> = futures_util::stream::iter(owned.into_iter().map(|(h, p)| async move {
+            tokio::time::timeout(TARGET_TIMEOUT, probe_addrs(&h, p, local)).await.unwrap_or_else(|_| Err("pas de réponse".into()))
+        }))
+        .buffered(PARALLEL)
+        .collect()
+        .await;
         let t = now();
         let mut state = self.state.lock().unwrap();
         let before: HashMap<String, bool> = state.iter().map(|(k, v)| (k.clone(), v.ok)).collect();
@@ -135,7 +172,11 @@ mod tests {
         assert_eq!(a("h2c://grpc:9000").as_deref(), Some("grpc 9000"));
         assert_eq!(a("[fd00::2]:8080").as_deref(), Some("fd00::2 8080"));
         assert_eq!(a("app:8080-8082").as_deref(), Some("app 8080"));
-        for skip in ["{upstream}", "unix//run/app.sock", "localhost:3000", "127.0.0.1:80", "[::1]:80", "srv+http://x", ""] {
+        assert_eq!(a("[fd00::2]:8080-8082").as_deref(), Some("fd00::2 8080"));
+        assert_eq!(a("fd00::2").as_deref(), Some("fd00::2 80"));
+        assert_eq!(a("[fd00::2]junk"), None);
+        for skip in ["{upstream}", "unix//run/app.sock", "localhost:3000", "127.0.0.1:80", "[::1]:80", "srv+http://x", "",
+            "0.0.0.0:8080", "[::]:8080", "[::ffff:127.0.0.1]:80", "localhost.:80", "app.localhost:80", "127.1:80"] {
             assert_eq!(a(skip), None, "{skip}");
         }
     }
@@ -146,20 +187,21 @@ mod tests {
         let port = open.local_addr().unwrap().port();
         // A port closed right after: refused
         let closed = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap().local_addr().unwrap().port();
-        // Loopback is skipped by address(): check through the host name
-        let host = "0.0.0.0";
+        // Loopback is refused by address() and probe(): checked here with it allowed
+        let target = |p: u16| (format!("127.0.0.1:{p}"), ("127.0.0.1".to_string(), p));
         let c = Checks::default();
-        let up = format!("{host}:{port}");
-        let down = format!("{host}:{closed}");
-        assert!(c.run(vec![up.clone(), down.clone()]).await);
+        let (up, down) = (target(port).0, target(closed).0);
+        assert!(c.check(vec![target(port), target(closed)], true).await);
         let s = c.snapshot();
         assert!(s[&up].ok, "{:?}", s[&up]);
         assert!(!s[&down].ok && !s[&down].error.is_empty());
         // Same states: no change, same since
-        assert!(!c.run(vec![up.clone(), down.clone()]).await);
+        assert!(!c.check(vec![target(port), target(closed)], true).await);
         assert_eq!(c.snapshot()[&up].since, s[&up].since);
         // A target gone: change
-        assert!(c.run(vec![up.clone()]).await);
+        assert!(c.check(vec![target(port)], true).await);
+        // Not allowed outside tests
+        assert!(probe_addrs("127.0.0.1", port, false).await.is_err());
         drop(open);
     }
 }

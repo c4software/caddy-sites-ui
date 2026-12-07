@@ -9,6 +9,8 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 
 #[derive(Deserialize)]
@@ -107,6 +109,11 @@ pub struct SearchQuery {
 
 /// One search at a time: each reads the log files
 static SEARCHING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+/// Longest reading of the log files for one search
+const SEARCH_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The search permit, moved into the reading task
+struct OnePermit(#[allow(dead_code)] tokio::sync::SemaphorePermit<'static>);
 
 /// Requests of a period, read from the log files (rotated ones included)
 pub async fn search(State(app): Shared, Query(q): Query<SearchQuery>) -> ApiResult {
@@ -121,13 +128,31 @@ pub async fn search(State(app): Shared, Query(q): Query<SearchQuery>) -> ApiResu
         nolocal: q.nolocal,
         limit: q.limit.unwrap_or(1000).clamp(1, crate::search::MAX_LIMIT),
     };
-    let Ok(_one) = SEARCHING.try_acquire() else {
+    if !(s.from.is_finite() && s.to.is_finite() && s.from >= 0.0 && s.from < s.to) {
+        return Err(crate::app::bad("Période invalide"));
+    }
+    // Held by the reading itself: a closed page does not free it before the reading stops
+    let Ok(one) = SEARCHING.try_acquire() else {
         return Err(crate::app::bad("Une recherche est déjà en cours, réessayez dans un instant"));
     };
+    let one = OnePermit(one);
+    // Set when this request is dropped (page closed): the reading stops
+    struct StopOnDrop(Arc<AtomicBool>);
+    impl Drop for StopOnDrop {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+    let stop = StopOnDrop(Arc::new(AtomicBool::new(false)));
+    let flag = stop.0.clone();
     let started = std::time::Instant::now();
     let logs = app.logs.clone();
-    let (events, total) = tokio::task::spawn_blocking(move || logs.search(&s))
-        .await
-        .map_err(|e| crate::app::internal("Recherche interrompue", e))?;
-    Ok(Json(json!({ "events": events, "total": total, "ms": started.elapsed().as_millis() as u64 })))
+    let (events, total, cut) = tokio::task::spawn_blocking(move || {
+        let _one = one;
+        logs.search(&s, &flag, SEARCH_BUDGET)
+    })
+    .await
+    .map_err(|e| crate::app::internal("Recherche interrompue", e))?;
+    drop(stop);
+    Ok(Json(json!({ "events": events, "total": total, "partial": cut, "ms": started.elapsed().as_millis() as u64 })))
 }

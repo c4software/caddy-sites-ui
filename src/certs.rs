@@ -111,12 +111,22 @@ pub fn for_host<'a>(certs: &'a [Cert], host: &str) -> Option<&'a Cert> {
     certs.iter().filter(|c| c.names.iter().any(|n| covers(n, host))).max_by_key(|c| c.not_after)
 }
 
+/// A site address without its scheme (any case)
+pub fn without_scheme(address: &str) -> &str {
+    let a = address.trim();
+    match a.find("://") {
+        Some(i) if a[..i].eq_ignore_ascii_case("https") || a[..i].eq_ignore_ascii_case("http") => &a[i + 3..],
+        _ => a,
+    }
+}
+
 /// Host of a site address that gets a certificate: no scheme http://, no port 80
 pub fn tls_host(address: &str) -> Option<String> {
-    if address.starts_with("http://") {
+    if address.trim().get(..7).is_some_and(|s| s.eq_ignore_ascii_case("http://")) {
         return None;
     }
-    let a = address.trim_start_matches("https://");
+    // A path matcher after the host (example.com/api) is not part of it
+    let a = without_scheme(address).split('/').next().unwrap_or_default();
     let (host, port) = match a.rsplit_once(':') {
         Some((h, p)) if !h.contains(':') || h.ends_with(']') => (h, Some(p)),
         _ => (a, None),
@@ -148,6 +158,9 @@ mod tests {
         assert_eq!(tls_host("http://app.example.com"), None);
         assert_eq!(tls_host("app.example.com:80"), None);
         assert_eq!(tls_host(":443"), None);
+        assert_eq!(tls_host("HTTP://app.example.com"), None);
+        assert_eq!(tls_host("app.example.com:80/api"), None);
+        assert_eq!(tls_host("HTTPS://App.example.com/api").as_deref(), Some("app.example.com"));
     }
 
     #[test]

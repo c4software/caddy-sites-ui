@@ -46,8 +46,8 @@ async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Respons
     if req.headers().get("x-requested-by").map(|v| v != "caddy-sites-ui").unwrap_or(true) {
         return refuse(StatusCode::FORBIDDEN, "En-tête x-requested-by manquant");
     }
-    // Preview of the form: changes nothing
-    if req.uri().path() == "/api/render" {
+    // Preview of the form, test message: change nothing
+    if matches!(req.uri().path(), "/api/render" | "/api/alerts/test") {
         return next.run(req).await;
     }
     let (parts, body) = req.into_parts();

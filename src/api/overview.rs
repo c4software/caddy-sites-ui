@@ -40,7 +40,8 @@ pub async fn get(State(app): Shared, Query(p): Query<Period>) -> ApiResult {
         let since = now - (hours - 1) * 3600;
         let current = agg.detail.report(&all, since, now);
         // The same length of time just before, for the trend
-        let previous = agg.detail.report(&all, since - hours * 3600, since - 1);
+        // (report counts whole hours: ends at the hour before `since`)
+        let previous = agg.detail.report(&all, since - hours * 3600, since - 3600);
         let per_site: Vec<Value> = site_hosts
             .iter()
             .map(|(s, h)| {

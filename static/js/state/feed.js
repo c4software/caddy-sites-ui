@@ -80,13 +80,18 @@ export const feed = () => ({
   async feedSearch(more = false) {
     const f = this.feed;
     let [from, to] = this.periodRange();
+    // Older ones: before the last shown (Caddy times are to the microsecond)
+    if (more) to = f.rows.at(-1)?.ts ?? to;
+    const seq = ++searchSeq;
     if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to) {
+      if (more) {
+        this.logSearch = { ...this.logSearch, more: false };
+        return;
+      }
       this.logSearch = { error: 'Période invalide', total: 0 };
       f.rows = [];
       return;
     }
-    if (more) to = f.rows.at(-1)?.ts ?? to;
-    const seq = ++searchSeq;
     const params = new URLSearchParams({ from, to, limit: SEARCH_LIMIT, cls: f.cls, q: f.q.trim(), nolocal: f.nolocal });
     if (f.site) params.set('host', f.site.hosts.join(','));
     this.logSearch = { ...(more ? this.logSearch : { total: 0 }), loading: true, error: '' };
@@ -95,7 +100,7 @@ export const feed = () => ({
       if (seq !== searchSeq) return;
       const rows = d.events.map((e) => ({ ...e, _id: nextId(), _fresh: false }));
       f.rows = more ? [...f.rows, ...rows] : rows;
-      this.logSearch = { total: more ? this.logSearch.total : d.total, ms: d.ms, loading: false, more: d.events.length === SEARCH_LIMIT };
+      this.logSearch = { total: more ? this.logSearch.total : d.total, ms: d.ms, loading: false, partial: d.partial, more: d.events.length === SEARCH_LIMIT };
     } catch (e) {
       if (seq !== searchSeq) return;
       this.logSearch = { ...this.logSearch, loading: false, error: e.message };
@@ -127,6 +132,11 @@ export const feed = () => ({
 
   /** On entering the view, or when the stream starts again */
   feedEnter() {
+    // The live map only draws live requests
+    if (this.view === 'direct' && this.feed.period) {
+      this.feed.period = 0;
+      ++searchSeq;
+    }
     if (this.feed.period) this.feedSearch();
     else if (this.feed.site?.hosts.length) this.loadSiteEvents();
     else this.feedRefresh();
@@ -194,6 +204,8 @@ export const feed = () => ({
       this.feedSearch();
       return;
     }
+    // A search still running is no longer wanted
+    ++searchSeq;
     this.logSearch = null;
     let source = live.events;
     if (this.feed.site && this.feed.siteEvents) {

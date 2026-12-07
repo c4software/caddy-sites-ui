@@ -44,13 +44,19 @@ export const history = () => ({
   async selectVersion(v) {
     const h = this.hist;
     h.sel = v.id;
+    h.diff = '';
+    h.content = null;
+    h.diffLoading = true;
     try {
       const d = await api('GET', `/api/history/version?file=${encodeURIComponent(h.file)}&id=${v.id}`);
       if (this.hist !== h || h.sel !== v.id) return;
       h.diff = d.diff;
       h.content = d.content;
     } catch (e) {
+      if (this.hist === h && h.sel === v.id) h.sel = null;
       this.toast('Version illisible', e);
+    } finally {
+      if (this.hist === h && (h.sel === v.id || h.sel === null)) h.diffLoading = false;
     }
   },
 
@@ -72,6 +78,8 @@ export const history = () => ({
       this.toast(`${h.title} : version du ${this.dateTime(v.id / 1000)} ${v.deleted ? 'appliquée (fichier supprimé)' : 'restaurée'} · Caddy rechargé`);
       h.busy = false;
       this.hist = null;
+      // The editor under it holds the file as it was: closed, to be opened again
+      this.ed = null;
       await this.refreshSites();
       if (this.view === 'reglages') this.settingsEnter();
     } catch (e) {

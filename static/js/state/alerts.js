@@ -18,10 +18,11 @@ export const alerts = () => ({
   al: null,
   alBusy: false,
 
-  async loadAlerts() {
+  async loadAlerts(keepForm = false) {
     try {
       this.alertsInfo = await api('GET', '/api/alerts');
-      this.al = { ...this.alertsInfo.settings };
+      // The form keeps what is being typed
+      if (!keepForm || !this.al) this.al = { ...this.alertsInfo.settings };
     } catch (e) {
       this.toast('Alertes illisibles', e);
     }
@@ -54,7 +55,7 @@ export const alerts = () => ({
       this.toast(e.message, e);
     } finally {
       this.alBusy = false;
-      this.loadAlerts();
+      this.loadAlerts(true);
     }
   },
 });

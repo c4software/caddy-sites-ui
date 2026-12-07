@@ -22,6 +22,14 @@ function decode(s) {
   }
 }
 
+/** Latest request of the statistics: older answers are dropped */
+let statsSeq = 0;
+
+/** Periods offered: a day, and the whole history kept when longer */
+export function periods(max) {
+  return max > 24 ? [['24 h', 24], [max % 24 ? `${max} h` : `${max / 24} j`, max]] : [['24 h', 24]];
+}
+
 export const stats = () => ({
   STAT_CLASSES,
   /** Report of the site shown, period in hours */
@@ -33,6 +41,7 @@ export const stats = () => ({
   statsRoute(ctx) {
     this.stName = decode(ctx.params.site || '');
     this.st = null;
+    this.stTip = null;
     this.loadStats();
   },
 
@@ -43,16 +52,18 @@ export const stats = () => ({
       return;
     }
     const name = this.stName;
+    const seq = ++statsSeq;
     try {
       const d = await api('GET', `/api/stats/${encodeURIComponent(name)}?hours=${this.stHours}`);
-      if (this.stName === name) this.st = d;
+      if (seq === statsSeq) this.st = d;
     } catch (e) {
-      this.toast('Statistiques illisibles', e);
+      if (seq === statsSeq) this.toast('Statistiques illisibles', e);
     }
   },
 
   statsPeriod(h) {
     this.stHours = h;
+    this.stTip = null;
     this.loadStats();
   },
 
@@ -60,10 +71,7 @@ export const stats = () => ({
   get stSite() { return this.sites.find((s) => s.name === this.stName); },
 
   /** Periods offered: a day, and the whole history kept */
-  get stPeriods() {
-    const max = this.st?.max_hours || 24 * (this.info?.backlog_days || 7);
-    return [['24 h', 24], [`${max / 24} j`, max]];
-  },
+  get stPeriods() { return periods(this.st?.max_hours || 24 * (this.info?.backlog_days || 7)); },
 
   pct(n) {
     const t = this.st?.total;
@@ -94,7 +102,8 @@ export const stats = () => ({
     const d = new Date(p.t * 1000);
     const end = new Date((p.t + 3600) * 1000);
     this.stTip = {
-      x: Math.min(r.left - box.left + r.width / 2, box.width - 110),
+      // Tooltip 14rem wide, centred on the bar: kept inside the plot
+      x: Math.max(114, Math.min(r.left - box.left + r.width / 2, box.width - 114)),
       title: `${d.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })}, ${d.getHours()} h – ${end.getHours()} h`,
       total: this.barTotal(p),
       rows: STAT_CLASSES.map((c, i) => [c, p.classes[i]]).filter((x) => x[1]),
@@ -105,6 +114,7 @@ export const stats = () => ({
     if (c.cc === 'local') return 'Réseau local';
     if (c.cc === 'tailscale') return 'Tailscale';
     if (!c.cc) return 'Autres';
+    if (c.cc === '?') return 'Pays inconnu';
     return `${flag(c.cc)} ${c.name || c.cc}`;
   },
   /** Width of a row's bar in a top list */

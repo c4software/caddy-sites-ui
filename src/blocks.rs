@@ -46,12 +46,15 @@ pub fn normalize(input: &str) -> Result<String, String> {
         None => (s, None),
     };
     let addr: IpAddr = ip.parse().map_err(|_| format!("adresse invalide : {s}"))?;
-    let addr = match addr {
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(addr),
-        a => a,
+    let p: Option<u8> = prefix.map(|p| p.parse().map_err(|_| format!("plage invalide : {s}"))).transpose()?;
+    // An IPv4 written as IPv6 (::ffff:a.b.c.d): as IPv4, its range 96 less
+    let (addr, p) = match (addr, p) {
+        (IpAddr::V6(v6), p) if v6.to_ipv4_mapped().is_some() && p.is_none_or(|p| p >= 96) => {
+            (IpAddr::V4(v6.to_ipv4_mapped().unwrap()), p.map(|p| p - 96))
+        }
+        x => x,
     };
-    let Some(p) = prefix else { return Ok(addr.to_string()) };
-    let p: u8 = p.parse().map_err(|_| format!("plage invalide : {s}"))?;
+    let Some(p) = p else { return Ok(addr.to_string()) };
     let (max, min) = if addr.is_ipv4() { (32, 8) } else { (128, 32) };
     if p > max {
         return Err(format!("plage invalide : {s}"));
@@ -160,6 +163,8 @@ mod tests {
     fn addresses() {
         assert_eq!(normalize(" 203.0.113.7 ").unwrap(), "203.0.113.7");
         assert_eq!(normalize("::ffff:203.0.113.7").unwrap(), "203.0.113.7");
+        assert_eq!(normalize("::ffff:198.51.100.0/120").unwrap(), "198.51.100.0/24");
+        assert_eq!(normalize("::ffff:0.0.0.0/40").unwrap(), "::ffff:0.0.0.0/40");
         assert_eq!(normalize("2001:DB8::1").unwrap(), "2001:db8::1");
         assert_eq!(normalize("198.51.100.0/24").unwrap(), "198.51.100.0/24");
         assert_eq!(normalize("198.51.100.9/32").unwrap(), "198.51.100.9");

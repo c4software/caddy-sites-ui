@@ -54,7 +54,7 @@ export const editor = () => ({
       saving: false,
     };
     this.previewSoon();
-    if (!site) this.loadContainers();
+    this.loadContainers();
   },
 
   async loadContainers() {

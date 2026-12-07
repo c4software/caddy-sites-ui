@@ -46,7 +46,7 @@
     </table>
     <p x-show="certs?.readable && !certList.length" class="py-10 text-center text-neutral-500">Aucun certificat en service</p>
 
-    <section x-show="certs?.missing.length" class="mt-8 max-w-3xl">
+    <section x-show="certs?.missing?.length" class="mt-8 max-w-3xl">
       <h2 class="text-sm font-semibold text-neutral-200">Sans certificat trouvé</h2>
       <p class="text-xs text-neutral-500 mt-1">Domaines de sites actifs sans certificat dans le dossier de Caddy : en cours d'obtention, refusés par l'autorité (DNS, port 80 fermé…) ou servis par un autre certificat (chargé à la main).</p>
       <div class="mt-3 flex flex-wrap gap-2">

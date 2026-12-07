@@ -28,13 +28,13 @@
           <div class="px-5 py-2.5 border-b border-neutral-800 text-xs text-neutral-400">
             Ce que la restauration changerait dans le fichier actuel : <span class="text-rose-300">− retiré</span>, <span class="text-emerald-300">+ ajouté</span>
           </div>
-          <pre class="flex-1 overflow-auto max-h-[32rem] p-4 font-mono text-[12px] leading-5"><template x-for="d in diffLines(hist.diff)" :key="d.i"><div class="whitespace-pre px-1 rounded-sm" :class="{ add: 'bg-emerald-950/60 text-emerald-200', del: 'bg-rose-950/60 text-rose-200', hunk: 'text-sky-400 mt-2', head: 'text-neutral-500', same: 'text-neutral-400' }[d.kind]" x-text="d.l"></div></template><div x-show="hist.sel && !hist.diff" class="text-neutral-500">Identique au fichier actuel.</div></pre>
+          <pre class="flex-1 overflow-auto max-h-[32rem] p-4 font-mono text-[12px] leading-5"><template x-for="d in diffLines(hist.diff)" :key="d.i"><div class="whitespace-pre px-1 rounded-sm" :class="{ add: 'bg-emerald-950/60 text-emerald-200', del: 'bg-rose-950/60 text-rose-200', hunk: 'text-sky-400 mt-2', head: 'text-neutral-500', same: 'text-neutral-400' }[d.kind]" x-text="d.l"></div></template><div x-show="hist.sel && !hist.diff && !hist.diffLoading" class="text-neutral-500">Identique au fichier actuel.</div><div x-show="hist.diffLoading" class="text-neutral-500">Lecture…</div></pre>
         </div>
       </div>
       <div class="flex items-center gap-3 px-6 py-4 border-t border-neutral-800">
         <span class="text-xs text-neutral-500">La restauration est vérifiée par <code>caddy validate</code> puis rechargée ; en cas d'erreur, rien ne change. Elle devient elle-même une version.</span>
         <button @click="closeHistory()" class="ml-auto btn">Fermer</button>
-        <button @click="restoreVersion()" :disabled="!hist.sel || !hist.diff || hist.busy" class="btn-ok px-4 font-medium" x-text="hist.busy ? 'Vérification par Caddy…' : 'Restaurer cette version'"></button>
+        <button @click="restoreVersion()" :disabled="!hist.sel || !hist.diff || hist.diffLoading || hist.busy" class="btn-ok px-4 font-medium" x-text="hist.busy ? 'Vérification par Caddy…' : 'Restaurer cette version'"></button>
       </div>
     </div>
   </template>

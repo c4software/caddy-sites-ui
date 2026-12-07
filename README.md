@@ -69,6 +69,8 @@ Tailwind and Leaflet from CDNs). The interface is in French.
 | ![Editor](docs/editor.png) | ![Settings](docs/settings.png) |
 | ![Feed](docs/feed.png) | ![Grid](docs/sites-grid.png) |
 | ![Map](docs/map.png) | ![Graph](docs/graph.png) |
+| ![Dashboard](docs/dashboard.png) | ![Statistics](docs/stats.png) |
+| ![Live map](docs/live.png) | ![Certificates](docs/certs.png) |
 
 ## Deploy
 

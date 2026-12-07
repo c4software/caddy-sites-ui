@@ -21,6 +21,7 @@ pub struct Version {
     pub id: u64,
     /// File content; none: the file was deleted
     pub content: Option<String>,
+    /// `initial`: as found before the first change from this page;
     /// `ui`: changed by this page; `external`: found changed by hand
     pub source: String,
     /// A site file that was disabled (`.off`): restored disabled
@@ -36,6 +37,8 @@ pub struct State<'a> {
 
 pub struct History {
     conf_dir: PathBuf,
+    /// File name of the Caddyfile, the one file kept that is not a `.caddy`
+    caddyfile: String,
     dir: PathBuf,
     /// Owner given to the files written
     owner_of: PathBuf,
@@ -47,24 +50,36 @@ fn now_ms() -> u64 {
 }
 
 impl History {
-    pub fn new(conf_dir: &Path, owner_of: &Path) -> History {
-        History { conf_dir: conf_dir.to_path_buf(), dir: conf_dir.join(DIR), owner_of: owner_of.to_path_buf(), lock: Mutex::new(()) }
+    pub fn new(conf_dir: &Path, caddyfile: &Path, owner_of: &Path) -> History {
+        History {
+            conf_dir: conf_dir.to_path_buf(),
+            caddyfile: caddyfile.strip_prefix(conf_dir).ok().and_then(|p| p.to_str()).unwrap_or("Caddyfile").to_string(),
+            dir: conf_dir.join(DIR),
+            owner_of: owner_of.to_path_buf(),
+            lock: Mutex::new(()),
+        }
+    }
+
+    /// Keys of the files kept: the Caddyfile and `.caddy` files, as `valid_key` allows
+    pub fn valid(&self, key: &str) -> bool {
+        valid_key(key) && (key == self.caddyfile || key.ends_with(crate::sites::ENABLED_EXT))
     }
 
     /// Key of a configuration file: its path in the configuration directory, without `.off`
     pub fn key(&self, path: &Path) -> Option<String> {
         let rel = path.strip_prefix(&self.conf_dir).ok()?.to_str()?;
         let key = rel.strip_suffix(crate::sites::DISABLED_EXT).map(|r| format!("{r}{}", crate::sites::ENABLED_EXT)).unwrap_or(rel.to_string());
-        valid_key(&key).then_some(key)
+        self.valid(&key).then_some(key)
     }
 
+    /// Where the versions of a file are: its key, `/` written %2F (keys hold no %)
     fn store(&self, key: &str) -> PathBuf {
-        self.dir.join(format!("{}.json", key.replace('/', "__")))
+        self.dir.join(format!("{}.json", key.replace('/', "%2F")))
     }
 
     /// Versions of a file, oldest first
     pub fn list(&self, key: &str) -> Vec<Version> {
-        if !valid_key(key) {
+        if !self.valid(key) {
             return Vec::new();
         }
         std::fs::read_to_string(self.store(key)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
@@ -76,6 +91,9 @@ impl History {
 
     /// Paths a file may have: a site file is `.caddy` or `.caddy.off`
     pub fn paths(&self, key: &str) -> Vec<PathBuf> {
+        if !self.valid(key) {
+            return Vec::new();
+        }
         let main = self.conf_dir.join(key);
         match key.strip_suffix(crate::sites::ENABLED_EXT) {
             Some(stem) if key.contains('/') => vec![main, self.conf_dir.join(format!("{stem}{}", crate::sites::DISABLED_EXT))],
@@ -142,7 +160,7 @@ impl History {
             .flatten()
             .flatten()
             .filter_map(|e| {
-                let name = e.file_name().to_str()?.strip_suffix(".json")?.replace("__", "/");
+                let name = e.file_name().to_str()?.strip_suffix(".json")?.replace("%2F", "/");
                 let list = self.list(&name);
                 Some((name, list.last()?.id, list.len()))
             })
@@ -157,13 +175,13 @@ pub fn is_off(path: &Path) -> bool {
     path.to_string_lossy().ends_with(crate::sites::DISABLED_EXT)
 }
 
-/// Keys are relative paths of `.caddy` files or the Caddyfile: no `..`, no hidden part
+/// Keys are relative paths in the configuration directory: no `..`, no
+/// hidden part, plain characters (`History::valid` also checks the kind of file)
 pub fn valid_key(key: &str) -> bool {
     !key.is_empty()
         && key.len() < 200
         && key.split('/').all(|p| !p.is_empty() && !p.starts_with('.'))
         && key.chars().all(|c| c.is_ascii_alphanumeric() || "._-/".contains(c))
-        && !key.contains("__")
 }
 
 /// Unified diff from `old` to `new`, 3 lines of context
@@ -178,7 +196,7 @@ mod tests {
     fn setup() -> (tempdir::Dir, History) {
         let d = tempdir::Dir::new();
         std::fs::create_dir_all(d.0.join("sites")).unwrap();
-        let h = History::new(&d.0, &d.0);
+        let h = History::new(&d.0, &d.0.join("Caddyfile"), &d.0);
         (d, h)
     }
 
@@ -208,9 +226,15 @@ mod tests {
         assert_eq!(h.key(&d.0.join("sites/app.caddy.off")).as_deref(), Some("sites/app.caddy"));
         assert_eq!(h.key(&d.0.join("Caddyfile")).as_deref(), Some("Caddyfile"));
         assert_eq!(h.key(Path::new("/elsewhere/x.caddy")), None);
-        for bad in ["../x", "sites/../x", ".caddy-sites-ui/history/x", "a b", "", "a__b", "sites//x"] {
+        for bad in ["../x", "sites/../x", ".caddy-sites-ui/history/x", "a b", "", "sites//x"] {
             assert!(!valid_key(bad), "{bad}");
         }
+        // Names with __ are kept apart from sub-directories
+        assert_eq!(h.key(&d.0.join("sites/my__app.caddy")).as_deref(), Some("sites/my__app.caddy"));
+        assert_ne!(h.store("sites/my__app.caddy"), h.store("sites/my/app.caddy"));
+        // Only configuration files
+        assert!(h.valid("Caddyfile") && h.valid("snippets.caddy"));
+        assert!(!h.valid("caddy-sites-ui.json") && !h.valid("notes.txt"));
     }
 
     #[test]
