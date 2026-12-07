@@ -5,11 +5,7 @@
   <div class="px-6 py-2 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-neutral-900 text-[12px] text-neutral-400">
     <span x-text="mapInfo.count"></span>
     <div class="ml-auto flex flex-wrap items-center gap-3">
-      <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-full bg-cyan-400"></i>&lt;1 h</span>
-      <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-full bg-blue-500"></i>&lt;1 j</span>
-      <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-full bg-amber-500"></i>&lt;3 j</span>
-      <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-full bg-neutral-500"></i>plus ancien</span>
-      <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-full border-2 border-emerald-400 bg-emerald-900"></i>serveur</span>
+      <span class="flex items-center gap-3" x-include="/views/parts/map-legend.html"></span>
       <span class="text-neutral-500 ml-2">Depuis</span>
       <div class="flex items-center gap-1">
         <template x-for="[l, v] in SINCE" :key="v">

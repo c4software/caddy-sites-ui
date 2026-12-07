@@ -15,7 +15,7 @@ import { geomap } from './views/geomap.js';
 import { graph } from './views/graph.js';
 
 // Parts of every page and of list rows: fetched at once, before Alpine starts
-preload(['sidebar', 'editor', 'confirm', 'toasts', 'site-traffic', 'site-actions'].map((p) => `/views/parts/${p}.html`));
+preload(['sidebar', 'editor', 'confirm', 'toasts', 'site-traffic', 'site-actions', 'feed-filters', 'map-legend'].map((p) => `/views/parts/${p}.html`));
 
 document.addEventListener('alpine:init', () => {
   const Alpine = window.Alpine;

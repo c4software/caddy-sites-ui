@@ -23,14 +23,24 @@ function decode(s) {
   }
 }
 
+/** Requests listed beside the live map */
+export const LIVE_ROWS = 150;
+
 export const feed = () => ({
   FEED_CLASSES,
+  LIVE_ROWS,
   /** Site whose history is being asked for */
   siteLoading: null,
   /** site: { name, hosts } when the feed shows one site; siteEvents: its history */
   feed: { site: null, siteEvents: null, q: '', cls: 'all', nolocal: false, paused: false, rows: [], rate: 0 },
 
-  /** Route handler of /flux/:site? (also when only the site changes) */
+  /** The request feed or the live map is shown: both list the filtered requests */
+  get feedOn() { return this.view === 'flux' || this.view === 'direct'; },
+
+  /** Path of the view showing the feed: /flux or /direct */
+  get feedBase() { return this.view === 'direct' ? '/direct' : '/flux'; },
+
+  /** Route handler of /flux/:site? and /direct/:site? (also when only the site changes) */
   feedRoute(ctx) {
     const name = decode(ctx.params.site || '');
     if (name !== (this.feed.site?.name || '')) {
@@ -57,21 +67,22 @@ export const feed = () => ({
     const hosts = this.siteHosts(site.name);
     if (hosts.join() === site.hosts.join()) return;
     this.feed.site = { ...site, hosts };
-    if (this.view === 'flux') this.feedEnter();
+    if (this.feedOn) this.feedEnter();
   },
 
-  openLogs(site) {
+  /** Requests of a site, in the feed or on the live map */
+  openLogs(site, base = '/flux') {
     this.feed.q = '';
-    const path = `/flux/${encodeURIComponent(site.name)}`;
+    const path = `${base}/${encodeURIComponent(site.name)}`;
     // The router ignores a navigation to the current path
     if (location.pathname === path) this.feedEnter();
     else navigate(path);
   },
-  clearFeedSite() { navigate('/flux'); },
+  clearFeedSite() { navigate(this.feedBase); },
   showIp(ip) {
     this.feed.q = ip;
-    if (this.view === 'flux' && !this.feed.site) this.feedRefresh();
-    else navigate('/flux');
+    if (this.feedOn && !this.feed.site) this.feedRefresh();
+    else navigate(this.feedOn ? this.feedBase : '/flux');
   },
 
   /** History of the chosen site, asked to the server (the page keeps only the last requests) */

@@ -12,6 +12,7 @@ export const NAV = [
   { id: 'sites', path: '/sites', label: 'Sites', icon: 'M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01' },
   { id: 'flux', path: '/flux', label: 'Flux des requêtes', icon: 'M4 6h16M4 12h16M4 18h10' },
   { id: 'carte', path: '/carte', label: 'Carte', icon: 'M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14' },
+  { id: 'direct', path: '/direct', label: 'Carte en direct', icon: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9s1.3-6.3 3.8-9z' },
   { id: 'visu', path: '/visualiseur', label: 'Visualiseur', icon: 'M12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM5 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM19 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM6 17a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM18 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM10 10.5 6.5 7.5M14 10.5l3.5-3M10.3 13.8 7.3 17.5M14 13.5l2.8 3' },
   { id: 'reglages', path: '/reglages', label: 'Réglages', icon: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M14 6a2 2 0 1 0 4 0 2 2 0 0 0-4 0M8 12a2 2 0 1 0 4 0 2 2 0 0 0-4 0M16 18a2 2 0 1 0 4 0 2 2 0 0 0-4 0' },
 ];
@@ -120,7 +121,7 @@ export const core = () => ({
       live.counts = new Map();
       if (d.sites) this.applySites(d.sites);
       else this.computeTraffic();
-      if (this.view === 'flux') this.feedEnter();
+      if (this.feedOn) this.feedEnter();
       if (graph.canvas) graph.rebuild();
       if (geomap.map) geomap.load();
     });
@@ -161,7 +162,7 @@ export const core = () => ({
     const fresh = live.pending;
     live.pending = [];
     if (!fresh.length) return;
-    if (this.view === 'flux') this.feedAdd(fresh);
+    if (this.feedOn) this.feedAdd(fresh);
     if (this.view === 'visu' && this.vis.feed) {
       const shown = fresh.filter((e) => !this.vis.nolocal || e.kind === 'public');
       if (shown.length) this.vis.packets = [...shown.slice(-30).reverse(), ...this.vis.packets].slice(0, 120);

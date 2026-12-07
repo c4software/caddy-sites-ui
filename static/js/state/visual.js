@@ -23,6 +23,8 @@ export const visual = () => ({
     this.mapInfo.since = v;
     geomap.load();
   },
+  /** Live map: centres the client of a request and opens its card */
+  locate(ev) { geomap.locate(ev); },
   graphRebuild() { graph.rebuild(); },
   graphStretch() { graph.stretch(); },
   graphReset() {

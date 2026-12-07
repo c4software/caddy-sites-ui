@@ -141,7 +141,27 @@ export const geomap = {
     if (h) h[1]++;
     else if (s.hosts.length < 20) s.hosts.push([ev.host, 1]);
     this.draw(s);
-    if (this.ui.mapInfo.anim && !document.hidden && this.flying < MAX_FLYING) this.shoot(ev);
+    if (this.traced(ev) && !document.hidden && this.flying < MAX_FLYING) this.shoot(ev);
+  },
+
+  /** Arc drawn for this request: on the live map, those the feed shows */
+  traced(ev) {
+    const ui = this.ui;
+    if (ui.view === 'direct') return !ui.feed.paused && ui.feedMatch(ev);
+    return ui.mapInfo.anim;
+  },
+
+  /** Centres a client and opens its card; local clients are at the server */
+  locate(ev) {
+    if (!this.map) return;
+    const m = this.markers.get(ev.ip);
+    if (ev.kind !== 'public' || !m) {
+      this.map.flyTo(this.home.getLatLng(), Math.max(this.map.getZoom(), 5));
+      this.home.openTooltip();
+      return;
+    }
+    this.map.flyTo(m.getLatLng(), Math.max(this.map.getZoom(), 6));
+    this.map.once('moveend', () => m.openPopup());
   },
 
   shoot(ev) {
@@ -171,7 +191,8 @@ export const geomap = {
     const stop = blocked(ev.status) ? 0.82 : 1;
     const step = (t) => {
       if (done || this.map !== map) return;
-      const k = Math.min(1, (t - start) / 1100);
+      // The frame time may be a little before start
+      const k = Math.min(1, Math.max(0, (t - start) / 1100));
       dot.setLatLng(pts[Math.round(k * stop * 24)]);
       if (k < 1) requestAnimationFrame(step);
       else {
