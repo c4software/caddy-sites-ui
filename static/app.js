@@ -588,10 +588,14 @@ const FEED_CLASSES = [['all', 'Toutes', '#a1a1aa'], ['2xx', '2xx', CLASSES['2xx'
 const NODE_LEGEND = [['#22c55e', 'Caddy', true], ['#3b82f6', 'Site'], [KIND.public.color, 'Client Internet'], [KIND.local.color, 'Client local'], [KIND.tailscale.color, 'Client Tailscale']];
 
 const ROLES = [
-  { key: 'tls', title: 'Base avec HSTS', help: 'importé quand HSTS est activé' },
-  { key: 'tls_no_hsts', title: 'Base', help: 'importé par chaque site (sans HSTS si la précédente existe)' },
-  { key: 'sso', title: 'Connexion obligatoire', help: "forward_auth, basic_auth… avant d'afficher le site" },
-  { key: 'public', title: 'Protection Internet', help: 'appelé avec 2 arguments : zone, requêtes/min' },
+  { key: 'tls_no_hsts', title: 'Base', when: 'Dans chaque site', none: 'Les sites n’importent aucune base',
+    help: 'Ce que tous les sites partagent : journal d’accès, en-têtes de sécurité, options TLS…' },
+  { key: 'tls', title: 'Base avec HSTS', when: 'Case « HSTS » cochée', none: 'Le formulaire ajoute lui-même l’en-tête HSTS',
+    help: 'Remplace la base quand HSTS est coché : la même chose, plus l’en-tête Strict-Transport-Security.' },
+  { key: 'sso', title: 'Connexion obligatoire', when: 'Case « Connexion obligatoire » cochée', none: 'Option masquée dans le formulaire',
+    help: 'Demande une connexion avant d’afficher le site : forward_auth vers Authelia, Authentik, oauth2-proxy… ou basic_auth.' },
+  { key: 'public', title: 'Protection Internet', when: 'Case « Protection Internet » cochée', none: 'Option masquée dans le formulaire',
+    help: 'Pour les sites ouverts sur Internet : CrowdSec, AppSec, rate_limit… Reçoit deux valeurs : un nom de zone et une limite de requêtes par minute et par IP.' },
 ];
 
 const TOGGLES = [
@@ -637,28 +641,20 @@ document.addEventListener('alpine:init', () => {
         this.fatal = `Serveur injoignable : ${e.message}`;
         return;
       }
-      try { this.addEvents((await api('GET', '/api/recent')).events, false); } catch { /* vide */ }
-      await this.loadSites();
-      await this.loadSettings().catch(() => {});
+      // Tout le reste arrive par le flux : dernières requêtes, sites, statistiques
+      this.connect();
+      if (location.hash !== '#reglages') await this.loadSettings().catch(() => {});
       window.addEventListener('hashchange', () => this.show(location.hash.slice(1)));
       this.show(location.hash.slice(1) || 'sites');
-      this.connect();
       setInterval(() => this.flush(), 300);
       this.$watch('feed.q', () => this.feedRefresh());
       setInterval(() => { this.tick++; if (RT.dirty) this.computeTraffic(); this.rate(); this.vis.nodes = graph.nodes.size; this.vis.links = graph.links.size; }, 2000);
-      setInterval(() => this.loadSites(true), 300000);
-      setInterval(async () => {
-        if (document.hidden || this.conn === 'closed') return;
-        try { Object.assign(this.info, await api('GET', '/api/info')); } catch { /* plus tard */ }
-        if (this.view === 'carte') geomap.load(true);
-      }, 60000);
       setInterval(() => geomap.recolor(), 30000);
     },
 
     show(view) {
       if (!NAV.some((n) => n.id === view)) view = 'sites';
       this.view = view;
-      if (view === 'sites') this.loadSites(true);
       if (view === 'flux') { if (this.feed.site) this.loadSiteEvents(); else this.feedRefresh(); }
       if (view === 'carte') this.$nextTick(() => geomap.enter());
       if (view === 'visu') this.$nextTick(() => graph.enter());
@@ -684,6 +680,40 @@ document.addEventListener('alpine:init', () => {
         } else this.conn = 'retry';
       };
       es.onmessage = (m) => { try { this.addEvents([JSON.parse(m.data)], true); } catch { /* ligne ignorée */ } };
+      const on = (name, fn) => es.addEventListener(name, (m) => { try { fn(JSON.parse(m.data)); } catch (e) { console.error(name, e); } });
+      // À chaque (re)connexion : état complet, qui remplace l'ancien
+      on('hello', (d) => {
+        Object.assign(this.info, d.info);
+        RT.events = [];
+        RT.pending = [];
+        this.addEvents(d.recent, false);
+        this.stats = d.stats;
+        RT.live = new Map();
+        if (d.sites) this.applySites(d.sites);
+        else this.computeTraffic();
+        if (this.view === 'flux') this.feed.site ? this.loadSiteEvents() : this.feedRefresh();
+        if (this.view === 'visu') graph.rebuild();
+        if (this.view === 'carte') geomap.load(true);
+      });
+      on('sites', (d) => this.applySites(d));
+      on('stats', (d) => {
+        Object.assign(this.info, d.info);
+        this.stats = d.stats;
+        RT.live = new Map();
+        this.computeTraffic();
+      });
+    },
+
+    applySites(d) {
+      this.sites = d.sites;
+      if (d.roles) this.info.snippets = d.roles;
+      RT.known = new Set(d.sites.flatMap((s) => s.hosts.map(hostKey)));
+      this.computeTraffic();
+    },
+
+    /** Après une modification : le flux envoie la nouvelle liste ; sans flux, on la demande */
+    async refreshSites() {
+      if (this.conn !== 'on') await this.loadSites();
     },
 
     addEvents(list, live) {
@@ -848,7 +878,7 @@ document.addEventListener('alpine:init', () => {
       } finally {
         box.disabled = false;
       }
-      await this.loadSites();
+      await this.refreshSites();
     },
 
     askDelete(s) {
@@ -859,7 +889,7 @@ document.addEventListener('alpine:init', () => {
         action: async () => {
           await api('DELETE', `/api/sites/${encodeURIComponent(s.name)}`);
           this.toast(`${s.name} supprimé · Caddy rechargé`);
-          await this.loadSites();
+          await this.refreshSites();
         },
       };
     },
@@ -1084,7 +1114,7 @@ document.addEventListener('alpine:init', () => {
         this.toast(`${e.site ? 'Site modifié' : 'Site créé'} · Caddy rechargé`);
         e.saving = false;
         if (this.ed === e) this.closeEditor();
-        await this.loadSites();
+        await this.refreshSites();
       } catch (err) {
         e.error = err.message;
         e.detail = err.detail;
@@ -1116,6 +1146,26 @@ document.addEventListener('alpine:init', () => {
       this.set.snippets = st.snippets.map((x) => ({ ...x }));
     },
 
+    roleLine(r, name) { return r.key === 'public' ? `import ${name} <zone> <requêtes/min>` : `import ${name}`; },
+    snippetBody(name) { return name ? this.settings?.snippets.find((x) => x.name === name)?.body || '' : ''; },
+    /** Fichier d'exemple avec les briques choisies (non encore enregistrées comprises) */
+    roleExample() {
+      const r = this.set.roles;
+      const host = `app.${this.info?.base_domain || 'example.com'}`;
+      const access = this.set.access[0];
+      const out = [[`${host} {`, '']];
+      if (r.tls) out.push([`\timport ${r.tls}`, 'base avec HSTS']);
+      else {
+        if (r.tls_no_hsts) out.push([`\timport ${r.tls_no_hsts}`, 'base']);
+        out.push(['\theader Strict-Transport-Security …', 'HSTS']);
+      }
+      if (access) out.push([`\timport ${access.snippet}`, `accès : ${access.label}`]);
+      if (r.sso) out.push([`\timport ${r.sso}`, 'connexion']);
+      if (r.public) out.push([`\timport ${r.public} app 600`, 'protection']);
+      out.push(['\treverse_proxy app:8080', 'cible']);
+      out.push(['}', '']);
+      return out;
+    },
     get snippetNames() { return (this.settings?.snippets || []).map((x) => x.name); },
     used(name) { return this.settings?.used[name] || []; },
     usedText(name) { const u = this.used(name); return u.length ? `utilisé par ${u.join(', ')}` : 'utilisé par aucun site'; },
@@ -1125,7 +1175,7 @@ document.addEventListener('alpine:init', () => {
         await fn();
         this.toast(done);
         await this.loadSettings();
-        await this.loadSites();
+        await this.refreshSites();
       } catch (e) {
         this.toast(e.message, e);
       }

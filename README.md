@@ -27,7 +27,8 @@ CDNs). The interface is in French.
   - the access restrictions (allowed IP ranges);
   - the snippets themselves.
 - **Live traffic**: the JSON access log is followed (rotated `.gz` files are read at startup) and pushed to the
-  page in real time. Views:
+  page in real time over a single Server-Sent Events stream (`/api/events`), which also carries the site
+  list when it changes and the traffic statistics every minute: the page does not poll. Views:
   - request feed, filterable per site;
   - world map of clients;
   - animated graph clients → Caddy → sites.

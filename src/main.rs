@@ -35,6 +35,23 @@ struct App {
     caddy: caddy::Caddy,
     /// Held by each change, from reading files to saving settings
     edit: tokio::sync::Mutex<()>,
+    /// Named events of the page stream besides requests: site list, statistics
+    ui: tokio::sync::broadcast::Sender<(&'static str, Arc<String>)>,
+    /// Last site list sent on the stream, to send only changes
+    last_sites: std::sync::Mutex<String>,
+}
+
+impl App {
+    /// Sends the site list on the stream when it changed (from the page or by hand)
+    fn notify_sites(&self) {
+        let Ok(v) = sites_value(self) else { return };
+        let text = v.to_string();
+        let mut last = self.last_sites.lock().unwrap();
+        if *last != text {
+            *last = text.clone();
+            let _ = self.ui.send(("sites", Arc::new(text)));
+        }
+    }
 }
 
 type Shared = State<Arc<App>>;
@@ -77,16 +94,25 @@ async fn guard(State(app): Shared, headers: HeaderMap, req: Request, next: Next)
     if headers.get("x-requested-by").map(|v| v != "caddy-sites-ui").unwrap_or(true) {
         return Err(StatusCode::FORBIDDEN);
     }
+    let preview = req.uri().path() == "/api/render";
     tokio::spawn(async move {
         let _one = app.edit.lock().await;
-        next.run(req).await
+        let res = next.run(req).await;
+        if res.status().is_success() && !preview {
+            app.notify_sites();
+        }
+        res
     })
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 async fn info(State(app): Shared) -> Json<Value> {
-    Json(json!({
+    Json(info_value(&app))
+}
+
+fn info_value(app: &App) -> Value {
+    json!({
         "base_domain": app.cfg.base_domain,
         "home": app.cfg.home,
         "snippets": app.sn(),
@@ -94,7 +120,7 @@ async fn info(State(app): Shared) -> Json<Value> {
         "loading": app.logs.loading.load(Ordering::Relaxed),
         "backlog_days": app.cfg.backlog_days,
         "version": env!("CARGO_PKG_VERSION"),
-    }))
+    })
 }
 
 fn now() -> f64 {
@@ -104,6 +130,18 @@ fn now() -> f64 {
 async fn list_sites(State(app): Shared) -> Result<Json<Value>, ApiError> {
     let list = sites::list(&app.cfg.sites_dir, &app.sn())
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Dossier des sites illisible".into(), e.to_string()))?;
+    Ok(Json(json!({ "sites": list, "stats": host_stats(&app) })))
+}
+
+/// Site files and the form's snippet roles
+fn sites_value(app: &App) -> std::io::Result<Value> {
+    let sn = app.sn();
+    let list = sites::list(&app.cfg.sites_dir, &sn)?;
+    Ok(json!({ "sites": list, "roles": sn }))
+}
+
+/// Per host: last 24 h, last hour, and requests per hour
+fn host_stats(app: &App) -> Value {
     let minute = (now() / 60.0) as i64;
     let agg = app.logs.agg.lock().unwrap();
     let stats: HashMap<&String, Value> = agg
@@ -125,7 +163,7 @@ async fn list_sites(State(app): Shared) -> Result<Json<Value>, ApiError> {
             (host, json!({ "day": day, "hour": hour, "spark": spark }))
         })
         .collect();
-    Ok(Json(json!({ "sites": list, "stats": stats })))
+    json!(stats)
 }
 
 #[derive(Deserialize)]
@@ -460,6 +498,11 @@ struct RecentQuery {
 
 async fn recent(State(app): Shared, Query(q): Query<RecentQuery>) -> Json<Value> {
     let hosts: Vec<String> = q.host.unwrap_or_default().split(',').map(|h| h.trim().to_lowercase()).filter(|h| !h.is_empty()).collect();
+    Json(json!({ "events": recent_events(&app, &hosts) }))
+}
+
+/// Last requests, all of them or those of some hosts
+fn recent_events(app: &App, hosts: &[String]) -> Value {
     let agg = app.logs.agg.lock().unwrap();
     let mut events: Vec<&logs::Event> = agg
         .recent
@@ -469,14 +512,44 @@ async fn recent(State(app): Shared, Query(q): Query<RecentQuery>) -> Json<Value>
         .take(logs::RECENT_SENT)
         .collect();
     events.reverse();
-    Json(json!({ "events": events }))
+    json!(events)
 }
 
 
+/// The page's only stream: first `hello` (settings, last requests, sites,
+/// statistics), then each request as it is logged, the site list when it
+/// changes and the statistics every minute
 async fn events(State(app): Shared) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
-    let stream = BroadcastStream::new(app.logs.tx.subscribe())
+    let requests = BroadcastStream::new(app.logs.tx.subscribe())
         .filter_map(|m| m.ok().map(|json| Ok(SseEvent::default().data(json.as_str()))));
-    Sse::new(stream).keep_alive(KeepAlive::default())
+    let named = BroadcastStream::new(app.ui.subscribe())
+        .filter_map(|m| m.ok().map(|(name, json)| Ok(SseEvent::default().event(name).data(json.as_str()))));
+    let hello = json!({
+        "info": info_value(&app),
+        "recent": recent_events(&app, &[]),
+        "sites": sites_value(&app).ok(),
+        "stats": host_stats(&app),
+    });
+    let first = tokio_stream::once(Ok(SseEvent::default().event("hello").data(hello.to_string())));
+    Sse::new(first.chain(requests.merge(named))).keep_alive(KeepAlive::default())
+}
+
+/// Every minute, while a page is open: statistics, and the site list if the
+/// files were changed by hand
+fn spawn_ticker(app: Arc<App>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+        tick.tick().await;
+        loop {
+            tick.tick().await;
+            if app.ui.receiver_count() == 0 {
+                continue;
+            }
+            let stats = json!({ "stats": host_stats(&app), "info": info_value(&app) });
+            let _ = app.ui.send(("stats", Arc::new(stats.to_string())));
+            app.notify_sites();
+        }
+    });
 }
 
 /// New installation: no Caddyfile yet, write a minimal one, the base
@@ -535,7 +608,10 @@ async fn main() -> anyhow::Result<()> {
         logs,
         geo,
         edit: tokio::sync::Mutex::new(()),
+        ui: tokio::sync::broadcast::channel(64).0,
+        last_sites: std::sync::Mutex::new(String::new()),
     });
+    spawn_ticker(app.clone());
 
     let router = Router::new()
         .route("/", get(|| async { page("text/html; charset=utf-8", INDEX) }))

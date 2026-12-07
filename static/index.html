@@ -378,23 +378,41 @@
         </div>
 
         <section>
-          <h2 class="text-sm font-semibold text-neutral-200">Briques du formulaire</h2>
-          <p class="text-xs text-neutral-500 mt-1">Le snippet que le formulaire importe pour chaque option. « (aucun) » masque l'option.</p>
-          <div class="mt-2 divide-y divide-neutral-800 border-y border-neutral-800">
-            <template x-for="r in ROLES" :key="r.key">
-              <div class="grid grid-cols-[14rem_1fr] items-center gap-4 py-3">
-                <div><div class="text-sm" x-text="r.title"></div><div class="text-[11px] text-neutral-500" x-text="r.help"></div></div>
-                <div class="flex items-center gap-3">
-                  <select x-model="set.roles[r.key]" x-effect="snippetNames; $nextTick(() => $el.value = set.roles[r.key] ?? '')" class="inp w-56">
-                    <option value="">(aucun)</option>
-                    <template x-for="n in snippetNames" :key="n"><option :value="n" x-text="n" :selected="set.roles[r.key] === n"></option></template>
-                  </select>
-                  <span x-show="set.roles[r.key] && !snippetNames.includes(set.roles[r.key])" class="text-xs text-amber-400">⚠ snippet introuvable</span>
+          <h2 class="text-sm font-semibold text-neutral-200">Ce que le formulaire ajoute aux sites</h2>
+          <p class="text-xs text-neutral-400 mt-1 max-w-3xl">Un site créé avec le formulaire est un fichier qui importe vos snippets. Choisissez ici quel snippet correspond à chaque option. Avec « (aucun) », l'option n'apparaît pas dans le formulaire.</p>
+          <div class="mt-3 grid gap-6 xl:grid-cols-[1fr_24rem]">
+            <div class="divide-y divide-neutral-800 border-y border-neutral-800">
+              <template x-for="r in ROLES" :key="r.key">
+                <div class="py-3 grid grid-cols-[15rem_1fr] gap-4">
+                  <div>
+                    <div class="text-sm text-neutral-100" x-text="r.title"></div>
+                    <div class="mt-0.5 text-[11px] text-emerald-400/80" x-text="r.when"></div>
+                  </div>
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-3 flex-wrap">
+                      <select x-model="set.roles[r.key]" x-effect="snippetNames; $nextTick(() => $el.value = set.roles[r.key] ?? '')" class="inp w-56">
+                        <option value="">(aucun)</option>
+                        <template x-for="n in snippetNames" :key="n"><option :value="n" x-text="n" :selected="set.roles[r.key] === n"></option></template>
+                      </select>
+                      <code x-show="set.roles[r.key]" class="text-xs text-neutral-300" x-text="roleLine(r, set.roles[r.key])"></code>
+                      <span x-show="set.roles[r.key] && !snippetNames.includes(set.roles[r.key])" class="text-xs text-amber-400">⚠ snippet introuvable</span>
+                      <span x-show="!set.roles[r.key]" class="text-xs text-neutral-500" x-text="r.none"></span>
+                    </div>
+                    <p class="mt-1.5 text-xs text-neutral-500" x-text="r.help"></p>
+                    <details x-show="snippetBody(set.roles[r.key])" class="mt-1.5 text-xs">
+                      <summary class="cursor-pointer text-neutral-500 hover:text-neutral-300" x-text="'Contenu de ' + set.roles[r.key]"></summary>
+                      <pre class="mt-1 rounded bg-neutral-950 border border-neutral-800 p-2 font-mono text-[11px] text-neutral-400 overflow-x-auto" x-text="snippetBody(set.roles[r.key])"></pre>
+                    </details>
+                  </div>
                 </div>
-              </div>
-            </template>
+              </template>
+            </div>
+            <div>
+              <div class="text-xs text-neutral-500 mb-1.5">Exemple : un site avec toutes les options cochées</div>
+              <pre class="rounded-lg bg-neutral-950 border border-neutral-800 p-3 font-mono text-[11px] leading-5 overflow-x-auto"><template x-for="l in roleExample()" :key="l[0]"><div class="flex gap-4 justify-between"><span class="text-neutral-200 whitespace-pre" x-text="l[0]"></span><span class="text-emerald-400/70" x-text="l[1]"></span></div></template></pre>
+            </div>
           </div>
-          <div class="mt-3 flex justify-end"><button @click="saveRoles()" class="btn-ok">Enregistrer les briques</button></div>
+          <div class="mt-3 flex justify-end"><button @click="saveRoles()" class="btn-ok">Enregistrer</button></div>
         </section>
 
         <section>
