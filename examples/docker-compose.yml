@@ -44,6 +44,7 @@ services:
       - ./conf:/etc/caddy
       - ./config:/config
       - ./logs:/logs:ro
+      - ./data:/caddy-data:ro    # certificates (never the keys)
       - ./geo:/geo               # DB-IP database, downloaded monthly
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/info"]

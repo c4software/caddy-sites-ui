@@ -13,6 +13,7 @@ mod api;
 mod app;
 mod bootstrap;
 mod caddy;
+mod certs;
 mod config;
 mod geo;
 mod health;

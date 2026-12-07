@@ -18,6 +18,7 @@ tokio-stream = { version = "0.1", features = ["sync"] }
 rust-embed = "8"
 ureq = "2"
 similar = "3"
+x509-parser = "0.18"
 
 [profile.release]
 lto = true

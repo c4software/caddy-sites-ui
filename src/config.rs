@@ -67,6 +67,8 @@ pub struct Config {
     pub backlog_days: u64,
     /// Where the DB-IP database is stored; geolocation off if empty
     pub geo_dir: Option<PathBuf>,
+    /// Caddy's data directory, read-only: certificates
+    pub caddy_data_dir: PathBuf,
     pub base_domain: String,
     pub home: Home,
     pub snippets: Snippets,
@@ -111,6 +113,7 @@ impl Config {
             log_file: env("LOG_FILE", "access.log"),
             backlog_days: env("BACKLOG_DAYS", "7").parse().unwrap_or(7),
             geo_dir: (geo != "off").then(|| PathBuf::from(geo)),
+            caddy_data_dir: PathBuf::from(env("CADDY_DATA_DIR", "/caddy-data")),
             base_domain: env("BASE_DOMAIN", "example.com"),
             home: Home {
                 name: env("HOME_NAME", "Caddy"),

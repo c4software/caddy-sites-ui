@@ -26,6 +26,9 @@ Tailwind and Leaflet from CDNs). The interface is in French.
   sites; a target that does not answer shows red in the list and the sidebar, with the reason and since when,
   and a filter lists those sites. Loopback addresses, Unix sockets and placeholders are not checked (they are
   Caddy's, not this container's): the container must reach the targets, e.g. on Caddy's Docker network.
+- **Certificates**: the certificates Caddy obtained (read from its data directory, mounted read-only),
+  with the sites each one serves and the time left. A certificate whose renewal is late (less than a third of
+  its validity left, when Caddy renews) shows amber, then red; domains without a certificate are listed.
 - **History**: each file changed through the page keeps its last 50 versions (in
   `.caddy-sites-ui/history/` next to the Caddyfile), including changes found made by hand in between and
   deletions. Any version can be compared with the current file and restored, with the same checks; a site
@@ -93,6 +96,7 @@ services:
       - ./conf:/etc/caddy
       - ./config:/config
       - ./logs:/logs:ro
+      - ./data:/caddy-data:ro          # certificates (never the keys)
       - ./geo:/geo                     # DB-IP database, downloaded monthly
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/info"]
@@ -132,7 +136,8 @@ Then:
 1. Mount the Caddyfile directory read-write, and the access log directory read-only.
 2. Give the UI access to Caddy's admin endpoint (a shared unix socket, or `localhost:2019` in the same network namespace).
 3. Have your sites log in JSON (`log { output file … ; format json }`), usually from a shared snippet.
-4. In **Réglages**, pick which of your snippets the form uses. A site file is shown with the form when it only holds what the form writes: the chosen snippets, `request_body`, and a single `reverse_proxy`. Other files open in the text editor.
+4. Optionally, mount Caddy's data directory read-only at `/caddy-data` for the certificates view.
+5. In **Réglages**, pick which of your snippets the form uses. A site file is shown with the form when it only holds what the form writes: the chosen snippets, `request_body`, and a single `reverse_proxy`. Other files open in the text editor.
 
 The UI runs `caddy validate` with its own Caddy binary. If you use plugins (DNS providers,
 CrowdSec, rate limiting…), build the image on a Caddy image with the same modules:
@@ -172,6 +177,7 @@ The roles are saved in `caddy-sites-ui.json` next to the Caddyfile. The `SNIPPET
 | `LOG_DIR`, `LOG_FILE` | `/logs`, `access.log` | JSON access log, as seen by the UI |
 | `BACKLOG_DAYS` | `7` | rotated logs read at startup |
 | `GEO_DIR` | `/geo` | DB-IP City Lite database, refreshed monthly; `off` disables geolocation |
+| `CADDY_DATA_DIR` | `/caddy-data` | Caddy's data directory, read-only: certificates (`.crt` files only) |
 | `BASE_DOMAIN` | `example.com` | suggested suffix for new sites |
 | `HOME_NAME`, `HOME_LAT`, `HOME_LON` | `Caddy`, Paris | server position on the map |
 | `LISTEN` | `0.0.0.0:8080` | |

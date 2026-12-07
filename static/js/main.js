@@ -5,6 +5,7 @@
 // in order), so that alpine:init is listened to in time.
 
 import { compose, includeDirective, mountDirective, preload } from './lib/alpine.js';
+import { certs } from './state/certs.js';
 import { core } from './state/core.js';
 import { editor } from './state/editor.js';
 import { feed } from './state/feed.js';
@@ -22,5 +23,5 @@ document.addEventListener('alpine:init', () => {
   const Alpine = window.Alpine;
   includeDirective(Alpine);
   mountDirective(Alpine, { map: geomap, graph });
-  Alpine.data('ui', () => compose(core(), sites(), feed(), visual(), editor(), history(), settings()));
+  Alpine.data('ui', () => compose(core(), sites(), feed(), visual(), editor(), history(), certs(), settings()));
 });
