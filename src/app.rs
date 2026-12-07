@@ -42,7 +42,7 @@ impl App {
             caddy: Caddy::new(cfg.clone()),
             health: health::Checks::default(),
             alerts: Default::default(),
-            channels: crate::alerts::Channels::from_env(),
+            channels: if cfg.alerts { crate::alerts::Channels::from_env() } else { crate::alerts::Channels::none() },
             cfg,
             logs,
             geo,

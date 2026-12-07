@@ -1,13 +1,13 @@
 <section class="flex flex-col flex-1 min-h-0">
-  <header class="h-14 shrink-0 px-6 flex items-center gap-3 border-b border-neutral-800">
+  <header class="min-h-14 shrink-0 px-4 lg:px-6 py-2 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-neutral-800">
     <div class="contents" x-include="/views/parts/traffic-tabs.html"></div>
     <span class="text-sm text-neutral-500">clients → Caddy → sites, en direct</span>
     <button @click="fullscreen($el.closest('section'))" class="ml-auto p-1.5 rounded hover:bg-neutral-800 text-neutral-400" title="Plein écran">
       <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
     </button>
   </header>
-  <div class="flex flex-1 min-h-0 bg-[#0b0b0c]">
-    <div class="relative flex-1 min-w-0">
+  <div class="flex flex-col lg:flex-row flex-1 min-h-0 bg-neutral-950">
+    <div class="relative flex-1 min-w-0 min-h-[45%]">
       <canvas x-mount="graph" class="absolute inset-0 w-full h-full cursor-grab"></canvas>
       <div x-show="vis.tip" class="absolute pointer-events-none z-20 px-2.5 py-1.5 rounded-md bg-neutral-900/95 border border-neutral-700 text-xs leading-snug" :style="vis.tip && { left: vis.tip.x + 'px', top: vis.tip.y + 'px' }">
         <div class="font-medium" x-text="vis.tip?.title"></div>
@@ -15,7 +15,7 @@
         <div class="text-neutral-500" x-show="vis.tip?.sub" x-text="vis.tip?.sub"></div>
       </div>
 
-      <div class="absolute top-4 left-4 z-10 w-72 max-h-[calc(100%-2rem)] overflow-y-auto rounded-lg border border-neutral-800 bg-neutral-950/90 backdrop-blur p-4 text-[13px] space-y-2.5">
+      <div class="absolute top-4 left-4 z-10 w-72 max-w-[calc(100%-2rem)] max-h-[calc(100%-2rem)] overflow-y-auto rounded-lg border border-neutral-800 bg-neutral-950/90 backdrop-blur p-4 text-[13px] space-y-2.5">
         <label class="flex items-center gap-2"><input type="checkbox" x-model="vis.controls"> Afficher les réglages</label>
         <label class="flex items-center gap-2"><input type="checkbox" x-model="vis.feed"> Afficher le flux des paquets</label>
         <div x-show="vis.controls" class="space-y-2.5">
@@ -51,7 +51,7 @@
         </div></div>
       </div>
     </div>
-    <aside x-show="vis.feed" class="w-[400px] shrink-0 border-l border-neutral-800 bg-neutral-950 flex flex-col min-h-0">
+    <aside x-show="vis.feed" class="h-[45%] lg:h-auto lg:w-[400px] shrink-0 border-t lg:border-t-0 lg:border-l border-neutral-800 bg-neutral-950 flex flex-col min-h-0">
       <div class="px-4 py-3 border-b border-neutral-800 text-sm font-medium">Flux des paquets</div>
       <div class="flex-1 min-h-0 overflow-y-auto p-3 space-y-2">
         <template x-for="ev in vis.packets" :key="ev._id">

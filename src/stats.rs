@@ -170,6 +170,11 @@ impl Detail {
         self.totals = self.hosts.iter().map(|(k, h)| (k.clone(), h.values().map(|x| x.total).sum())).collect();
     }
 
+    /// Start (seconds) of the oldest hour kept, all hosts
+    pub fn first_hour(&self) -> Option<i64> {
+        self.hosts.values().filter_map(|h| h.keys().next().copied()).min()
+    }
+
     /// Hours from `since` to `now` (seconds) for these hosts (`*.example.com`
     /// covers the hosts one label below), every hour present
     pub fn report(&self, hosts: &[String], since: i64, now: i64) -> Report {

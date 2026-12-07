@@ -1,10 +1,10 @@
 <!-- Filters of the request feed, shared by the feed and the live map -->
-<div class="px-6 py-3 flex flex-wrap items-center gap-2 border-b border-neutral-900">
+<div class="px-4 lg:px-6 py-3 flex flex-wrap items-center gap-2 border-b border-neutral-900">
   <span x-show="feed.site" class="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-full bg-emerald-950 border border-emerald-800 text-xs text-emerald-200">
     <span x-text="feed.site && ('Site : ' + shortHost(feed.site.hosts[0] || feed.site.name) + (feed.site.hosts.length > 1 ? ' +' + (feed.site.hosts.length - 1) : ''))"></span>
     <button @click="clearFeedSite()" class="w-5 h-5 grid place-items-center rounded-full hover:bg-emerald-900" title="Tous les sites">✕</button>
   </span>
-  <input x-model.debounce.200ms="feed.q" type="search" placeholder="Filtrer : domaine, chemin, IP, pays…" class="w-80 px-3 py-1.5 rounded-md bg-neutral-900 border border-neutral-800 text-sm placeholder-neutral-500 focus:outline-none focus:border-neutral-600">
+  <input x-model.debounce.200ms="feed.q" type="search" placeholder="Filtrer : domaine, chemin, IP, pays…" class="w-full sm:w-80 px-3 py-1.5 rounded-md bg-neutral-900 border border-neutral-800 text-sm placeholder-neutral-500 focus:outline-none focus:border-neutral-600">
   <template x-for="[k, l, c] in FEED_CLASSES" :key="k">
     <button @click="feed.cls = k; feedRefresh()" class="px-2.5 py-1 rounded-full text-xs border border-neutral-700 text-neutral-400" :style="feed.cls === k ? { borderColor: c, color: c } : {}" x-text="l"></button>
   </template>

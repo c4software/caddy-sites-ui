@@ -57,7 +57,8 @@ export const dashboard = () => ({
       if (t.key === 'p50') text = this.msText(now);
       if (t.key === 'bytes') text = this.bytes(now || 0);
       const sub = t.share && c.total ? `${((now / c.total) * 100).toFixed(1)} % des requêtes` : t.key === 'p50' ? `90 % sous ${this.msText(c.p90)}` : '';
-      return { ...t, text, sub, trend: this.trend(now, before), bars: perHour[t.key] || null };
+      // No trend while the log does not reach back over the previous period
+      return { ...t, text, sub, trend: d.previous_complete ? this.trend(now, before) : '', bars: perHour[t.key] || null };
     });
   },
 

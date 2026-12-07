@@ -1,27 +1,27 @@
 <section class="flex flex-col flex-1 min-h-0">
-  <header class="h-14 shrink-0 px-6 flex items-center gap-3 border-b border-neutral-800">
-    <h1 class="text-lg font-semibold">Sites</h1>
+  <header class="min-h-14 shrink-0 px-4 lg:px-6 py-2 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-neutral-800">
+    <h1 class="hidden lg:block text-lg font-semibold">Sites</h1>
     <span class="text-sm text-neutral-500" x-text="shown.length === sites.length ? sites.length + ' fichiers' : shown.length + ' sur ' + sites.length"></span>
     <div class="ml-auto flex items-center gap-2">
       <button @click="reloadCaddy()" class="btn text-neutral-300" title="Relit tous les fichiers (caddy reload)">Recharger Caddy</button>
       <button @click="openEditor(null)" class="btn-ok font-medium">Nouveau site</button>
     </div>
   </header>
-  <div class="px-6 py-3 flex flex-wrap items-center gap-2 border-b border-neutral-900">
-    <input x-model.debounce.150ms="search" type="search" placeholder="Filtrer : domaine, cible, nom…" class="w-64 px-3 py-1.5 rounded-md bg-neutral-900 border border-neutral-800 text-sm placeholder-neutral-500 focus:outline-none focus:border-neutral-600">
+  <div class="px-4 lg:px-6 py-3 flex flex-wrap items-center gap-2 border-b border-neutral-900">
+    <input x-model.debounce.150ms="search" type="search" placeholder="Filtrer : domaine, cible, nom…" class="w-full sm:w-64 px-3 py-1.5 rounded-md bg-neutral-900 border border-neutral-800 text-sm placeholder-neutral-500 focus:outline-none focus:border-neutral-600">
     <template x-for="[k, l] in FILTERS" :key="k">
       <button @click="filter = k" class="px-2.5 py-1 rounded-full text-xs border" :class="filter === k ? 'bg-neutral-200 text-neutral-900 border-neutral-200' : 'border-neutral-700 text-neutral-400 hover:border-neutral-500'">
         <span x-text="l"></span> <span class="opacity-60" x-text="filterCount(k)"></span>
       </button>
     </template>
     <div class="ml-auto flex rounded-md border border-neutral-700 overflow-hidden">
-      <button @click="setLayout('list')" class="px-2 py-1.5 text-neutral-400 hover:text-white" :class="layout === 'list' && 'bg-neutral-800'" title="Liste">
+      <button @click="setLayout('list')" class="px-2 py-1.5 text-neutral-400 hover:text-neutral-50" :class="layout === 'list' && 'bg-neutral-800'" title="Liste">
         <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
-      <button @click="setLayout('grid')" class="px-2 py-1.5 text-neutral-400 hover:text-white" :class="layout === 'grid' && 'bg-neutral-800'" title="Grille">
+      <button @click="setLayout('grid')" class="px-2 py-1.5 text-neutral-400 hover:text-neutral-50" :class="layout === 'grid' && 'bg-neutral-800'" title="Grille">
         <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1"/></svg></button>
     </div>
   </div>
-  <div class="flex-1 min-h-0 overflow-auto px-6 pb-8">
+  <div class="flex-1 min-h-0 overflow-auto px-4 lg:px-6 pb-8">
     <p x-show="!shown.length" class="py-10 text-center text-neutral-500">Aucun site</p>
 
     <!-- Grid -->

@@ -34,7 +34,7 @@ pub async fn get(State(app): Shared, Query(p): Query<Period>) -> ApiResult {
         })
         .collect();
 
-    let (current, previous, per_site) = {
+    let (current, previous, per_site, covered) = {
         let agg = app.logs.agg.lock().unwrap();
         let all: Vec<String> = agg.detail.hosts.keys().cloned().collect();
         let since = now - (hours - 1) * 3600;
@@ -42,6 +42,8 @@ pub async fn get(State(app): Shared, Query(p): Query<Period>) -> ApiResult {
         // The same length of time just before, for the trend
         // (report counts whole hours: ends at the hour before `since`)
         let previous = agg.detail.report(&all, since - hours * 3600, since - 3600);
+        // The trend means something only when the log reaches back to it
+        let covered = agg.detail.first_hour().is_some_and(|f| f <= (since - hours * 3600) / 3600 * 3600);
         let per_site: Vec<Value> = site_hosts
             .iter()
             .map(|(s, h)| {
@@ -53,7 +55,7 @@ pub async fn get(State(app): Shared, Query(p): Query<Period>) -> ApiResult {
                 })
             })
             .collect();
-        (current, previous, per_site)
+        (current, previous, per_site, covered)
     };
     let mut top: Vec<Value> = per_site.into_iter().filter(|s| s["total"].as_u64().unwrap_or(0) > 0).collect();
     top.sort_by_key(|s| std::cmp::Reverse(s["total"].as_u64().unwrap_or(0)));
@@ -95,6 +97,7 @@ pub async fn get(State(app): Shared, Query(p): Query<Period>) -> ApiResult {
         "hours": hours,
         "max_hours": max,
         "current": figures(&current),
+        "previous_complete": covered,
         "previous": { "total": previous.total, "bytes": previous.bytes, "classes": previous.classes, "p50": previous.p50 },
         "countries": current.countries.iter().take(6).map(|(cc, n)| json!({ "cc": cc, "count": n })).collect::<Vec<_>>(),
         "sites": {

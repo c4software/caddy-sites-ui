@@ -4,6 +4,7 @@
 
 import { CLASSES, KIND, ago, blocked, flag, now, num, statusClass } from '../lib/format.js';
 import { live } from '../lib/live.js';
+import { isLight } from '../lib/theme.js';
 
 const MAX_NODES = 400;
 const MAX_PACKETS = 400;
@@ -260,10 +261,11 @@ export const graph = {
     ctx.translate(w / 2 + this.view.x, h / 2 + this.view.y);
     ctx.scale(this.view.k, this.view.k);
     const t = now();
+    const light = isLight();
     ctx.lineWidth = 1 / this.view.k;
     for (const l of this.links.values()) {
       const fresh = Math.max(0, 1 - (t - l.last) / 30);
-      ctx.strokeStyle = `rgba(161,161,170,${0.18 + fresh * 0.35})`;
+      ctx.strokeStyle = light ? `rgba(82,82,91,${0.2 + fresh * 0.4})` : `rgba(161,161,170,${0.18 + fresh * 0.35})`;
       ctx.beginPath(); ctx.moveTo(l.a.x, l.a.y); ctx.lineTo(l.b.x, l.b.y); ctx.stroke();
     }
     for (const p of this.packets) {
@@ -294,13 +296,13 @@ export const graph = {
       else if (n.type === 'client') fill = KIND[n.kind]?.color || '#e4e4e7';
       const fresh = Math.max(0, 1 - (t - n.last) / 3);
       if (n.type === 'caddy' || fresh > 0) {
-        ctx.fillStyle = n.type === 'caddy' ? 'rgba(34,197,94,.18)' : `rgba(255,255,255,${fresh * 0.12})`;
+        ctx.fillStyle = n.type === 'caddy' ? 'rgba(34,197,94,.18)' : light ? `rgba(0,0,0,${fresh * 0.1})` : `rgba(255,255,255,${fresh * 0.12})`;
         ctx.beginPath(); ctx.arc(n.x, n.y, r + 6, 0, Math.PI * 2); ctx.fill();
       }
       ctx.fillStyle = fill;
       ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2); ctx.fill();
-      if (n === this.hover) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5 / this.view.k; ctx.stroke(); }
-      ctx.fillStyle = n.type === 'site' ? '#e4e4e7' : n.type === 'caddy' ? '#bbf7d0' : '#a1a1aa';
+      if (n === this.hover) { ctx.strokeStyle = light ? '#000' : '#fff'; ctx.lineWidth = 1.5 / this.view.k; ctx.stroke(); }
+      ctx.fillStyle = light ? (n.type === 'site' ? '#262626' : n.type === 'caddy' ? '#166534' : '#525252') : n.type === 'site' ? '#e4e4e7' : n.type === 'caddy' ? '#bbf7d0' : '#a1a1aa';
       ctx.fillText(n.label, n.x, n.y + r + 12);
     }
   },

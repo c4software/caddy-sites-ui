@@ -4,7 +4,8 @@ import { KIND } from '../lib/format.js';
 import { SINCE, geomap } from '../views/geomap.js';
 import { graph } from '../views/graph.js';
 
-export const NODE_LEGEND = [
+/** Legend of the graph nodes; read again on each theme (Internet clients change colour) */
+export const nodeLegend = () => [
   ['#22c55e', 'Caddy', true],
   ['#3b82f6', 'Site'],
   [KIND.public.color, 'Client Internet'],
@@ -14,7 +15,8 @@ export const NODE_LEGEND = [
 
 export const visual = () => ({
   SINCE,
-  NODE_LEGEND,
+  // `theme` read so that Alpine draws the legend again when it changes
+  get NODE_LEGEND() { return this.theme && nodeLegend(); },
   mapInfo: { since: 86400, anim: true, count: '' },
   vis: { controls: true, feed: true, group: 'ip', nolocal: false, windowOn: true, window: 10, drift: true, orbit: false, rep: 200, speed: 1, nodes: 0, links: 0, tip: null, packets: [] },
 

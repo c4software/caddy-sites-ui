@@ -25,6 +25,7 @@ pub fn info_value(app: &App) -> Value {
         "loading": app.logs.loading.load(Ordering::Relaxed),
         "backlog_days": app.cfg.backlog_days,
         "version": env!("CARGO_PKG_VERSION"),
+        "health_checks": app.cfg.health_interval.is_some(),
     })
 }
 
@@ -85,11 +86,16 @@ pub fn spawn_blocks(app: Arc<App>) {
     });
 }
 
-/// Every 30 s: checks the targets of the enabled sites, and sends their
-/// state to the pages when one changed
+/// Every HEALTH_INTERVAL seconds (30): checks the targets of the enabled
+/// sites, and sends their state to the pages when one changed. Off with 0.
 pub fn spawn_health(app: Arc<App>) {
+    let Some(every) = app.cfg.health_interval else {
+        eprintln!("health: off (HEALTH_INTERVAL=0)");
+        return;
+    };
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(crate::health::INTERVAL);
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(every));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 _ = tick.tick() => {}

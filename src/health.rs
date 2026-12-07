@@ -1,4 +1,4 @@
-//! Target health: every 30 s, a TCP connection to each target of the
+//! Target health: every HEALTH_INTERVAL seconds (30; 0: off), a TCP connection to each target of the
 //! enabled sites. Only the state is checked (does the port answer?), not the
 //! application. Targets that cannot be checked from here are left out:
 //! placeholders (`{…}`), Unix sockets, and loopback addresses (they are
@@ -9,7 +9,6 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-pub const INTERVAL: Duration = Duration::from_secs(30);
 const TIMEOUT: Duration = Duration::from_secs(3);
 /// For one target, whatever number of addresses its name has
 const TARGET_TIMEOUT: Duration = Duration::from_secs(6);

@@ -61,6 +61,10 @@ impl Channels {
             telegram: var("ALERT_TELEGRAM_TOKEN").zip(var("ALERT_TELEGRAM_CHAT")),
         }
     }
+    /// No channel: alerts off
+    pub fn none() -> Channels {
+        Channels { webhook: None, telegram: None }
+    }
     pub fn any(&self) -> bool {
         self.count() > 0
     }

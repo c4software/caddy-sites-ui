@@ -1,13 +1,13 @@
 <section class="flex flex-col flex-1 min-h-0">
-  <header class="h-14 shrink-0 px-6 flex items-center gap-3 border-b border-neutral-800">
-    <h1 class="text-lg font-semibold">Certificats</h1>
+  <header class="min-h-14 shrink-0 px-4 lg:px-6 py-2 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-neutral-800">
+    <h1 class="hidden lg:block text-lg font-semibold">Certificats</h1>
     <span class="text-sm text-neutral-500" x-show="certs?.readable" x-text="certList.length + ' en service'"></span>
     <div class="ml-auto flex items-center gap-3">
       <label x-show="certUnusedCount" class="flex items-center gap-2 text-sm text-neutral-400"><input type="checkbox" x-model="certsUnused"> Afficher les <span x-text="certUnusedCount"></span> inutilisés</label>
       <button @click="certsEnter()" class="btn text-neutral-300">Actualiser</button>
     </div>
   </header>
-  <div class="flex-1 min-h-0 overflow-auto px-6 pb-8">
+  <div class="flex-1 min-h-0 overflow-auto px-4 lg:px-6 pb-8">
     <div x-show="certs && !certs.readable" class="mt-6 max-w-3xl rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200">
       Dossier de données de Caddy introuvable (<code x-text="certs?.dir"></code>). Montez-le en lecture seule dans ce conteneur, par exemple
       <code>./data:/caddy-data:ro</code> ; seuls les certificats sont lus, jamais les clés privées.

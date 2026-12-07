@@ -29,7 +29,8 @@ export const sites = () => ({
   traffic: {},
   search: '',
   filter: 'all',
-  layout: localStorage.getItem('sites-layout') === 'grid' ? 'grid' : 'list',
+  // Saved choice; without one, cards on narrow screens (the table needs width)
+  layout: localStorage.getItem('sites-layout') || (window.innerWidth < 768 ? 'grid' : 'list'),
 
   applySites(d) {
     this.sites = d.sites;
@@ -128,7 +129,7 @@ export const sites = () => ({
   siteDown(s) { return s.enabled && s.features.upstreams.some((u) => this.health[u]?.ok === false); },
   healthTitle(u) {
     const h = this.health[u];
-    if (!h) return 'Non vérifiée (adresse locale, socket ou valeur variable)';
+    if (!h) return this.info?.health_checks === false ? 'Non vérifiée (HEALTH_INTERVAL=0)' : 'Non vérifiée (adresse locale, socket ou valeur variable)';
     return `${h.ok ? 'Répond' : `Injoignable : ${h.error}`} depuis ${new Date(h.since * 1000).toLocaleString('fr-FR')}`;
   },
 

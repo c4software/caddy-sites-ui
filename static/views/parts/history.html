@@ -1,14 +1,14 @@
 <div x-show="hist" x-transition.opacity class="fixed inset-0 z-[1020] bg-black/70 backdrop-blur-sm overflow-y-auto py-10 px-4" @mousedown.self="closeHistory()" @keydown.escape.window="closeHistory()">
   <template x-if="hist">
     <div class="mx-auto w-full max-w-6xl rounded-xl border border-neutral-800 bg-neutral-900 shadow-2xl">
-      <div class="flex items-center gap-3 px-6 py-4 border-b border-neutral-800">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 lg:px-6 py-4 border-b border-neutral-800">
         <h2 class="text-lg font-semibold truncate" x-text="'Historique de ' + hist.title"></h2>
         <code class="text-xs text-neutral-500" x-text="hist.file"></code>
-        <button @click="closeHistory()" class="ml-auto p-1 text-neutral-500 hover:text-white" title="Fermer">✕</button>
+        <button @click="closeHistory()" class="ml-auto p-1 text-neutral-500 hover:text-neutral-50" title="Fermer">✕</button>
       </div>
-      <p x-show="!hist.loading && !hist.versions.length" class="px-6 py-10 text-center text-sm text-neutral-500">Aucune version enregistrée : l'historique commence à la première modification faite depuis cette page.</p>
-      <div x-show="hist.versions.length" class="grid grid-cols-[18rem_1fr] min-h-[24rem]">
-        <ol class="border-r border-neutral-800 max-h-[36rem] overflow-y-auto">
+      <p x-show="!hist.loading && !hist.versions.length" class="px-4 lg:px-6 py-10 text-center text-sm text-neutral-500">Aucune version enregistrée : l'historique commence à la première modification faite depuis cette page.</p>
+      <div x-show="hist.versions.length" class="grid grid-cols-1 md:grid-cols-[18rem_1fr] min-h-[24rem]">
+        <ol class="border-b md:border-b-0 md:border-r border-neutral-800 max-h-48 md:max-h-[36rem] overflow-y-auto">
           <template x-for="(v, i) in hist.versions" :key="v.id">
             <li>
               <button @click="selectVersion(v)" class="w-full text-left px-4 py-2.5 border-b border-neutral-800/60 hover:bg-neutral-800/50" :class="hist.sel === v.id && 'bg-neutral-800'">
@@ -31,7 +31,7 @@
           <pre class="flex-1 overflow-auto max-h-[32rem] p-4 font-mono text-[12px] leading-5"><template x-for="d in diffLines(hist.diff)" :key="d.i"><div class="whitespace-pre px-1 rounded-sm" :class="{ add: 'bg-emerald-950/60 text-emerald-200', del: 'bg-rose-950/60 text-rose-200', hunk: 'text-sky-400 mt-2', head: 'text-neutral-500', same: 'text-neutral-400' }[d.kind]" x-text="d.l"></div></template><div x-show="hist.sel && !hist.diff && !hist.diffLoading" class="text-neutral-500">Identique au fichier actuel.</div><div x-show="hist.diffLoading" class="text-neutral-500">Lecture…</div></pre>
         </div>
       </div>
-      <div class="flex items-center gap-3 px-6 py-4 border-t border-neutral-800">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 lg:px-6 py-4 border-t border-neutral-800">
         <span class="text-xs text-neutral-500">La restauration est vérifiée par <code>caddy validate</code> puis rechargée ; en cas d'erreur, rien ne change. Elle devient elle-même une version.</span>
         <button @click="closeHistory()" class="ml-auto btn">Fermer</button>
         <button @click="restoreVersion()" :disabled="!hist.sel || !hist.diff || hist.diffLoading || hist.busy" class="btn-ok px-4 font-medium" x-text="hist.busy ? 'Vérification par Caddy…' : 'Restaurer cette version'"></button>

@@ -6,6 +6,7 @@ import { CLASSES, blocked, clock, dateTime, hostKey, num, size, statusClass, whe
 import { MAX_EVENTS, live, nextId } from '../lib/live.js';
 import { geomap } from '../views/geomap.js';
 import { graph } from '../views/graph.js';
+import { isLight, setTheme } from '../lib/theme.js';
 
 /** Menu entries: view id, path, label, icon */
 export const NAV = [
@@ -45,6 +46,9 @@ export const core = () => ({
   ready: null,
   toasts: [],
   confirm: null,
+  /** Phones: sidebar drawer open */
+  navOpen: false,
+  theme: isLight() ? 'light' : 'dark',
 
   init() {
     geomap.ui = this;
@@ -79,7 +83,19 @@ export const core = () => ({
     // Navigating from a handler replaces the route, without a history entry
     if (legacy) return navigate(legacy);
     const first = `/${ctx.path.split('/')[1] || ''}`;
-    this.view = NAV.find((n) => n.path === first)?.id || TRAFFIC_TABS.find((x) => x[1] === first)?.[0] || '';
+    this.view = NAV.find((n) => n.path === first)?.id || TRAFFIC_TABS.find((x) => x[1] === first)?.[0] || (first === '/stats' ? 'stats' : '');
+    this.navOpen = false;
+  },
+
+  /** Title of the current view, for the phone top bar */
+  get viewLabel() {
+    if (this.view === 'stats') return 'Statistiques';
+    return NAV.find((n) => n.id === this.view || n.group?.includes(this.view))?.label || 'Caddy';
+  },
+
+  toggleTheme() {
+    this.theme = this.theme === 'light' ? 'dark' : 'light';
+    setTheme(this.theme === 'light');
   },
 
   toast(msg, err) {

@@ -203,6 +203,8 @@ The roles are saved in `caddy-sites-ui.json` next to the Caddyfile. The `SNIPPET
 | `BACKLOG_DAYS` | `7` | rotated logs read at startup |
 | `GEO_DIR` | `/geo` | DB-IP City Lite database, refreshed monthly; `off` disables geolocation |
 | `CADDY_DATA_DIR` | `/caddy-data` | Caddy's data directory, read-only: certificates (`.crt` files only) |
+| `HEALTH_INTERVAL` | `30` | Seconds between two TCP checks of the targets (at least 5); `0` turns the checks off |
+| `ALERTS` | `on` | `off` turns the alerts off, whatever channel is set |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker API for container suggestions (`unix://` or `tcp://`, one GET of the containers); off when unreachable |
 | `ALERT_TELEGRAM_TOKEN`, `ALERT_TELEGRAM_CHAT` | — | Telegram bot token and chat id for alerts |
 | `ALERT_WEBHOOK_URL` | — | Alerts as JSON `POST` (`title`, `kind`, `subject`, `message`, `ts`), e.g. a Home Assistant webhook (`https://ha.example.com/api/webhook/<id>`) |

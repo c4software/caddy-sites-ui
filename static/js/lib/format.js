@@ -3,6 +3,8 @@
 // Data read from the access log (host, path, User-Agent…) is never inserted
 // as HTML: x-text in the templates, text nodes (el) elsewhere.
 
+import { isLight } from './theme.js';
+
 export const now = () => Date.now() / 1000;
 
 export function flag(cc) {
@@ -64,7 +66,8 @@ export const blocked = (s) => s === 0 || s === 403 || s === 429;
 export const KIND = {
   local: { color: '#2dd4bf', label: 'Réseau local' },
   tailscale: { color: '#a78bfa', label: 'Tailscale' },
-  public: { color: '#e4e4e7', label: 'Internet' },
+  // Light grey on the dark theme, dark grey on the light one
+  public: { get color() { return isLight() ? '#525252' : '#e4e4e7'; }, label: 'Internet' },
 };
 
 /** Where a request comes from, for a line of text */

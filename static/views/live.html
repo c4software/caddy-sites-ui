@@ -1,21 +1,21 @@
 <section class="flex flex-col flex-1 min-h-0">
-  <header class="h-14 shrink-0 px-6 flex items-center gap-3 border-b border-neutral-800">
+  <header class="min-h-14 shrink-0 px-4 lg:px-6 py-2 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-neutral-800">
     <div class="contents" x-include="/views/parts/traffic-tabs.html"></div>
-    <span class="text-sm text-neutral-500" x-text="feed.rate + ' requêtes dans la dernière minute'"></span>
+    <span class="hidden sm:inline text-sm text-neutral-500" x-text="feed.rate + ' requêtes dans la dernière minute'"></span>
     <div class="ml-auto flex items-center gap-3 text-[12px] text-neutral-400">
       <span class="flex items-center gap-3" x-include="/views/parts/map-legend.html"></span>
     </div>
   </header>
   <div x-include="/views/parts/feed-filters.html"></div>
-  <div class="flex flex-1 min-h-0">
-    <div class="relative flex-1 min-w-0">
+  <div class="flex flex-col lg:flex-row flex-1 min-h-0">
+    <div class="relative flex-1 min-w-0 min-h-[45%]">
       <div x-mount="map" class="absolute inset-0"></div>
       <div x-show="info && !info.geo" class="absolute top-3 left-14 z-[500] px-3 py-2 rounded-md bg-amber-950/90 border border-amber-800 text-amber-200 text-xs">Base de géolocalisation en cours de téléchargement : les adresses publiques apparaîtront ensuite.</div>
       <div class="absolute bottom-6 left-3 z-[500] px-3 py-1.5 rounded-md bg-neutral-950/85 border border-neutral-800 text-[11px] text-neutral-400">
         Seules les requêtes qui passent les filtres sont tracées · points : clients déjà vus
       </div>
     </div>
-    <aside class="w-[420px] shrink-0 border-l border-neutral-800 bg-neutral-950 flex flex-col min-h-0">
+    <aside class="h-[45%] lg:h-auto lg:w-[420px] shrink-0 border-t lg:border-t-0 lg:border-l border-neutral-800 bg-neutral-950 flex flex-col min-h-0">
       <div class="px-4 py-2.5 border-b border-neutral-800 text-sm flex items-center">
         <span class="font-medium">Requêtes</span>
         <span class="ml-auto text-[11px] text-neutral-500">cliquer pour situer le client</span>

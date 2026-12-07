@@ -3,6 +3,7 @@
 
 import { api } from '../lib/api.js';
 import { CLASSES, KIND, ago, blocked, el, flag, now, num, statusClass } from '../lib/format.js';
+import { isLight } from '../lib/theme.js';
 
 export const SINCE = [['1 h', 3600], ['1 j', 86400], ['3 j', 259200], ['7 j', 604800], ['Tout', 0]];
 const MAX_IPS = 20000;
@@ -16,9 +17,16 @@ function color(last) {
   return '#71717a';
 }
 
+/** Base map matching the theme */
+const themeLayer = () => (isLight() ? 'Gris clair (Esri)' : 'Sombre (Esri)');
+
 function baseLayers() {
   return {
     'Clair (OpenStreetMap)': L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }),
+    'Gris clair (Esri)': L.layerGroup([
+      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', { maxZoom: 16, attribution: '© Esri, HERE, Garmin, © OpenStreetMap' }),
+      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', { maxZoom: 16 }),
+    ]),
     'Sombre (Esri)': L.layerGroup([
       L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', { maxZoom: 16, attribution: '© Esri, HERE, Garmin, © OpenStreetMap' }),
       L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', { maxZoom: 16 }),
@@ -44,9 +52,25 @@ export const geomap = {
     this.unmount();
     const base = baseLayers();
     const h = this.ui.info.home;
-    this.map = L.map(container, { worldCopyJump: true, layers: [base['Sombre (Esri)']] }).setView([h.lat, h.lon], 4);
+    // Base map of the theme; follows the theme until another one is chosen
+    this.base = base;
+    this.themed = true;
+    this.map = L.map(container, { worldCopyJump: true, layers: [base[themeLayer()]] }).setView([h.lat, h.lon], 4);
+    this.map.on('baselayerchange', (e) => { if (!this.switching) this.themed = e.name === themeLayer(); });
+    this.onTheme = () => {
+      if (!this.map || !this.themed) return;
+      this.switching = true;
+      for (const l of Object.values(this.base)) this.map.removeLayer(l);
+      this.base[themeLayer()].addTo(this.map);
+      this.switching = false;
+    };
+    // Markers and request arcs drawn with the theme's colours: drawn again
+    const themeChanged = this.onTheme;
+    this.onTheme = () => { themeChanged(); this.recolor(); };
+    window.addEventListener('themechange', this.onTheme);
     this.renderer = L.canvas({ padding: 0.3 });
-    L.control.layers(base, null, { collapsed: false, position: 'topright' }).addTo(this.map);
+    // Folded on phones: unfolded, it covers the map
+    L.control.layers(base, null, { collapsed: window.innerWidth < 1024, position: 'topright' }).addTo(this.map);
     this.home = L.circleMarker([h.lat, h.lon], { radius: 9, color: '#34d399', weight: 3, fillColor: '#064e3b', fillOpacity: 1 })
       .addTo(this.map)
       .bindTooltip(el('span', {}, h.name), { permanent: true, direction: 'right', offset: [10, 0], className: 'home-label' });
@@ -58,6 +82,7 @@ export const geomap = {
 
   unmount() {
     clearInterval(this.recolorTimer);
+    if (this.onTheme) window.removeEventListener('themechange', this.onTheme);
     this.gen++;
     if (this.map) this.map.remove();
     this.map = this.renderer = this.home = null;

@@ -9,6 +9,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5/dist/index.global.js" integrity="sha384-t+qLIxS5zM/KF99/doWY+dxTsavdvgayaZt8A9ntLsUjEkiXzYl5M3Ij8zVFPL9j" crossorigin="anonymous"></script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
+<script src="/js/theme-init.js"></script>
 <link rel="stylesheet" href="/css/app.css">
 <script type="module" src="/js/main.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/pinecone-router@7.6.0/dist/router.min.js" integrity="sha384-GHw59aB78jlXfDV2rIX9UUIIHnYSZArlV/KwgbEcDXC+Jrq5sDpJlK5XXoFfrOLe" crossorigin="anonymous"></script>
@@ -19,9 +20,20 @@
 <template x-if="fatal"><div class="p-10 text-rose-300" x-text="fatal"></div></template>
 
 <div class="flex h-full" x-show="!fatal && info">
+  <!-- Phones: the sidebar is a drawer over the page -->
+  <div x-show="navOpen" x-transition.opacity @click="navOpen = false" @keydown.escape.window="navOpen = false" class="fixed inset-0 z-[890] bg-black/60 lg:hidden"></div>
   <div class="contents" x-include="/views/parts/sidebar.html"></div>
-  <!-- The view of the current route is rendered here -->
-  <main id="app" class="flex-1 min-w-0 flex flex-col"></main>
+  <div class="flex-1 min-w-0 flex flex-col">
+    <div class="lg:hidden h-12 shrink-0 flex items-center gap-2 px-2 border-b border-neutral-800">
+      <button @click="navOpen = true" class="p-2 rounded-md text-neutral-300 hover:bg-neutral-800" title="Menu" aria-label="Menu">
+        <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <span class="font-semibold truncate" x-text="viewLabel"></span>
+      <span class="ml-auto mr-2 w-2 h-2 rounded-full" :class="{ on: 'bg-emerald-500', retry: 'bg-amber-500', closed: 'bg-rose-500', off: 'bg-neutral-600' }[conn]"></span>
+    </div>
+    <!-- The view of the current route is rendered here -->
+    <main id="app" class="flex-1 min-h-0 flex flex-col"></main>
+  </div>
 </div>
 
 <!-- Routes: path → view (views/*.html) -->

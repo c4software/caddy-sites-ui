@@ -71,6 +71,10 @@ pub struct Config {
     pub caddy_data_dir: PathBuf,
     /// Docker API for container suggestions: unix:// socket or tcp:// socket proxy
     pub docker: Option<crate::docker::Endpoint>,
+    /// Seconds between two checks of the targets; none: not checked
+    pub health_interval: Option<u64>,
+    /// Alerts on (ALERTS=off turns them off, whatever the channels)
+    pub alerts: bool,
     pub base_domain: String,
     pub home: Home,
     pub snippets: Snippets,
@@ -117,6 +121,12 @@ impl Config {
             geo_dir: (geo != "off").then(|| PathBuf::from(geo)),
             caddy_data_dir: PathBuf::from(env("CADDY_DATA_DIR", "/caddy-data")),
             docker: crate::docker::endpoint(&env("DOCKER_HOST", "unix:///var/run/docker.sock")),
+            health_interval: match env("HEALTH_INTERVAL", "30").parse::<u64>() {
+                Ok(0) => None,
+                Ok(s) => Some(s.max(5)),
+                Err(_) => Some(30),
+            },
+            alerts: !matches!(env("ALERTS", "on").to_ascii_lowercase().as_str(), "off" | "0" | "false" | "no"),
             base_domain: env("BASE_DOMAIN", "example.com"),
             home: Home {
                 name: env("HOME_NAME", "Caddy"),

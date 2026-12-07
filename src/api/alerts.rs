@@ -15,6 +15,7 @@ pub async fn get(State(app): Shared) -> ApiResult {
     let recent: Vec<Alert> = app.alerts.recent.lock().unwrap().iter().cloned().collect();
     Ok(Json(json!({
         "channels": { "webhook": app.channels.webhook.is_some(), "telegram": app.channels.telegram.is_some() },
+        "off": !app.cfg.alerts,
         "settings": app.saved().alerts,
         "recent": recent,
     })))
@@ -105,6 +106,10 @@ fn snapshot(app: &App) -> Result<Snapshot, std::io::Error> {
 
 /// Every minute, once the log history is read: checks and sends
 pub fn spawn(app: Arc<App>) {
+    if !app.cfg.alerts {
+        eprintln!("alerts: off (ALERTS=off)");
+        return;
+    }
     if !app.channels.any() {
         eprintln!("alerts: no channel (ALERT_TELEGRAM_TOKEN + ALERT_TELEGRAM_CHAT, or ALERT_WEBHOOK_URL)");
         return;
