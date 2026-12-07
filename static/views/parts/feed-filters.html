@@ -9,7 +9,7 @@
     <button @click="feed.cls = k; feedRefresh()" class="px-2.5 py-1 rounded-full text-xs border border-neutral-700 text-neutral-400" :style="feed.cls === k ? { borderColor: c, color: c } : {}" x-text="l"></button>
   </template>
   <div class="ml-auto flex items-center gap-3">
-    <div class="flex rounded-md border border-neutral-700 overflow-hidden text-xs" title="Période : en direct, ou lue dans les journaux">
+    <div x-show="view === 'flux'" class="flex rounded-md border border-neutral-700 overflow-hidden text-xs" title="Période : en direct, ou lue dans les journaux">
       <template x-for="[h, l] in feedPeriods" :key="h">
         <button @click="setPeriod(h)" class="px-2.5 py-1.5" :class="feed.period === h ? 'bg-neutral-200 text-neutral-900' : 'text-neutral-400 hover:bg-neutral-800'" x-text="l"></button>
       </template>

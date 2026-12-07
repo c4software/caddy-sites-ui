@@ -1,6 +1,6 @@
 <section class="flex flex-col flex-1 min-h-0">
   <header class="h-14 shrink-0 px-6 flex items-center gap-3 border-b border-neutral-800">
-    <h1 class="text-lg font-semibold">Visualiseur</h1>
+    <div class="contents" x-include="/views/parts/traffic-tabs.html"></div>
     <span class="text-sm text-neutral-500">clients → Caddy → sites, en direct</span>
     <button @click="fullscreen($el.closest('section'))" class="ml-auto p-1.5 rounded hover:bg-neutral-800 text-neutral-400" title="Plein écran">
       <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>

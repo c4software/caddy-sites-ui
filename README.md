@@ -43,11 +43,10 @@ Tailwind and Leaflet from CDNs). The interface is in French.
 - **Live traffic**: the JSON access log is followed (rotated `.gz` files are read at startup) and pushed to the
   page in real time over a single Server-Sent Events stream (`/api/events`), which also carries the site
   list when it changes and the traffic statistics every minute: the page does not poll. Views:
-  - request feed, filterable per site;
-  - world map of clients;
-  - live map: the map and the feed together, arcs for the requests the filters keep;
-  - request feed live, or over a period (1 h to the days kept, or dates typed) read from the log files,
-    rotated ones included, with the same filters;
+  - request feed, filterable per site, live or over a period (1 h to the days kept, or dates typed)
+    read from the log files, rotated ones included, with the same filters;
+  - traffic, one page with three tabs: clients on the world map; live, the map and the feed together
+    with arcs for the requests the filters keep; graph of clients → Caddy → sites;
   - blocked addresses: block one from the feed, the map or the statistics, for an hour to a month or
     without limit, with a reason; Caddy closes its connections on every site, and an expired block is
     taken out by itself;

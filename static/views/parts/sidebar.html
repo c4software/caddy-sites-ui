@@ -19,7 +19,7 @@
   <nav class="mt-4">
     <div class="px-4 mb-1 text-[11px] font-medium tracking-wider text-neutral-500 uppercase">Outils</div>
     <template x-for="v in NAV" :key="v.id">
-      <a :href="v.path" class="flex items-center gap-3 px-4 py-2 text-sm text-neutral-300 hover:bg-neutral-800/60" :class="view === v.id && 'bg-neutral-800 text-white'">
+      <a :href="v.path" class="flex items-center gap-3 px-4 py-2 text-sm text-neutral-300 hover:bg-neutral-800/60" :class="(view === v.id || v.group?.includes(view)) && 'bg-neutral-800 text-white'">
         <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2"><path :d="v.icon"/></svg>
         <span x-text="v.label"></span>
       </a>

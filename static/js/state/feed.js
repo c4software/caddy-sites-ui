@@ -188,6 +188,8 @@ export const feed = () => ({
   },
 
   feedRefresh() {
+    // The live map only draws live requests
+    if (this.view === 'direct') this.feed.period = 0;
     if (this.feed.period) {
       this.feedSearch();
       return;
