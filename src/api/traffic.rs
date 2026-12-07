@@ -1,6 +1,7 @@
 //! Traffic read from the access log: client addresses, last requests,
 //! per-host counters.
 
+use crate::sync::Locked;
 use super::Shared;
 use crate::app::{now, ApiResult, App};
 use crate::logs;
@@ -21,7 +22,7 @@ pub struct Since {
 /// Client addresses with a position, seen in the last `since` seconds
 pub async fn ips(State(app): Shared, Query(q): Query<Since>) -> ApiResult {
     let limit = q.since.map(|s| now() - s).unwrap_or(0.0);
-    let agg = app.logs.agg.lock().unwrap();
+    let agg = app.logs.agg.locked();
     let list: Vec<Value> = agg
         .ips
         .values()
@@ -54,7 +55,7 @@ pub async fn recent(State(app): Shared, Query(q): Query<RecentQuery>) -> ApiResu
 
 /// Last requests, all of them or those of some hosts
 pub fn recent_events(app: &App, hosts: &[String]) -> Value {
-    let agg = app.logs.agg.lock().unwrap();
+    let agg = app.logs.agg.locked();
     let mut events: Vec<&logs::Event> = agg
         .recent
         .iter()
@@ -69,14 +70,15 @@ pub fn recent_events(app: &App, hosts: &[String]) -> Value {
 /// Per host: last 24 h, last hour, and requests per hour
 pub fn host_stats(app: &App) -> Value {
     let minute = (now() / 60.0) as i64;
-    let agg = app.logs.agg.lock().unwrap();
+    let agg = app.logs.agg.locked();
     let stats: HashMap<&String, Value> = agg
         .hosts
         .iter()
         .map(|(host, minutes)| {
             let (mut day, mut hour) = (logs::Bucket::default(), 0);
             let mut spark = vec![0u64; 24];
-            for (m, b) in minutes {
+            // The last 24 hours only: older minutes wait for the next prune
+            for (m, b) in minutes.range(minute - 1439..) {
                 day.total += b.total;
                 day.blocked += b.blocked;
                 day.errors += b.errors;
@@ -112,9 +114,6 @@ static SEARCHING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 /// Longest reading of the log files for one search
 const SEARCH_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// The search permit, moved into the reading task
-struct OnePermit(#[allow(dead_code)] tokio::sync::SemaphorePermit<'static>);
-
 /// Requests of a period, read from the log files (rotated ones included)
 pub async fn search(State(app): Shared, Query(q): Query<SearchQuery>) -> ApiResult {
     let hosts: Vec<String> =
@@ -135,7 +134,6 @@ pub async fn search(State(app): Shared, Query(q): Query<SearchQuery>) -> ApiResu
     let Ok(one) = SEARCHING.try_acquire() else {
         return Err(crate::app::bad("Une recherche est déjà en cours, réessayez dans un instant"));
     };
-    let one = OnePermit(one);
     // Set when this request is dropped (page closed): the reading stops
     struct StopOnDrop(Arc<AtomicBool>);
     impl Drop for StopOnDrop {

@@ -1,8 +1,9 @@
 // Site list: filters, traffic counters, enable/disable, deletion.
 
 import { api } from '../lib/api.js';
-import { hostKey } from '../lib/format.js';
+import { covers, hostKey, store, stored } from '../lib/format.js';
 import { live } from '../lib/live.js';
+import { navigate } from './core.js';
 
 export const FILTERS = [
   ['all', 'Tous'],
@@ -17,6 +18,17 @@ export const FILTERS = [
 
 export const NO_TRAFFIC = Object.freeze({ total: 0, blocked: 0, errors: 0, hour: 0, spark: new Array(24).fill(0), max: 1 });
 
+
+/** Hosts of the log a site answers for: its names, and what its wildcards cover */
+function hostsOf(site, stats, counts) {
+  const out = new Set();
+  for (const k of new Set(site.hosts.map(hostKey))) {
+    if (!k.startsWith('*.')) out.add(k);
+    else for (const h of [...Object.keys(stats || {}), ...counts.keys()]) if (covers(k, h)) out.add(h);
+  }
+  return out;
+}
+
 export const sites = () => ({
   FILTERS,
   NO_TRAFFIC,
@@ -30,12 +42,13 @@ export const sites = () => ({
   search: '',
   filter: 'all',
   // Saved choice; without one, cards on narrow screens (the table needs width)
-  layout: localStorage.getItem('sites-layout') || (window.innerWidth < 768 ? 'grid' : 'list'),
+  layout: stored('sites-layout') || (window.innerWidth < 768 ? 'grid' : 'list'),
 
   applySites(d) {
     this.sites = d.sites;
     if (d.roles) this.info.snippets = d.roles;
     live.known = new Set(d.sites.flatMap((s) => s.hosts.map(hostKey)));
+    live.wild = [...live.known].filter((h) => h.startsWith('*.'));
     this.computeTraffic();
     this.feedSitesChanged();
   },
@@ -62,7 +75,7 @@ export const sites = () => ({
     const all = {};
     for (const site of this.sites) {
       const out = { total: 0, blocked: 0, errors: 0, hour: 0, spark: new Array(24).fill(0) };
-      for (const h of new Set(site.hosts.map(hostKey))) {
+      for (const h of hostsOf(site, this.stats, live.counts)) {
         const st = this.stats[h];
         if (st) {
           out.total += st.day.total;
@@ -122,15 +135,15 @@ export const sites = () => ({
   get sideActive() { return this.sideSites.filter((s) => this.search || this.sideBusy(s)); },
   get sideQuiet() { return this.search ? [] : this.sideSites.filter((s) => !this.sideBusy(s)); },
   sideBusy(s) { return s.enabled && (this.traffic[s.name]?.hour > 0 || this.siteDown(s)); },
-  sideQuietOpen: localStorage.getItem('side-quiet') === 'open',
+  sideQuietOpen: stored('side-quiet') === 'open',
   toggleSideQuiet() {
     this.sideQuietOpen = !this.sideQuietOpen;
-    localStorage.setItem('side-quiet', this.sideQuietOpen ? 'open' : 'closed');
+    store('side-quiet', this.sideQuietOpen ? 'open' : 'closed');
   },
   filterCount(f) { return this.sites.filter((s) => this.matchesSearch(s) && this.matchesFilter(s, f)).length; },
   setLayout(l) {
     this.layout = l;
-    localStorage.setItem('sites-layout', l);
+    store('sites-layout', l);
   },
 
   /** Check of a target, if it was checked */
@@ -188,7 +201,8 @@ export const sites = () => ({
     await this.refreshSites();
   },
 
-  askDelete(s) {
+  /** `then`: page to show once deleted (the site's own page is gone) */
+  askDelete(s, then) {
     this.confirm = {
       title: `Supprimer ${s.hosts[0] || s.name} ?`,
       text: `Le fichier ${s.name}.caddy sera supprimé et Caddy rechargé. Pour le garder de côté, désactivez-le plutôt.`,
@@ -197,6 +211,7 @@ export const sites = () => ({
         await api('DELETE', `/api/sites/${encodeURIComponent(s.name)}`);
         this.toast(`${s.name} supprimé · Caddy rechargé`);
         await this.refreshSites();
+        if (then) navigate(then);
       },
     };
   },

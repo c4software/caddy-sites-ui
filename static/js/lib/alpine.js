@@ -51,7 +51,8 @@ export function includeDirective(Alpine) {
 export function compose(...parts) {
   const out = {};
   for (const p of parts) {
-    for (const k of Object.keys(p)) if (k in out) console.error(`compose : ${k} défini deux fois`);
+    // Two parts with the same name: the second would silently replace the first
+    for (const k of Object.keys(p)) if (k in out) throw new Error(`compose : ${k} défini deux fois`);
     Object.defineProperties(out, Object.getOwnPropertyDescriptors(p));
   }
   return out;

@@ -78,12 +78,14 @@ pub struct Config {
     pub snippets: Snippets,
 }
 
-fn env(name: &str, default: &str) -> String {
-    std::env::var(name).ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| default.to_string())
-}
-
 impl Config {
     pub fn from_env() -> Config {
+        Config::from_vars(|name| std::env::var(name).ok())
+    }
+
+    /// From the variables `var` gives (the environment, or a test's own)
+    pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Config {
+        let env = |name: &str, default: &str| var(name).filter(|v| !v.trim().is_empty()).unwrap_or_else(|| default.to_string());
         let conf_dir = PathBuf::from(env("CONF_DIR", "/etc/caddy"));
         let sites_subdir = env("SITES_SUBDIR", "sites");
         let sites_dir = conf_dir.join(&sites_subdir);

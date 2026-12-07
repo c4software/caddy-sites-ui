@@ -59,5 +59,10 @@ export const certs = () => ({
   },
   certSource: sourceLabel,
   /** Part of the validity used: bar of the lifetime */
-  certLife(c) { return Math.min(100, Math.max(0, ((Date.now() / 1000 - c.not_before) / (c.not_after - c.not_before)) * 100)); },
+  certLife(c) {
+    const span = c.not_after - c.not_before;
+    return span > 0 ? Math.min(100, Math.max(0, ((Date.now() / 1000 - c.not_before) / span) * 100)) : 100;
+  },
+  /** A certificate, whatever its place in the list (filters, refresh) */
+  certKey(c) { return `${c.names[0]}|${c.not_after}`; },
 });

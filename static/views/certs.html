@@ -15,7 +15,7 @@
 
     <!-- One card per certificate: a wildcard serves dozens of sites, shown as chips that wrap -->
     <div x-show="certList.length" class="mt-4 grid gap-2">
-      <template x-for="(c, i) in certList" :key="i">
+      <template x-for="c in certList" :key="certKey(c)">
         <article class="rounded-lg border border-neutral-800 bg-neutral-900/40 px-4 py-3" :class="!c.used.length && 'opacity-50'">
           <div class="flex flex-wrap items-start gap-x-6 gap-y-3">
             <div class="min-w-0 flex-1 basis-64">
@@ -26,10 +26,10 @@
               </div>
               <div class="mt-2 flex flex-wrap items-center gap-1.5">
                 <span class="text-xs text-neutral-500 mr-1" x-text="c.used.length ? c.used.length + (c.used.length > 1 ? ' sites' : ' site') : 'aucun site actif'"></span>
-                <template x-for="(u, j) in (certOpen[i] ? c.used : c.used.slice(0, 24))" :key="j">
-                  <a :href="'/stats/' + encodeURIComponent(u.site)" class="px-2 py-0.5 rounded-md border border-neutral-800 bg-neutral-900 text-xs text-neutral-300 hover:border-neutral-600 hover:text-neutral-50" :title="u.host" x-text="u.site"></a>
+                <template x-for="(u, j) in (certOpen[certKey(c)] ? c.used : c.used.slice(0, 24))" :key="j">
+                  <a :href="'/site/' + encodeURIComponent(u.site)" class="px-2 py-0.5 rounded-md border border-neutral-800 bg-neutral-900 text-xs text-neutral-300 hover:border-neutral-600 hover:text-neutral-50" :title="u.host" x-text="u.site"></a>
                 </template>
-                <button x-show="c.used.length > 24" @click="certOpen[i] = !certOpen[i]" class="px-2 py-0.5 text-xs text-emerald-400 hover:underline" x-text="certOpen[i] ? 'moins' : '+' + (c.used.length - 24)"></button>
+                <button x-show="c.used.length > 24" @click="certOpen[certKey(c)] = !certOpen[certKey(c)]" class="px-2 py-0.5 text-xs text-emerald-400 hover:underline" x-text="certOpen[certKey(c)] ? 'moins' : '+' + (c.used.length - 24)"></button>
               </div>
             </div>
             <div class="w-full sm:w-64">

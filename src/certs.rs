@@ -107,8 +107,14 @@ pub fn covers(name: &str, host: &str) -> bool {
 }
 
 /// The certificate serving a host: the one covering it that expires last
-pub fn for_host<'a>(certs: &'a [Cert], host: &str) -> Option<&'a Cert> {
-    certs.iter().filter(|c| c.names.iter().any(|n| covers(n, host))).max_by_key(|c| c.not_after)
+pub fn for_host<'a>(certs: &'a [Cert], host: &str, now: i64) -> Option<&'a Cert> {
+    // A valid certificate before an expired one left on disk; then, as Caddy,
+    // one naming the host exactly before a wildcard one; then the one valid the longest
+    let exact = |c: &&Cert| c.names.iter().any(|n| n.eq_ignore_ascii_case(host));
+    certs
+        .iter()
+        .filter(|c| c.names.iter().any(|n| covers(n, host)))
+        .max_by_key(|c| (c.not_after > now, exact(c), c.not_after))
 }
 
 /// A site address without its scheme (any case)
@@ -164,12 +170,15 @@ mod tests {
     }
 
     #[test]
-    fn picks_the_latest() {
+    fn exact_first_then_the_latest() {
         let c = |names: &[&str], until| Cert { names: names.iter().map(|s| s.to_string()).collect(), issuer: "x".into(), source: "s".into(), not_before: 0, not_after: until };
         let certs = vec![c(&["a.example.com"], 10), c(&["*.example.com"], 30), c(&["a.example.com"], 20)];
-        assert_eq!(for_host(&certs, "a.example.com").unwrap().not_after, 30);
-        assert_eq!(for_host(&certs, "b.example.com").unwrap().not_after, 30);
-        assert!(for_host(&certs, "example.com").is_none());
+        // As Caddy: the certificate naming the host, even if a wildcard one lasts longer
+        assert_eq!(for_host(&certs, "a.example.com", 0).unwrap().not_after, 20);
+        assert_eq!(for_host(&certs, "b.example.com", 0).unwrap().not_after, 30);
+        assert!(for_host(&certs, "example.com", 0).is_none());
+        // The exact one expired, the wildcard one valid: the wildcard one serves
+        assert_eq!(for_host(&certs, "a.example.com", 25).unwrap().not_after, 30);
     }
 
     #[test]

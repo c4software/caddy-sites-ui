@@ -2,13 +2,16 @@
 // confirmation dialog and display helpers.
 
 import { api } from '../lib/api.js';
-import { CLASSES, blocked, clock, dateTime, hostKey, num, size, statusClass, where } from '../lib/format.js';
+import { CLASSES, blocked, clock, covers, dateTime, hostKey, num, size, statusClass, where } from '../lib/format.js';
 import { MAX_EVENTS, live, nextId } from '../lib/live.js';
 import { geomap } from '../views/geomap.js';
 import { graph } from '../views/graph.js';
 import { isLight, setTheme } from '../lib/theme.js';
 
 /** Menu entries: view id, path, label, icon */
+/** The live stream (EventSource) */
+let stream = null;
+
 export const NAV = [
   { id: 'tableau', path: '/', label: 'Tableau de bord', icon: 'M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z' },
   { id: 'sites', path: '/sites', label: 'Sites', icon: 'M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01' },
@@ -83,13 +86,13 @@ export const core = () => ({
     // Navigating from a handler replaces the route, without a history entry
     if (legacy) return navigate(legacy);
     const first = `/${ctx.path.split('/')[1] || ''}`;
-    this.view = NAV.find((n) => n.path === first)?.id || TRAFFIC_TABS.find((x) => x[1] === first)?.[0] || (first === '/stats' ? 'stats' : '');
+    this.view = NAV.find((n) => n.path === first)?.id || TRAFFIC_TABS.find((x) => x[1] === first)?.[0] || (first === '/site' ? 'site' : '');
     this.navOpen = false;
   },
 
   /** Title of the current view, for the phone top bar */
   get viewLabel() {
-    if (this.view === 'stats') return 'Statistiques';
+    if (this.view === 'site') return 'Site';
     return NAV.find((n) => n.id === this.view || n.group?.includes(this.view))?.label || 'Caddy';
   },
 
@@ -121,7 +124,10 @@ export const core = () => ({
   // -------------------------------------------------------------- live stream
 
   connect() {
-    const es = new EventSource('/api/events');
+    // One stream at a time: the previous one closed before reconnecting
+    // (kept out of Alpine: a reactive proxy breaks the native methods)
+    stream?.close();
+    const es = (stream = new EventSource('/api/events'));
     es.onopen = () => (this.conn = 'on');
     es.onerror = () => {
       // Closed (expired session, not an event stream): the browser stops trying
@@ -152,7 +158,11 @@ export const core = () => ({
       if (geomap.map) geomap.load();
       this.loadBlocks();
     });
-    on('sites', (d) => this.applySites(d));
+    on('sites', (d) => {
+      this.applySites(d);
+      // A site enabled or its addresses changed: its certificate may differ
+      if (this.view === 'site') this.loadSiteCerts();
+    });
     on('blocks', (d) => (this.bl = d));
     on('health', (d) => (this.health = d));
     on('stats', (d) => {
@@ -171,7 +181,8 @@ export const core = () => ({
       if (!fresh) continue;
       live.times.push(ev.ts);
       const h = hostKey(ev.host);
-      if (live.known.has(h)) {
+      // Hosts of the sites, those under a wildcard address included
+      if (live.known.has(h) || live.wild.some((w) => covers(w, h))) {
         const c = live.counts.get(h) || { total: 0, blocked: 0, errors: 0 };
         c.total++;
         if (blocked(ev.status)) c.blocked++;

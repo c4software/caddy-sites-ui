@@ -1,7 +1,7 @@
 // Request feed (/flux, /flux/<site>): last requests, filters, history of one site.
 
 import { api } from '../lib/api.js';
-import { CLASSES, blocked, hostKey, statusClass } from '../lib/format.js';
+import { CLASSES, blocked, decode, hostKey, statusClass } from '../lib/format.js';
 import { live, nextId } from '../lib/live.js';
 import { FEED_MAX, navigate } from './core.js';
 
@@ -14,15 +14,6 @@ export const FEED_CLASSES = [
   ['5xx', '5xx', CLASSES['5xx'].color],
 ];
 
-/** Route parameters are not decoded by the router */
-function decode(s) {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
-}
-
 /** Requests listed beside the live map */
 export const LIVE_ROWS = 150;
 
@@ -31,6 +22,8 @@ const SEARCH_LIMIT = 1000;
 
 /** Last search sent: an older answer is dropped */
 let searchSeq = 0;
+/** Abort of the log search running */
+let searchAbort = null;
 
 /** Value of a datetime-local field, from seconds */
 function localInput(ts) {
@@ -83,6 +76,9 @@ export const feed = () => ({
     // Older ones: before the last shown (Caddy times are to the microsecond)
     if (more) to = f.rows.at(-1)?.ts ?? to;
     const seq = ++searchSeq;
+    // The search still running is dropped: the server stops reading the files
+    searchAbort?.abort();
+    searchAbort = null;
     if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to) {
       if (more) {
         this.logSearch = { ...this.logSearch, more: false };
@@ -95,8 +91,9 @@ export const feed = () => ({
     const params = new URLSearchParams({ from, to, limit: SEARCH_LIMIT, cls: f.cls, q: f.q.trim(), nolocal: f.nolocal });
     if (f.site) params.set('host', f.site.hosts.join(','));
     this.logSearch = { ...(more ? this.logSearch : { total: 0 }), loading: true, error: '' };
+    const abort = (searchAbort = new AbortController());
     try {
-      const d = await api('GET', `/api/search?${params}`);
+      const d = await api('GET', `/api/search?${params}`, undefined, abort.signal);
       if (seq !== searchSeq) return;
       const rows = d.events.map((e) => ({ ...e, _id: nextId(), _fresh: false }));
       f.rows = more ? [...f.rows, ...rows] : rows;
@@ -166,9 +163,9 @@ export const feed = () => ({
   },
   clearFeedSite() { navigate(this.feedBase); },
   showIp(ip) {
+    // On the feed, the watch on the filter refreshes it
     this.feed.q = ip;
-    if (this.feedOn && !this.feed.site) this.feedRefresh();
-    else navigate(this.feedOn ? this.feedBase : '/flux');
+    if (!(this.feedOn && !this.feed.site)) navigate(this.feedOn ? this.feedBase : '/flux');
   },
 
   /** History of the chosen site, asked to the server (the page keeps only the last requests) */
@@ -206,6 +203,8 @@ export const feed = () => ({
     }
     // A search still running is no longer wanted
     ++searchSeq;
+    searchAbort?.abort();
+    searchAbort = null;
     this.logSearch = null;
     let source = live.events;
     if (this.feed.site && this.feed.siteEvents) {

@@ -220,14 +220,33 @@ fn base_lines(hsts: bool, sn: &Snippets) -> (bool, bool, bool) {
     }
 }
 
+/// Site address of the form: a domain (`*.` for a wildcard label), an IPv4
+/// or nothing, then an optional port (`:8080` alone listens on a port)
 fn ok_host(h: &str) -> bool {
-    !h.is_empty()
-        && h.len() <= 253
-        && h.chars().all(|c| c.is_ascii_alphanumeric() || ".-*:".contains(c))
+    if h.is_empty() || h.len() > 253 {
+        return false;
+    }
+    let (name, port) = match h.rsplit_once(':') {
+        Some((n, p)) => (n, Some(p)),
+        None => (h, None),
+    };
+    if port.is_some_and(|p| !p.bytes().all(|b| b.is_ascii_digit()) || p.parse::<u16>().map_or(true, |p| p == 0)) {
+        return false;
+    }
+    if name.is_empty() {
+        return port.is_some();
+    }
+    let name = name.strip_prefix("*.").unwrap_or(name);
+    // Labels of letters, digits and inner hyphens
+    name.split('.').all(|l| {
+        !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-') && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    })
 }
 
+/// Target of reverse_proxy: `host:port`, `http(s)://…` or `[ipv6]:port`; not
+/// starting with `/` (Caddy would read it as a path matcher)
 fn ok_upstream(u: &str) -> bool {
-    !u.is_empty() && u.chars().all(|c| c.is_ascii_alphanumeric() || ".-_:/[]".contains(c))
+    !u.is_empty() && !u.starts_with('/') && u.chars().all(|c| c.is_ascii_alphanumeric() || ".-_:/[]".contains(c))
 }
 
 /// Scheme of a redirection address (http:// or https://, any case) and the rest
@@ -266,15 +285,19 @@ fn ok_root(p: &str) -> bool {
     p.starts_with('/') && p.len() <= 300 && !p.contains("..") && p.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c))
 }
 
+/// Size for request_body max_size: a number above zero (`10`, `2.5`), spaces
+/// allowed only before the unit (render removes them)
 fn ok_size(s: &str) -> bool {
-    // Only spaces may separate the number and the unit (render removes them)
-    let s = s.trim_matches(' ').replace(' ', "");
+    let s = s.trim_matches(' ');
     let digits = s.chars().take_while(|c| c.is_ascii_digit() || *c == '.').count();
-    let num = &s[..digits];
-    !num.is_empty()
-        && num.chars().filter(|c| *c == '.').count() <= 1
-        && num.chars().any(|c| c.is_ascii_digit())
-        && ["", "B", "KB", "MB", "GB", "KiB", "MiB", "GiB"].contains(&&s[digits..])
+    let (num, unit) = s.split_at(digits);
+    let parts: Vec<&str> = num.split('.').collect();
+    let well_formed = match parts.as_slice() {
+        [i] => !i.is_empty(),
+        [i, f] => !i.is_empty() && !f.is_empty(),
+        _ => false,
+    };
+    well_formed && num.parse::<f64>().is_ok_and(|n| n > 0.0) && ["", "B", "KB", "MB", "GB", "KiB", "MiB", "GiB"].contains(&unit.trim_start_matches(' '))
 }
 
 pub fn ok_name(name: &str) -> bool {
@@ -298,6 +321,10 @@ impl SiteSpec {
         match self.kind {
             Kind::Proxy if !ok_upstream(&self.upstream) => return Err(format!("cible invalide : {}", self.upstream)),
             Kind::Redirect if !ok_url(&self.redirect_to) => return Err(format!("adresse de redirection invalide : {}", self.redirect_to)),
+            // The path is added after the address: a query or a fragment would end up before it
+            Kind::Redirect if self.keep_path && self.redirect_to.contains(['?', '#']) => {
+                return Err("« garder le chemin » : l'adresse de redirection ne peut pas contenir ? ni #".into())
+            }
             Kind::Static if !ok_root(&self.root) => return Err(format!("dossier invalide (chemin absolu attendu) : {}", self.root)),
             _ => {}
         }
@@ -397,6 +424,14 @@ impl SiteSpec {
 
     /// Reads a file written by `render` (or by hand in the same shape)
     pub fn from_text(text: &str, sn: &Snippets) -> Option<SiteSpec> {
+        // Comments other than the leading ones: the form would drop them, so
+        // the site stays in text mode
+        let leading = text.lines().take_while(|l| l.trim_start().starts_with('#') || l.trim().is_empty()).count();
+        // A comment starts a token: `#` in a URL (…/a#b) is not one
+        let comment = |l: &str| l.trim_start().starts_with('#') || l.contains(" #") || l.contains("\t#");
+        if text.lines().skip(leading).any(comment) {
+            return None;
+        }
         let nodes = parse(text).ok()?;
         let [site] = nodes.as_slice() else { return None };
         let body = site.children.as_ref()?;
@@ -502,19 +537,9 @@ fn walk_imports(nodes: &[Node], out: &mut Vec<String>) {
 
 /// Snippets imported anywhere in a site file
 pub fn imports(text: &str) -> Vec<String> {
-    fn walk(nodes: &[Node], out: &mut Vec<String>) {
-        for n in nodes {
-            if n.tokens.len() >= 2 && n.tokens[0] == "import" && !out.contains(&n.tokens[1]) {
-                out.push(n.tokens[1].clone());
-            }
-            if let Some(c) = &n.children {
-                walk(c, out);
-            }
-        }
-    }
     let mut out = Vec::new();
     if let Ok(nodes) = parse(text) {
-        walk(&nodes, &mut out);
+        walk_imports(&nodes, &mut out);
     }
     out
 }
@@ -649,8 +674,15 @@ pub fn list(dir: &Path, sn: &Snippets) -> std::io::Result<Vec<SiteInfo>> {
         let entry = entry?;
         let file = entry.file_name().to_string_lossy().to_string();
         let Some((name, enabled)) = entry_name(&file) else { continue };
-        let raw = std::fs::read_to_string(entry.path()).unwrap_or_default();
-        out.push(describe(&name, enabled, raw, sn));
+        // Unreadable (rights, not UTF-8): listed with the reason, not as an empty file
+        match std::fs::read_to_string(entry.path()) {
+            Ok(raw) => out.push(describe(&name, enabled, raw, sn)),
+            Err(e) => {
+                let mut info = describe(&name, enabled, String::new(), sn);
+                info.parse_error = Some(format!("fichier illisible : {e}"));
+                out.push(info);
+            }
+        }
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)
@@ -742,6 +774,45 @@ mod tests {
     }
 
     #[test]
+    fn hosts_targets_sizes() {
+        for good in ["app.example.com", "*.example.com", "10.0.0.2", ":8080", "app.example.com:8443", "localhost"] {
+            assert!(ok_host(good), "{good}");
+        }
+        for bad in ["a.example.com:+80", "...", ":", "***", "-a", "a:b:c", "a..b", "a-.example.com", "*", "a.*.com", ":0", ""] {
+            assert!(!ok_host(bad), "{bad}");
+        }
+        assert!(ok_upstream("app:8080") && ok_upstream("https://nas:5001") && ok_upstream("[fd00::2]:80"));
+        assert!(!ok_upstream("/api") && !ok_upstream("a b") && !ok_upstream(""));
+        for good in ["10MB", "10 MB", "2.5GiB", "100", "1 B"] {
+            assert!(ok_size(good), "{good}");
+        }
+        for bad in ["1 0 MB", ".5MB", "10.MB", "0MB", "1.2.3MB", "MB", "10TB"] {
+            assert!(!ok_size(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn unreadable_file_is_listed() {
+        let dir = std::env::temp_dir().join(format!("csu-list-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ok.caddy"), "ok.example.com {\n\trespond 200\n}\n").unwrap();
+        std::fs::write(dir.join("bad.caddy"), [0xff, 0xfe, 0x00]).unwrap();
+        let list = list(&dir, &sn()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let bad = list.iter().find(|s| s.name == "bad").unwrap();
+        assert!(bad.parse_error.as_deref().is_some_and(|e| e.starts_with("fichier illisible")));
+        assert!(list.iter().any(|s| s.name == "ok" && s.parse_error.is_none()));
+    }
+
+    #[test]
+    fn inner_comments_keep_text_mode() {
+        let text = "# Nextcloud\napp.example.com {\n\timport base\n\treverse_proxy app:80\n}\n";
+        assert!(SiteSpec::from_text(text, &sn()).is_some());
+        let inner = "# Nextcloud\napp.example.com {\n\timport base\n\t# ancienne cible : old:80\n\treverse_proxy app:80\n}\n";
+        assert!(SiteSpec::from_text(inner, &sn()).is_none());
+    }
+
+    #[test]
     fn redirect_and_static() {
         let r = SiteSpec {
             kind: Kind::Redirect,
@@ -759,9 +830,16 @@ mod tests {
         assert_eq!(back.render(&sn()), text);
         let tmp = SiteSpec { keep_path: false, temporary: true, redirect_to: "https://x.example.com/page".into(), ..r.clone() };
         assert!(tmp.render(&sn()).contains("redir https://x.example.com/page temporary"));
-        for good in ["new.example.com", "HTTPS://new.example.com:8443/a?b=c#d", "http://10.0.0.1/x", "https://[2001:db8::1]:443/"] {
+        for good in ["new.example.com", "HTTPS://new.example.com:8443/a", "http://10.0.0.1/x", "https://[2001:db8::1]:443/"] {
             assert!(SiteSpec { redirect_to: good.into(), ..r.clone() }.check(&sn()).is_ok(), "{good}");
         }
+        // A query or a fragment: only without the path kept (it would come before it)
+        let q = "HTTPS://new.example.com:8443/a?b=c#d";
+        assert!(SiteSpec { redirect_to: q.into(), ..r.clone() }.check(&sn()).is_err());
+        let frag = SiteSpec { redirect_to: q.into(), keep_path: false, ..r.clone() };
+        assert!(frag.check(&sn()).is_ok());
+        // Its `#` is not a comment: read back by the form
+        assert!(SiteSpec::from_text(&frag.render(&sn()), &sn()).is_some());
         for bad in ["", "https://", "a b", "x{uri}", "\"q\"", "/local", "file:///etc/passwd", "ftp://host", "javascript://x.com/%0a",
             "https://#foo", "https://?x", "a://", "x.com/next=https://evil.test", "*.example.com", "x.com:99999", "x.com:"] {
             assert!(SiteSpec { redirect_to: bad.into(), ..r.clone() }.check(&sn()).is_err(), "{bad}");

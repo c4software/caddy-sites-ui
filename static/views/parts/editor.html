@@ -13,7 +13,7 @@
 
       <div :class="ed.mode === 'form' && 'grid grid-cols-1 lg:grid-cols-[1fr_380px]'">
         <div class="p-6 space-y-4" :class="ed.mode === 'form' && 'border-r border-neutral-800'">
-          <div x-show="ed.site" class="text-xs text-neutral-500">Fichier <code class="text-neutral-300" x-text="ed.site && 'sites/' + ed.site.name + (ed.site.enabled ? '.caddy' : '.caddy.off')"></code></div>
+          <div x-show="ed.site" class="text-xs text-neutral-500">Fichier <code class="text-neutral-300" x-text="ed.site && (info?.sites_subdir || 'sites') + '/' + ed.site.name + (ed.site.enabled ? '.caddy' : '.caddy.off')"></code></div>
           <label x-show="!ed.site" class="block"><span class="text-xs text-neutral-400">Nom du fichier</span>
             <div class="mt-1 flex items-center rounded-md border border-neutral-700 bg-neutral-950 focus-within:border-neutral-500">
               <input x-model="ed.name" @input="ed.nameTouched = true; nameToHost(); previewSoon()" class="flex-1 bg-transparent px-3 py-2 text-sm focus:outline-none" placeholder="mon-service" autocomplete="off">

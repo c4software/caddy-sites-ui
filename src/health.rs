@@ -4,6 +4,7 @@
 //! placeholders (`{…}`), Unix sockets, and loopback addresses (they are
 //! Caddy's own, not this container's).
 
+use crate::sync::Locked;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -19,10 +20,7 @@ const PARALLEL: usize = 16;
 
 /// Loopback or unspecified (0.0.0.0, ::): this container, not Caddy's
 fn local_ip(ip: std::net::IpAddr) -> bool {
-    let ip = match ip {
-        std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map(std::net::IpAddr::V4).unwrap_or(ip),
-        ip => ip,
-    };
+    let ip = crate::logs::unmapped(ip);
     ip.is_loopback() || ip.is_unspecified()
 }
 
@@ -34,9 +32,6 @@ pub struct Health {
     pub error: String,
     /// Since when it is in this state (seconds)
     pub since: u64,
-    /// Connection time of the last check (ms)
-    #[serde(skip)]
-    pub ms: u64,
 }
 
 #[derive(Default)]
@@ -89,14 +84,10 @@ pub fn address(upstream: &str) -> Option<(String, u16)> {
     Some((host, port))
 }
 
-fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
-}
 
-/// One check: connection time, or why it failed. `local`: also connect to
+/// One check: Ok, or why it failed. `local`: also connect to
 /// loopback and unspecified addresses (tests only)
-async fn probe_addrs(host: &str, port: u16, local: bool) -> Result<u64, String> {
-    let start = std::time::Instant::now();
+async fn probe_addrs(host: &str, port: u16, local: bool) -> Result<(), String> {
     let addrs = match tokio::time::timeout(TIMEOUT, tokio::net::lookup_host((host, port))).await {
         Err(_) => return Err("nom non résolu (délai dépassé)".into()),
         Ok(Err(_)) => return Err("nom inconnu".into()),
@@ -105,7 +96,7 @@ async fn probe_addrs(host: &str, port: u16, local: bool) -> Result<u64, String> 
     let mut last = String::from("aucune adresse joignable d'ici");
     for addr in addrs {
         match tokio::time::timeout(TIMEOUT, tokio::net::TcpStream::connect(addr)).await {
-            Ok(Ok(_)) => return Ok(start.elapsed().as_millis() as u64),
+            Ok(Ok(_)) => return Ok(()),
             Ok(Err(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => last = "connexion refusée".into(),
             Ok(Err(e)) => last = e.to_string(),
             Err(_) => last = "pas de réponse".into(),
@@ -126,26 +117,26 @@ impl Checks {
         targets.sort();
         targets.dedup_by(|a, b| a.0 == b.0);
         let owned: Vec<(String, u16)> = targets.iter().map(|(_, a)| a.clone()).collect();
-        let results: Vec<Result<u64, String>> = futures_util::stream::iter(owned.into_iter().map(|(h, p)| async move {
+        let results: Vec<Result<(), String>> = futures_util::stream::iter(owned.into_iter().map(|(h, p)| async move {
             tokio::time::timeout(TARGET_TIMEOUT, probe_addrs(&h, p, local)).await.unwrap_or_else(|_| Err("pas de réponse".into()))
         }))
         .buffered(PARALLEL)
         .collect()
         .await;
-        let t = now();
-        let mut state = self.state.lock().unwrap();
+        let t = crate::app::now() as u64;
+        let mut state = self.state.locked();
         let before: HashMap<String, bool> = state.iter().map(|(k, v)| (k.clone(), v.ok)).collect();
         let mut next = HashMap::new();
         for ((u, _), r) in targets.into_iter().zip(results) {
-            let (ok, error, ms) = match r {
-                Ok(ms) => (true, String::new(), ms),
-                Err(e) => (false, e, 0),
+            let (ok, error) = match r {
+                Ok(()) => (true, String::new()),
+                Err(e) => (false, e),
             };
             let since = match state.get(&u) {
                 Some(h) if h.ok == ok => h.since,
                 _ => t,
             };
-            next.insert(u, Health { ok, error, since, ms });
+            next.insert(u, Health { ok, error, since });
         }
         let changed = next.len() != before.len() || next.iter().any(|(k, v)| before.get(k) != Some(&v.ok));
         *state = next;
@@ -153,7 +144,7 @@ impl Checks {
     }
 
     pub fn snapshot(&self) -> HashMap<String, Health> {
-        self.state.lock().unwrap().clone()
+        self.state.locked().clone()
     }
 }
 
@@ -184,8 +175,11 @@ mod tests {
     async fn checks_and_changes() {
         let open = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
         let port = open.local_addr().unwrap().port();
-        // A port closed right after: refused
-        let closed = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap().local_addr().unwrap().port();
+        // A port bound but not listening: refused, and kept so that nothing
+        // else (a connection's own source port) takes it during the test
+        let reserved = tokio::net::TcpSocket::new_v4().unwrap();
+        reserved.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let closed = reserved.local_addr().unwrap().port();
         // Loopback is refused by address() and probe(): checked here with it allowed
         let target = |p: u16| (format!("127.0.0.1:{p}"), ("127.0.0.1".to_string(), p));
         let c = Checks::default();
@@ -201,6 +195,6 @@ mod tests {
         assert!(c.check(vec![target(port)], true).await);
         // Not allowed outside tests
         assert!(probe_addrs("127.0.0.1", port, false).await.is_err());
-        drop(open);
+        drop((open, reserved));
     }
 }

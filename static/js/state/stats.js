@@ -1,11 +1,14 @@
-// Statistics page of a site (/stats/<site>): requests per hour by class,
-// response times, most requested paths, clients and countries.
+// Detail page of a site (/site/<site>): its actions, its configuration, and
+// its statistics (requests per hour by class, response times, most requested
+// paths, clients and countries).
 
 import { api } from '../lib/api.js';
-import { flag } from '../lib/format.js';
+import { countryName, decode, size } from '../lib/format.js';
 import { navigate } from './core.js';
 
-/** Response classes, in the server's order; palette checked for colour-blind readers on the dark surface */
+/** Response classes of the statistics, in the server's order (403, 429 and
+ * closed connections together): their own palette, checked for colour-blind
+ * readers side by side in a stacked bar, unlike the feed's CLASSES */
 export const STAT_CLASSES = [
   { key: '2xx', label: 'Succès', color: '#10b981' },
   { key: '3xx', label: 'Redirections', color: '#3b82f6' },
@@ -13,14 +16,6 @@ export const STAT_CLASSES = [
   { key: 'refused', label: 'Refusées par Caddy', color: '#a855f7' },
   { key: '5xx', label: 'Erreurs serveur', color: '#ef4444' },
 ];
-
-function decode(s) {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
-}
 
 /** Latest request of the statistics: older answers are dropped */
 let statsSeq = 0;
@@ -37,13 +32,41 @@ export const stats = () => ({
   stHours: 24,
   stName: '',
   stTip: null,
+  /** The site file shown as text */
+  siteRaw: false,
 
   statsRoute(ctx) {
-    this.stName = decode(ctx.params.site || '');
+    const name = decode(ctx.params.site || '');
+    if (name !== this.stName) this.siteRaw = false;
+    this.stName = name;
     this.st = null;
     this.stTip = null;
     this.loadStats();
+    this.loadSiteCerts();
   },
+  /** Certificates: read on each visit, and again when the sites change while on it */
+  siteCertsError: '',
+  async loadSiteCerts() {
+    try {
+      this.certs = await api('GET', '/api/certs');
+      this.siteCertsError = '';
+    } catch (e) {
+      this.siteCertsError = e.message;
+    }
+  },
+  /** What the certificate line says when no certificate serves the site */
+  get siteCertNote() {
+    const s = this.stSite;
+    if (!s) return '';
+    if (!s.enabled) return 'Site désactivé';
+    if (s.features.http_only) return 'HTTP seulement';
+    if (this.siteCertsError) return `Certificats illisibles : ${this.siteCertsError}`;
+    if (!this.certs) return 'Lecture…';
+    if (!this.certs.readable) return 'Dossier des certificats de Caddy illisible';
+    return 'Aucun certificat trouvé';
+  },
+  /** Old address of the page */
+  statsRedirect(ctx) { navigate(`/site/${ctx.params.site}`); },
 
   async loadStats() {
     try {
@@ -67,8 +90,21 @@ export const stats = () => ({
     this.loadStats();
   },
 
-  openStats(s) { navigate(`/stats/${encodeURIComponent(s.name)}`); },
+  openStats(s) { navigate(`/site/${encodeURIComponent(s.name)}`); },
   get stSite() { return this.sites.find((s) => s.name === this.stName); },
+  /** Certificates serving this site */
+  get siteCerts() { return (this.certs?.certs || []).filter((c) => c.used.some((u) => u.site === this.stName)); },
+  /** Everything that can be done with a site, in the order of its toolbar */
+  get siteActions() {
+    return [
+      { id: 'logs', label: 'Requêtes de ce site', icon: 'M4 6h16M4 10h10M4 14h16M4 18h8', run: (s) => this.openLogs(s) },
+      { id: 'live', label: 'Carte en direct de ce site', icon: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9s1.3-6.3 3.8-9z', run: (s) => this.openLogs(s, '/direct') },
+      { id: 'open', label: 'Ouvrir le site', icon: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5', when: (s) => s.hosts.length > 0, run: (s) => window.open(this.hrefOf(s.hosts[0]), '_blank', 'noopener') },
+      { id: 'edit', label: 'Modifier', icon: 'M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4', run: (s) => this.openEditor(s) },
+      { id: 'history', label: 'Historique du fichier', icon: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2', run: (s) => this.openHistory(this.siteKey(s), s.hosts[0] || s.name) },
+      { id: 'delete', label: 'Supprimer', danger: true, icon: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3', run: (s) => this.askDelete(s, '/sites') },
+    ];
+  },
 
   /** Periods offered: a day, and the whole history kept */
   get stPeriods() { return periods(this.st?.max_hours || 24 * (this.info?.backlog_days || 7)); },
@@ -77,11 +113,7 @@ export const stats = () => ({
     const t = this.st?.total;
     return t ? `${((n / t) * 100).toFixed(n / t < 0.1 ? 1 : 0)} %` : '—';
   },
-  bytes(n) {
-    if (n < 1e6) return `${(n / 1e3).toFixed(0)} ko`;
-    if (n < 1e9) return `${(n / 1e6).toFixed(1)} Mo`;
-    return `${(n / 1e9).toFixed(2)} Go`;
-  },
+  bytes(n) { return size(n); },
   msText(v) { return v == null ? '—' : v < 1000 ? `${Math.round(v)} ms` : `${(v / 1000).toFixed(1)} s`; },
 
   // Chart: one stacked bar per hour
@@ -110,13 +142,7 @@ export const stats = () => ({
     };
   },
 
-  countryName(c) {
-    if (c.cc === 'local') return 'Réseau local';
-    if (c.cc === 'tailscale') return 'Tailscale';
-    if (!c.cc) return 'Autres';
-    if (c.cc === '?') return 'Pays inconnu';
-    return `${flag(c.cc)} ${c.name || c.cc}`;
-  },
+  countryName(c) { return countryName(c.cc, c.name); },
   /** Width of a row's bar in a top list */
   share(n, list) { return `${(n / Math.max(1, ...list.map((x) => x.count))) * 100}%`; },
 });

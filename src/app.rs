@@ -1,6 +1,7 @@
 //! State shared by the HTTP handlers and the background workers, and the
 //! error type of the API.
 
+use crate::sync::{Locked, ReadWrite};
 use crate::caddy::{self, Caddy};
 use crate::config::{Config, Snippets};
 use crate::geo::Geo;
@@ -30,6 +31,18 @@ pub struct App {
     pub ui: broadcast::Sender<(&'static str, Arc<String>)>,
     /// Last value sent for each named event that is only sent on change
     last: Mutex<HashMap<&'static str, String>>,
+    /// Configuration files as last read, kept while they do not change
+    conf: Mutex<Option<ConfCache>>,
+    /// Changed with the settings: a parse begun with the old ones is not kept
+    conf_gen: std::sync::atomic::AtomicU64,
+}
+
+/// Snippets and sites parsed from the files, with the files' fingerprint
+struct ConfCache {
+    key: Vec<(PathBuf, u64, u64, i64, i64)>,
+    generation: u64,
+    snippets: Snippets,
+    sites: Option<Vec<sites::SiteInfo>>,
 }
 
 impl App {
@@ -44,6 +57,8 @@ impl App {
             edit: tokio::sync::Mutex::new(()),
             ui: broadcast::channel(64).0,
             last: Mutex::new(HashMap::new()),
+            conf: Mutex::new(None),
+            conf_gen: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -55,7 +70,7 @@ impl App {
     /// Sends a named event only when it differs from the last one sent
     pub fn push_changed(&self, name: &'static str, value: &Value) {
         let text = value.to_string();
-        let mut last = self.last.lock().unwrap();
+        let mut last = self.last.locked();
         if last.get(name) != Some(&text) {
             last.insert(name, text.clone());
             let _ = self.ui.send((name, Arc::new(text)));
@@ -71,22 +86,68 @@ impl App {
 
     /// Snippet roles of the form, with the bodies of every snippet
     pub fn snippets(&self) -> Snippets {
-        let mut sn: Snippets = self.settings.read().unwrap().clone().into();
+        self.snippets_gen().0
+    }
+
+    /// The snippets, and the settings generation they were read with
+    fn snippets_gen(&self) -> (Snippets, u64) {
+        use std::sync::atomic::Ordering;
+        let key = self.fingerprint();
+        let generation = self.conf_gen.load(Ordering::SeqCst);
+        let mut cache = self.conf.locked();
+        if let Some(c) = cache.as_ref().filter(|c| c.key == key && c.generation == generation) {
+            return (c.snippets.clone(), generation);
+        }
+        let mut sn: Snippets = self.settings.reading().clone().into();
         sn.bodies = settings::bodies(&self.cfg.conf_dir, &self.cfg.caddyfile);
-        sn
+        *cache = Some(ConfCache { key, generation, snippets: sn.clone(), sites: None });
+        (sn, generation)
+    }
+
+    /// The site files, described (parsed again only when a file changed)
+    pub fn site_list(&self) -> std::io::Result<Vec<sites::SiteInfo>> {
+        let (sn, generation) = self.snippets_gen();
+        let key = self.fingerprint();
+        let same = |c: &&ConfCache| c.key == key && c.generation == generation;
+        if let Some(list) = self.conf.locked().as_ref().filter(same).and_then(|c| c.sites.clone()) {
+            return Ok(list);
+        }
+        let list = sites::list(&self.cfg.sites_dir, &sn)?;
+        if let Some(c) = self.conf.locked().as_mut().filter(|c| c.key == key && c.generation == generation) {
+            c.sites = Some(list.clone());
+        }
+        Ok(list)
+    }
+
+    /// Name, size, inode and change time of every configuration file: any
+    /// write (atomic ones replace the inode) gives another fingerprint
+    fn fingerprint(&self) -> Vec<(PathBuf, u64, u64, i64, i64)> {
+        use std::os::unix::fs::MetadataExt;
+        let sites = std::fs::read_dir(&self.cfg.sites_dir).into_iter().flatten().flatten().map(|e| e.path());
+        let mut key: Vec<_> = settings::conf_files(&self.cfg.conf_dir, &self.cfg.caddyfile)
+            .into_iter()
+            .chain(sites)
+            .filter_map(|p| std::fs::metadata(&p).ok().map(|m| (p, m.len(), m.ino(), m.mtime(), m.mtime_nsec())))
+            .collect();
+        key.sort();
+        key
+    }
+
+    /// Forgets the files as read: the settings they are described with changed
+    fn forget_conf(&self) {
+        self.conf_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        *self.conf.locked() = None;
     }
 
     /// Site files and the form's snippet roles
     pub fn sites_value(&self) -> std::io::Result<Value> {
-        let sn = self.snippets();
-        let list = sites::list(&self.cfg.sites_dir, &sn)?;
-        Ok(json!({ "sites": list, "roles": sn }))
+        let list = self.site_list()?;
+        Ok(json!({ "sites": list, "roles": self.snippets() }))
     }
 
     /// Targets of the enabled sites
     pub fn upstreams(&self) -> Vec<String> {
-        let sn = self.snippets();
-        sites::list(&self.cfg.sites_dir, &sn)
+        self.site_list()
             .unwrap_or_default()
             .into_iter()
             .filter(|s| s.enabled)
@@ -108,7 +169,7 @@ impl App {
     pub fn usage(&self) -> HashMap<String, Vec<String>> {
         let sn = self.snippets();
         let mut used: HashMap<String, Vec<String>> = HashMap::new();
-        for s in sites::list(&self.cfg.sites_dir, &sn).unwrap_or_default() {
+        for s in self.site_list().unwrap_or_default() {
             for i in sites::imports(&s.raw) {
                 used.entry(i).or_default().push(s.name.clone());
             }
@@ -155,15 +216,15 @@ impl App {
         })
     }
 
-    /// Where a snippet is, or where a new one goes: (path, exists)
-    pub fn snippet_path(&self, name: &str, found: &[settings::SnippetInfo]) -> Result<(PathBuf, bool), ApiError> {
+    /// Where a snippet is, or where a new one goes
+    pub fn snippet_path(&self, name: &str, found: &[settings::SnippetInfo]) -> Result<PathBuf, ApiError> {
         if let Some(s) = found.iter().find(|s| s.name == name) {
-            return Ok((self.cfg.conf_dir.join(&s.file), true));
+            return Ok(self.cfg.conf_dir.join(&s.file));
         }
         let file = self
             .snippets_file(found)
             .ok_or_else(|| bad("Aucun fichier de snippets trouvé (par ex. snippets.caddy importé par le Caddyfile)"))?;
-        Ok((self.cfg.conf_dir.join(file), false))
+        Ok(self.cfg.conf_dir.join(file))
     }
 
     pub fn save_settings(&self, saved: settings::Saved) -> Result<(), ApiError> {
@@ -171,14 +232,36 @@ impl App {
         let json = serde_json::to_string_pretty(&saved).unwrap() + "\n";
         write_text(&self.cfg.conf_dir.join(settings::FILE), &json, &self.cfg.sites_dir)
             .map_err(|e| internal("Réglages non enregistrés", e))?;
-        *self.settings.write().unwrap() = saved;
+        *self.settings.writing() = saved;
+        self.forget_conf();
+        Ok(())
+    }
+
+    /// Changes Caddy's files and the settings together: the settings file is
+    /// one more file of the same change, put back with the others if Caddy
+    /// refuses it, so the two never disagree
+    pub async fn apply_saved(&self, mut ops: Vec<caddy::Op>, saved: settings::Saved) -> Result<(), ApiError> {
+        if ops.is_empty() {
+            return self.save_settings(saved);
+        }
+        settings::check(&saved).map_err(bad)?;
+        let json = serde_json::to_string_pretty(&saved).unwrap() + "\n";
+        ops.push(caddy::Op::Write(self.cfg.conf_dir.join(settings::FILE), json));
+        self.caddy.apply(ops).await?;
+        *self.settings.writing() = saved;
+        self.forget_conf();
         Ok(())
     }
 
     /// Copy of the saved settings, to change and save
     pub fn saved(&self) -> settings::Saved {
-        self.settings.read().unwrap().clone()
+        self.settings.reading().clone()
     }
+}
+
+/// A configuration file, read for a change
+pub fn read_conf(path: &Path) -> Result<String, ApiError> {
+    std::fs::read_to_string(path).map_err(|e| internal("Lecture du fichier impossible", e))
 }
 
 /// Atomic write of a text file, owned like `owner_of`

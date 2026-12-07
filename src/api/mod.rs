@@ -40,7 +40,15 @@ fn refuse(status: StatusCode, msg: &str) -> Response {
 /// writing a file and putting it back. The body is read before waiting for
 /// the others, so that a slow client cannot hold them up.
 async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
+    // Asked by another site (browsers say so): refused, reads included (a
+    // log search costs; the page never asks across sites)
+    if req.headers().get("sec-fetch-site").and_then(|v| v.to_str().ok()).is_some_and(|v| v != "same-origin" && v != "none") {
+        return refuse(StatusCode::FORBIDDEN, "Requête venant d'un autre site");
+    }
     if req.method() == Method::GET || req.method() == Method::HEAD {
+        // Reads wait for a change being checked by Caddy: its files are not
+        // final until validate and reload have said so
+        app.caddy.settled().await;
         return next.run(req).await;
     }
     if req.headers().get("x-requested-by").map(|v| v != "caddy-sites-ui").unwrap_or(true) {
@@ -97,4 +105,43 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
         .route("/api/recent", get(traffic::recent))
         .route("/api/search", get(traffic::search))
         .layer(middleware::from_fn_with_state(app, guard))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::Request as HttpRequest;
+    use tower::ServiceExt;
+
+    fn app(tag: &str) -> (std::path::PathBuf, Router) {
+        let (dir, cfg) = crate::caddy::tests::fake(tag);
+        let geo = Arc::new(crate::geo::Geo::new(None));
+        let logs = Arc::new(crate::logs::Logs::new(cfg.clone(), geo.clone()));
+        let app = Arc::new(App::new(cfg, logs, geo));
+        (dir, router(app.clone()).with_state(app))
+    }
+
+    async fn send(r: &Router, method: &str, path: &str, headers: &[(&str, &str)]) -> StatusCode {
+        let mut req = HttpRequest::builder().method(method).uri(path);
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        let body = if method == "GET" { Body::empty() } else { Body::from("{}") };
+        r.clone().oneshot(req.header("content-type", "application/json").body(body).unwrap()).await.unwrap().status()
+    }
+
+    #[tokio::test]
+    async fn guard_rules() {
+        let (dir, r) = app("guard");
+        // Reads: open, but not from another site
+        assert_eq!(send(&r, "GET", "/api/status", &[]).await, StatusCode::OK);
+        assert_eq!(send(&r, "GET", "/api/status", &[("sec-fetch-site", "same-origin")]).await, StatusCode::OK);
+        assert_eq!(send(&r, "GET", "/api/status", &[("sec-fetch-site", "cross-site")]).await, StatusCode::FORBIDDEN);
+        // Changes: only with the header, never from another site
+        assert_eq!(send(&r, "POST", "/api/reload", &[]).await, StatusCode::FORBIDDEN);
+        let ours = ("x-requested-by", "caddy-sites-ui");
+        assert_eq!(send(&r, "POST", "/api/reload", &[ours, ("sec-fetch-site", "same-site")]).await, StatusCode::FORBIDDEN);
+        assert_eq!(send(&r, "POST", "/api/reload", &[ours]).await, StatusCode::OK);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

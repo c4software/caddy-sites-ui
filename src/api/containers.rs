@@ -3,7 +3,7 @@
 
 use super::Shared;
 use crate::app::{internal, ApiResult};
-use crate::{docker, health, sites};
+use crate::{docker, health};
 use axum::extract::State;
 use axum::Json;
 use serde_json::json;
@@ -16,7 +16,7 @@ pub async fn list(State(app): Shared) -> ApiResult {
         Ok(c) => c,
         Err(e) => return Ok(Json(json!({ "available": false, "error": e }))),
     };
-    let list = sites::list(&app.cfg.sites_dir, &app.snippets()).map_err(|e| internal("Dossier des sites illisible", e))?;
+    let list = app.site_list().map_err(|e| internal("Dossier des sites illisible", e))?;
     // Host part of each target, with the sites using it
     let targets: Vec<(String, &str)> = list
         .iter()

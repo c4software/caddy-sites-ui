@@ -3,10 +3,10 @@
 //! last 5 minutes, certificates that expire. Read-only: this tool sends
 //! nothing, the monitoring tool polls this and decides when to warn.
 
-use super::stats::host_of;
+use crate::sync::Locked;
+use super::stats::hosts_of;
 use super::Shared;
 use crate::app::{internal, now, ApiResult};
-use crate::sites;
 use axum::extract::State;
 use axum::Json;
 use serde_json::{json, Value};
@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 pub async fn get(State(app): Shared) -> ApiResult {
     let t = now() as i64;
-    let list = sites::list(&app.cfg.sites_dir, &app.snippets()).map_err(|e| internal("sites illisibles", e))?;
+    let list = app.site_list().map_err(|e| internal("sites illisibles", e))?;
 
     // Targets that do not answer, with the enabled sites using them
     let health = app.health.snapshot();
@@ -38,17 +38,21 @@ pub async fn get(State(app): Shared) -> ApiResult {
     let from = t / 60 - 5;
     let (mut refused, mut error_total, mut errors) = (0u64, 0u64, Vec::new());
     {
-        let agg = app.logs.agg.lock().unwrap();
+        let agg = app.logs.agg.locked();
         for m in agg.hosts.values() {
             refused += m.range(from..).map(|(_, b)| b.blocked).sum::<u64>();
             error_total += m.range(from..).map(|(_, b)| b.errors).sum::<u64>();
         }
         // Per enabled site (a host shared by two sites counts for both)
         for site in list.iter().filter(|x| x.enabled) {
-            let mut hosts: Vec<String> = site.hosts.iter().map(|h| host_of(h)).collect();
-            hosts.sort();
-            hosts.dedup();
-            let n: u64 = hosts.iter().filter_map(|h| agg.hosts.get(h)).map(|m| m.range(from..).map(|(_, b)| b.errors).sum::<u64>()).sum();
+            let hosts = hosts_of(site);
+            // `*.example.com` covers the hosts one label below
+            let n: u64 = agg
+                .hosts
+                .iter()
+                .filter(|(h, _)| hosts.iter().any(|s| crate::stats::covers(s, h)))
+                .map(|(_, m)| m.range(from..).map(|(_, b)| b.errors).sum::<u64>())
+                .sum();
             if n > 0 {
                 errors.push((site.name.clone(), n));
             }
@@ -57,13 +61,12 @@ pub async fn get(State(app): Shared) -> ApiResult {
     errors.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
     // Certificates in use that expire soon or have expired
-    let certs_all = super::certs::certs_value(&app).map_err(|e| internal("certificats illisibles", e))?;
-    let certs: Vec<Value> = certs_all["certs"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|c| c["used"].as_array().is_some_and(|u| !u.is_empty()) && matches!(c["state"].as_str(), Some("expiring" | "expired")))
-        .map(|c| json!({ "name": c["names"][0].as_str().unwrap_or("?"), "state": c["state"], "not_after": c["not_after"] }))
+    let certs_all = super::certs::certs_view(&app).map_err(|e| internal("certificats illisibles", e))?;
+    let certs: Vec<Value> = certs_all
+        .certs
+        .iter()
+        .filter(|c| !c.used.is_empty() && matches!(c.state, "expiring" | "expired"))
+        .map(|c| json!({ "name": c.cert.names.first().map_or("?", |n| n.as_str()), "state": c.state, "not_after": c.cert.not_after }))
         .collect();
 
     Ok(Json(json!({

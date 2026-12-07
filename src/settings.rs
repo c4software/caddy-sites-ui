@@ -263,14 +263,6 @@ impl Default for Saved {
 }
 
 impl Saved {
-    pub fn roles(&self) -> Roles {
-        self.roles.clone()
-    }
-
-    pub fn set_roles(&mut self, roles: Roles) {
-        self.roles = roles;
-    }
-
     /// A deleted snippet no longer plays any role
     pub fn forget_snippet(&mut self, name: &str) {
         let r = &mut self.roles;

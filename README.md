@@ -40,7 +40,12 @@ Tailwind and Leaflet from CDNs). The interface is in French.
   - which snippet the form imports for each option;
   - the access restrictions (allowed IP ranges);
   - the snippets themselves.
-- **Live traffic**: the JSON access log is followed (rotated `.gz` files are read at startup) and pushed to the
+- **A page per site** (`/site/<name>`), reached from the list, the sidebar or **Ctrl+K** (⌘K), which jumps to
+  any site or page by typing part of its address, name, description or target. It gathers every action
+  (requests, live map, open, edit, history, enable, delete), the configuration (addresses, targets and their
+  health, certificate, file and its text) and the statistics below.
+- **Live traffic**: the JSON access log is followed (rotated files are read at startup: Caddy's
+  `access-<date>.log[.gz]` and logrotate's `access.log.1[.gz]`) and pushed to the
   page in real time over a single Server-Sent Events stream (`/api/events`), which also carries the site
   list when it changes and the traffic statistics every minute: the page does not poll. Views:
   - dashboard, the home page: requests, refused, server errors, response time and volume over a day or
@@ -55,7 +60,7 @@ Tailwind and Leaflet from CDNs). The interface is in French.
   - blocked addresses: block one from the feed, the map or the statistics, for an hour to a month or
     without limit, with a reason; Caddy closes its connections on every site, and an expired block is
     taken out by itself;
-  - statistics of a site over a day or the history kept: requests per hour by response class, refused and
+  - statistics of a site (on its page) over a day or the history kept: requests per hour by response class, refused and
     server errors, response time percentiles, volume, most requested paths, clients and countries (enough to
     do without a separate log analyser such as GoAccess);
   - animated graph clients → Caddy → sites.
@@ -68,7 +73,7 @@ Tailwind and Leaflet from CDNs). The interface is in French.
 | ![Editor](docs/editor.png) | ![Settings](docs/settings.png) |
 | ![Feed](docs/feed.png) | ![Grid](docs/sites-grid.png) |
 | ![Map](docs/map.png) | ![Graph](docs/graph.png) |
-| ![Dashboard](docs/dashboard.png) | ![Statistics](docs/stats.png) |
+| ![Dashboard](docs/dashboard.png) | ![Site page](docs/site.png) |
 | ![Live map](docs/live.png) | ![Certificates](docs/certs.png) |
 
 ## Deploy
@@ -270,8 +275,13 @@ variables are now ignored, with a line in the log at startup.
 | `SNIPPET_TLS`, `SNIPPET_TLS_NO_HSTS`, `SNIPPET_SSO`, `SNIPPET_PUBLIC` | | initial brick names |
 | `ACCESS_SNIPPETS` | | initial access restrictions, `snippet:Label,…` |
 
-Changes from the page require the header `x-requested-by: caddy-sites-ui`, which a cross-site form cannot send.
-Files are written atomically and keep the owner of the directory they are in.
+Changes from the page require the header `x-requested-by: caddy-sites-ui`, which a cross-site form cannot send,
+and the API refuses any request a browser marks as coming from another site (`Sec-Fetch-Site`). The page is
+served with a Content-Security-Policy (its own files, the pinned libraries of jsDelivr, the map tiles),
+`X-Frame-Options: DENY` and `nosniff`. A settings change and the snippet it touches are one change: both are
+put back if Caddy refuses it. Files are written atomically and keep the owner of the directory they are in;
+the container runs as root for that `chown` and to reach Caddy's admin socket. On `docker stop`, a change
+being applied is finished first.
 
 ## Build
 

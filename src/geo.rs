@@ -1,6 +1,7 @@
 //! IP geolocation with the free DB-IP "IP to City Lite" database (CC BY 4.0),
 //! downloaded at startup and refreshed each month.
 
+use crate::sync::ReadWrite;
 use flate2::read::GzDecoder;
 use maxminddb::{geoip2, Mmap, Reader};
 use serde::Serialize;
@@ -25,6 +26,9 @@ pub struct Geo {
 
 const FILE: &str = "dbip-city-lite.mmdb";
 const MAX_AGE: Duration = Duration::from_secs(33 * 86400);
+
+/// Largest database accepted (the City Lite one is ~130 MB)
+const MAX_DB: u64 = 400 << 20;
 
 /// (year, month) of a Unix timestamp
 fn year_month(secs: u64) -> (i64, u32) {
@@ -58,7 +62,7 @@ impl Geo {
     fn open(&self) {
         let Some(path) = self.path() else { return };
         match Reader::open_mmap(&path) {
-            Ok(r) => *self.reader.write().unwrap() = Some(r),
+            Ok(r) => *self.reader.writing() = Some(r),
             Err(e) if path.exists() => eprintln!("geo: cannot open {}: {e}", path.display()),
             Err(_) => {}
         }
@@ -79,15 +83,19 @@ impl Geo {
         // This month's file appears in the first days of the month: fall back
         // to the previous one
         let mut last_err = None;
-        for back in [0u64, 20, 40] {
-            let (y, m) = year_month(now.saturating_sub(back * 86400));
+        let (y0, m0) = year_month(now);
+        for back in 0..3i64 {
+            // This month, then the two before (calendar months, not 20-day steps)
+            let months = y0 * 12 + (m0 as i64 - 1) - back;
+            let (y, m) = (months.div_euclid(12), months.rem_euclid(12) + 1);
             let url = format!("https://download.db-ip.com/free/dbip-city-lite-{y}-{m:02}.mmdb.gz");
             let tmp = path.with_extension("download");
             let got = (|| -> anyhow::Result<()> {
                 let resp = ureq::get(&url).timeout(Duration::from_secs(600)).call()?;
                 let mut out = std::fs::File::create(&tmp)?;
                 // The database is ~130 MB: refuse anything far larger
-                std::io::copy(&mut std::io::Read::take(GzDecoder::new(resp.into_reader()), 1 << 30), &mut out)?;
+                let copied = std::io::copy(&mut std::io::Read::take(GzDecoder::new(resp.into_reader()), MAX_DB + 1), &mut out)?;
+                anyhow::ensure!(copied <= MAX_DB, "base trop grande");
                 out.sync_all()?;
                 drop(out);
                 // Check before replacing the database in use

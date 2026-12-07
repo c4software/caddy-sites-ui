@@ -7,6 +7,7 @@
 //! history. A change made by hand since the last version is recorded too,
 //! when the page changes the file again.
 
+use crate::sync::Locked;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -121,7 +122,7 @@ impl History {
     /// Records a change applied to a file: content before (none: no file) and after (none: deleted)
     pub fn record_key(&self, key: &str, before: Option<State>, after: Option<State>) -> std::io::Result<()> {
         let key = key.to_string();
-        let _guard = self.lock.lock().unwrap();
+        let _guard = self.lock.locked();
         let mut list = self.list(&key);
         let mut id = now_ms();
         let mut push = |list: &mut Vec<Version>, content: Option<String>, off: bool, source: &str| {

@@ -2,18 +2,14 @@
 //! makes the block snippet apply to every site (see `crate::blocks`).
 
 use super::Shared;
-use crate::app::{bad, internal, ok, now, ApiError, ApiResult, App};
+use crate::app::{bad, ok, now, read_conf, ApiError, ApiResult, App};
 use crate::blocks::{self, Block};
 use crate::caddy::Op;
 use crate::settings;
 use axum::extract::State;
 use axum::Json;
-use serde::Deserialize;
-use serde_json::{json, Value};
-
-fn read(path: &std::path::Path) -> Result<String, ApiError> {
-    std::fs::read_to_string(path).map_err(|e| internal("Lecture du fichier impossible", e))
-}
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 /// Base snippets of the form, each once
 fn base_snippets(r: &settings::Roles) -> Vec<String> {
@@ -36,7 +32,27 @@ fn ours(app: &App, name: &str, found: &[settings::SnippetInfo]) -> bool {
 /// Entries and whether blocking works: snippet present and written by this
 /// page, imported (directly or not) by the base snippets of the form,
 /// `abort` ordered first
-pub fn state(app: &App) -> Value {
+#[derive(Serialize)]
+pub struct BaseImport {
+    pub name: String,
+    /// Imports the block snippet, directly or not
+    pub imports: bool,
+}
+
+#[derive(Serialize)]
+pub struct BlockState {
+    pub snippet: String,
+    pub entries: Vec<Block>,
+    pub exists: bool,
+    pub managed: bool,
+    pub order_first: bool,
+    pub bases: Vec<BaseImport>,
+    /// Sites importing the snippet themselves
+    pub sites: Vec<String>,
+    pub ready: bool,
+}
+
+pub fn state(app: &App) -> BlockState {
     let saved = app.saved();
     let name = &saved.block_snippet;
     let found = settings::discover(&app.cfg.conf_dir, &app.cfg.caddyfile);
@@ -44,19 +60,19 @@ pub fn state(app: &App) -> Value {
     let managed = ours(app, name, &found);
     let usage = app.usage();
     let users = usage.get(name).cloned().unwrap_or_default();
-    let bases: Vec<Value> = base_snippets(&saved.roles).iter().map(|b| json!({ "name": b, "imports": app.reaches(b, name) })).collect();
+    let bases: Vec<BaseImport> = base_snippets(&saved.roles).into_iter().map(|b| BaseImport { imports: app.reaches(&b, name), name: b }).collect();
     let order = std::fs::read_to_string(&app.cfg.caddyfile).map(|t| blocks::abort_first(&t)).unwrap_or(false);
-    let ready = exists && managed && order && !bases.is_empty() && bases.iter().all(|b| b["imports"] == true);
-    json!({
-        "snippet": name,
-        "entries": saved.blocks,
-        "exists": exists,
-        "managed": managed,
-        "order_first": order,
-        "bases": bases,
-        "sites": users.iter().filter(|u| !u.starts_with('(')).collect::<Vec<_>>(),
-        "ready": ready,
-    })
+    let ready = exists && managed && order && !bases.is_empty() && bases.iter().all(|b| b.imports);
+    BlockState {
+        snippet: name.clone(),
+        entries: saved.blocks.clone(),
+        exists,
+        managed,
+        order_first: order,
+        bases,
+        sites: users.into_iter().filter(|u| !u.starts_with('(')).collect(),
+        ready,
+    }
 }
 
 /// Writes the snippet for these entries, then saves them
@@ -67,19 +83,17 @@ pub async fn write(app: &App, entries: Vec<Block>) -> Result<(), ApiError> {
     if !ours(app, &name, &found) {
         return Err(foreign(&name));
     }
-    let (path, _) = app.snippet_path(&name, &found)?;
+    let path = app.snippet_path(&name, &found)?;
     let ips: Vec<String> = entries.iter().map(|b| b.ip.clone()).collect();
-    let new = settings::replace_snippet(&read(&path)?, &name, Some(blocks::render(&name, &ips).as_str())).map_err(bad)?;
+    let new = settings::replace_snippet(&read_conf(&path)?, &name, Some(blocks::render(&name, &ips).as_str())).map_err(bad)?;
     saved.blocks = entries;
-    settings::check(&saved).map_err(bad)?;
-    app.caddy.apply(vec![Op::Write(path, new)]).await?;
-    app.save_settings(saved)?;
-    app.push("blocks", &state(app));
+    app.apply_saved(vec![Op::Write(path, new)], saved).await?;
+    app.push("blocks", &json!(state(app)));
     Ok(())
 }
 
 pub async fn list(State(app): Shared) -> ApiResult {
-    Ok(Json(state(&app)))
+    Ok(Json(json!(state(&app))))
 }
 
 #[derive(Deserialize)]
@@ -152,12 +166,12 @@ pub async fn setup(State(app): Shared) -> ApiResult {
         if let Some(i) = files.iter().position(|(p, _)| *p == path) {
             return Ok(i);
         }
-        let t = read(&path)?;
+        let t = read_conf(&path)?;
         files.push((path, t));
         Ok(files.len() - 1)
     };
     if !found.iter().any(|s| s.name == name) {
-        let (path, _) = app.snippet_path(&name, &found)?;
+        let path = app.snippet_path(&name, &found)?;
         let i = text_of(path, &mut files)?;
         // Before the snippets importing it, for whoever reads the file
         let ips: Vec<String> = saved.blocks.iter().map(|b| b.ip.clone()).collect();
@@ -177,7 +191,7 @@ pub async fn setup(State(app): Shared) -> ApiResult {
     let i = text_of(app.cfg.caddyfile.clone(), &mut files)?;
     files[i].1 = blocks::with_abort_first(&files[i].1).map_err(bad)?;
     app.caddy.apply(files.into_iter().map(|(p, t)| Op::Write(p, t)).collect()).await?;
-    app.push("blocks", &state(&app));
+    app.push("blocks", &json!(state(&app)));
     ok()
 }
 

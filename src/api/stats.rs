@@ -1,9 +1,10 @@
 //! Statistics page of a site: requests per hour by class, response times,
 //! most requested paths, clients and countries.
 
+use crate::sync::Locked;
 use super::Shared;
 use crate::app::{bad, internal, ApiResult};
-use crate::{logs, sites, stats};
+use crate::{logs, stats};
 use axum::extract::{Path, Query, State};
 use axum::Json;
 use serde::Deserialize;
@@ -17,22 +18,28 @@ pub struct Period {
 }
 
 /// Host of a site address, as requests name it: no scheme, port nor path
-pub(super) fn host_of(address: &str) -> String {
+fn host_of(address: &str) -> String {
     logs::host_name(crate::certs::without_scheme(address).split('/').next().unwrap_or_default())
 }
 
-pub async fn site(State(app): Shared, Path(name): Path<String>, Query(p): Query<Period>) -> ApiResult {
-    let list = sites::list(&app.cfg.sites_dir, &app.snippets()).map_err(|e| internal("Dossier des sites illisible", e))?;
-    let site = list.into_iter().find(|s| s.name == name).ok_or_else(|| bad(format!("Site inconnu : {name}")))?;
+/// Hosts of a site, as requests name them, each once
+pub(super) fn hosts_of(site: &crate::sites::SiteInfo) -> Vec<String> {
     let mut hosts: Vec<String> = site.hosts.iter().map(|h| host_of(h)).collect();
     hosts.sort();
     hosts.dedup();
+    hosts
+}
+
+pub async fn site(State(app): Shared, Path(name): Path<String>, Query(p): Query<Period>) -> ApiResult {
+    let list = app.site_list().map_err(|e| internal("Dossier des sites illisible", e))?;
+    let site = list.into_iter().find(|s| s.name == name).ok_or_else(|| bad(format!("Site inconnu : {name}")))?;
+    let hosts = hosts_of(&site);
     let max = app.cfg.backlog_days.max(1) as i64 * 24;
     let hours = p.hours.unwrap_or(24).clamp(1, max);
     let now = crate::app::now() as i64;
     // Statistics read under the lock, the answer built after
     let (r, ips, names) = {
-        let agg = app.logs.agg.lock().unwrap();
+        let agg = app.logs.agg.locked();
         let r = agg.detail.report(&hosts, now - (hours - 1) * 3600, now);
         // Clients with what is known of them
         let ips: Vec<_> = r

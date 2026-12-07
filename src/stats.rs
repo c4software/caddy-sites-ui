@@ -132,7 +132,7 @@ fn top(map: HashMap<String, u64>, total: u64) -> Vec<(String, u64)> {
 }
 
 /// Whether a site address covers a host of the log (`*.example.com` one label)
-fn covers(site: &str, host: &str) -> bool {
+pub fn covers(site: &str, host: &str) -> bool {
     match site.strip_prefix("*.") {
         Some(base) => host.split_once('.').is_some_and(|(l, rest)| !l.is_empty() && rest == base),
         None => site == host,
@@ -170,6 +170,30 @@ impl Detail {
         self.totals = self.hosts.iter().map(|(k, h)| (k.clone(), h.values().map(|x| x.total).sum())).collect();
     }
 
+    /// Requests counted without a country (`?`) moved to the country now known
+    /// of their address; only the addresses the top lists kept can move
+    pub fn relocate(&mut self, cc_of: impl Fn(&str) -> Option<String>) {
+        for hours in self.hosts.values_mut() {
+            for h in hours.values_mut() {
+                let Some(mut unknown) = h.countries.get("?").copied() else { continue };
+                for (ip, n) in &h.ips {
+                    let Some(cc) = cc_of(ip) else { continue };
+                    let n = (*n).min(unknown);
+                    if n == 0 {
+                        break;
+                    }
+                    *h.countries.entry(cc).or_default() += n;
+                    unknown -= n;
+                }
+                if unknown == 0 {
+                    h.countries.remove("?");
+                } else {
+                    h.countries.insert("?".into(), unknown);
+                }
+            }
+        }
+    }
+
     /// Start (seconds) of the oldest hour kept, all hosts
     pub fn first_hour(&self) -> Option<i64> {
         self.hosts.values().filter_map(|h| h.keys().next().copied()).min()
@@ -180,6 +204,9 @@ impl Detail {
     pub fn report(&self, hosts: &[String], since: i64, now: i64) -> Report {
         let (first, last) = (since / 3600 * 3600, now / 3600 * 3600);
         let mut r = Report::default();
+        if first > last {
+            return r;
+        }
         let mut by_hour: BTreeMap<i64, [u64; 5]> = (0..=(last - first) / 3600).map(|i| (first + i * 3600, [0; 5])).collect();
         let mut dur = [0u64; DUR_EDGES.len() + 1];
         let (mut paths, mut ips, mut countries) = (HashMap::new(), HashMap::new(), HashMap::new());
@@ -246,6 +273,26 @@ mod tests {
         d.prune(t0 + 3600);
         assert_eq!(d.report(&["a".into()], t0, t0 + 7200).total, 1);
         assert!(!d.hosts.contains_key("b"));
+    }
+
+    #[test]
+    fn wildcards_relocation_and_empty_periods() {
+        let mut d = Detail::default();
+        let t0 = 1_000_000 * 3600;
+        let r = |ip, country| Request { ts: t0 as f64 + 5.0, status: 200, ms: 1.0, bytes: 1, path: "/", ip, country };
+        d.add("a.example.com", &r("1.1.1.1", "?"));
+        d.add("a.example.com", &r("1.1.1.1", "?"));
+        d.add("b.example.com", &r("2.2.2.2", "?"));
+        d.add("x.b.example.com", &r("3.3.3.3", "FR"));
+        // One label below only
+        assert_eq!(d.report(&["*.example.com".into()], t0, t0).total, 3);
+        // Located later: the "?" of 1.1.1.1 move to its country, 2.2.2.2 stays unknown
+        d.relocate(|ip| (ip == "1.1.1.1").then(|| "DE".to_string()));
+        let c = d.report(&["*.example.com".into()], t0, t0).countries;
+        assert!(c.contains(&("DE".to_string(), 2)) && c.contains(&("?".to_string(), 1)), "{c:?}");
+        // A period starting after its end: empty, no panic
+        let empty = d.report(&["a.example.com".into()], t0 + 7200, t0);
+        assert_eq!((empty.total, empty.hours.len()), (0, 0));
     }
 
     #[test]

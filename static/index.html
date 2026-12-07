@@ -15,7 +15,7 @@
 <script defer src="https://cdn.jsdelivr.net/npm/pinecone-router@7.6.0/dist/router.min.js" integrity="sha384-GHw59aB78jlXfDV2rIX9UUIIHnYSZArlV/KwgbEcDXC+Jrq5sDpJlK5XXoFfrOLe" crossorigin="anonymous"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.17.6/dist/cdn.min.js" integrity="sha384-xIMl+lkjsDN8G/RIDBscY4bn6EwDgUiYfxXAt02gtaARqjJCvekwd9j1fMnY6n5x" crossorigin="anonymous"></script>
 </head>
-<body class="h-full bg-neutral-950 text-neutral-200 antialiased overflow-hidden" x-data="ui" x-handler.global="[(ctx) => onRoute(ctx)]" x-cloak>
+<body class="h-full bg-neutral-950 text-neutral-200 antialiased overflow-hidden" x-data="ui" x-handler.global="[(ctx) => onRoute(ctx)]" @keydown.window="paletteKey($event)" x-cloak>
 
 <template x-if="fatal"><div class="p-10 text-rose-300" x-text="fatal"></div></template>
 
@@ -43,7 +43,8 @@
 <template x-route="/carte" x-template.target.app="/views/map.html"></template>
 <template x-route="/direct/:site?" x-handler="[(ctx) => feedRoute(ctx)]" x-template.target.app="/views/live.html"></template>
 <template x-route="/visualiseur" x-template.target.app="/views/visualizer.html"></template>
-<template x-route="/stats/:site" x-handler="[(ctx) => statsRoute(ctx)]" x-template.target.app="/views/stats.html"></template>
+<template x-route="/site/:site" x-handler="[(ctx) => statsRoute(ctx)]" x-template.target.app="/views/site.html"></template>
+<template x-route="/stats/:site" x-handler="[(ctx) => statsRedirect(ctx)]"></template>
 <template x-route="/blocages" x-handler="[() => blocksEnter()]" x-template.target.app="/views/blocks.html"></template>
 <template x-route="/certificats" x-handler="[() => certsEnter()]" x-template.target.app="/views/certs.html"></template>
 <template x-route="/reglages" x-handler="[() => settingsEnter()]" x-template.target.app="/views/settings.html"></template>
@@ -54,6 +55,7 @@
 <div x-include="/views/parts/history.html"></div>
 <div x-include="/views/parts/block-dialog.html"></div>
 <div x-include="/views/parts/confirm.html"></div>
+<div x-include="/views/parts/palette.html"></div>
 <div x-include="/views/parts/toasts.html"></div>
 </body>
 </html>

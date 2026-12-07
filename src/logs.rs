@@ -2,6 +2,7 @@
 //! included) at startup, then new lines as they come, across rotations.
 //! Keeps per-IP and per-site statistics and sends each request to the browsers.
 
+use crate::sync::Locked;
 use crate::config::Config;
 use crate::geo::Geo;
 use flate2::read::GzDecoder;
@@ -156,8 +157,27 @@ pub struct Parsed {
     pub ua: String,
 }
 
+/// Drops the `k` addresses seen least recently (exactly `k`, even when many
+/// share the same time)
+fn evict_ips(ips: &mut HashMap<String, IpStat>, k: usize) {
+    let mut lasts: Vec<(f64, String)> = ips.iter().map(|(ip, s)| (s.last, ip.clone())).collect();
+    if k == 0 || lasts.is_empty() {
+        return;
+    }
+    let k = k.min(lasts.len());
+    lasts.select_nth_unstable_by(k - 1, |a, b| a.0.total_cmp(&b.0));
+    for (_, ip) in &lasts[..k] {
+        ips.remove(ip);
+    }
+}
+
 pub fn parse_line(line: &str) -> Option<Parsed> {
     let mut l = serde_json::from_str::<Line>(line).ok()?;
+    // A date that cannot be real (negative, far in the future): the line is dropped,
+    // rather than keeping minutes no count can reach
+    if !l.ts.is_finite() || l.ts < 0.0 || l.ts > now() + 86400.0 {
+        return None;
+    }
     let r = l.request.take()?;
     let ip_text = r.client_ip.filter(|c| !c.is_empty()).unwrap_or(r.remote_ip);
     let ip = ip_text.parse::<IpAddr>().ok()?;
@@ -208,14 +228,29 @@ pub fn line_ts(line: &str) -> Option<f64> {
     rest[..end].parse().ok()
 }
 
+/// A rotated copy of the log `file` (`stem` without `.log`): Caddy's
+/// `access-2026-12-07T10-00-00.000.log[.gz]`, or logrotate's `access.log.1[.gz]`
+/// and `access.log-20261207[.gz]`
+fn rotated_name(file: &str, stem: &str, name: &str) -> bool {
+    let caddy = name.starts_with(&format!("{stem}-")) && (name.ends_with(".log.gz") || name.ends_with(".log"));
+    let logrotate = name.strip_prefix(file).and_then(|r| r.strip_prefix(['.', '-'])).is_some_and(|r| {
+        let r = r.strip_suffix(".gz").unwrap_or(r);
+        !r.is_empty() && r.chars().all(|c| c.is_ascii_digit())
+    });
+    caddy || logrotate
+}
+
+/// An IPv4 address written as IPv6 (::ffff:a.b.c.d) as the IPv4 one
+pub fn unmapped(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
+        ip => ip,
+    }
+}
+
 /// local: private networks; tailscale: CGNAT range and Tailscale IPv6; else public
 pub fn kind(ip: &IpAddr) -> &'static str {
-    if let IpAddr::V6(v6) = ip {
-        if let Some(v4) = v6.to_ipv4_mapped() {
-            return kind(&IpAddr::V4(v4));
-        }
-    }
-    match ip {
+    match &unmapped(*ip) {
         IpAddr::V4(v4) => {
             let o = v4.octets();
             if v4.is_private() || v4.is_loopback() || v4.is_link_local() {
@@ -297,9 +332,7 @@ pub struct Logs {
     geo: Arc<Geo>,
 }
 
-fn now() -> f64 {
-    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs_f64()
-}
+use crate::app::now;
 
 impl Logs {
     pub fn new(cfg: Arc<Config>, geo: Arc<Geo>) -> Logs {
@@ -310,32 +343,27 @@ impl Logs {
     fn handle(&self, line: &str, live: bool) {
         let Some(Parsed { l, ip_text, ip, host, method, path, ua }) = parse_line(line) else { return };
         let kind = kind(&ip);
+        // Place of a public address not located yet, looked up outside the lock
+        let place = if kind == "public" && !self.agg.locked().ips.get(&ip_text).is_some_and(|s| s.lat.is_some()) {
+            self.geo.lookup(ip)
+        } else {
+            None
+        };
 
-        let mut agg = self.agg.lock().unwrap();
+        let mut agg = self.agg.locked();
         if agg.ips.len() >= MAX_IPS && !agg.ips.contains_key(&ip_text) {
-            // Drop the tenth seen least recently
-            let mut lasts: Vec<f64> = agg.ips.values().map(|s| s.last).collect();
-            let k = MAX_IPS / 10;
-            let (_, limit, _) = lasts.select_nth_unstable_by(k, |a, b| a.total_cmp(b));
-            let limit = *limit;
-            agg.ips.retain(|_, s| s.last > limit);
+            evict_ips(&mut agg.ips, MAX_IPS / 10);
         }
         let stat = agg.ips.entry(ip_text.clone()).or_insert_with(|| {
             let mut s = IpStat { ip: ip_text.clone(), kind, first: l.ts, ..Default::default() };
-            if kind == "public" {
-                if let Some(p) = self.geo.lookup(ip) {
-                    (s.cc, s.country, s.city, s.lat, s.lon) = (p.cc, p.country, p.city, p.lat, p.lon);
-                }
-            } else {
+            if kind != "public" {
                 (s.lat, s.lon) = (Some(self.cfg.home.lat), Some(self.cfg.home.lon));
             }
             s
         });
-        // Database downloaded after this IP was first seen
-        if stat.kind == "public" && stat.lat.is_none() {
-            if let Some(p) = self.geo.lookup(ip) {
-                (stat.cc, stat.country, stat.city, stat.lat, stat.lon) = (p.cc, p.country, p.city, p.lat, p.lon);
-            }
+        // New, or the database was downloaded after this IP was first seen
+        if let Some(p) = place.filter(|_| stat.lat.is_none()) {
+            (stat.cc, stat.country, stat.city, stat.lat, stat.lon) = (p.cc, p.country, p.city, p.lat, p.lon);
         }
         stat.count += 1;
         stat.last = stat.last.max(l.ts);
@@ -363,7 +391,14 @@ impl Logs {
             lon: stat.lon,
         };
 
-        if l.ts > now() - 86400.0 && (agg.hosts.len() < MAX_HOSTS || agg.hosts.contains_key(&host)) {
+        if l.ts > now() - 86400.0 {
+            if agg.hosts.len() >= MAX_HOSTS && !agg.hosts.contains_key(&host) {
+                // The host seen least recently makes room: made-up hosts of a
+                // scanner replace each other, the sites stay
+                if let Some(old) = agg.hosts.iter().min_by_key(|(_, m)| m.keys().next_back().copied()).map(|(k, _)| k.clone()) {
+                    agg.hosts.remove(&old);
+                }
+            }
             let minutes = agg.hosts.entry(host).or_default();
             let b = minutes.entry((l.ts / 60.0) as i64).or_default();
             b.total += 1;
@@ -392,17 +427,27 @@ impl Logs {
 
     /// Locates the addresses seen before the database was available
     fn locate_missing(&self) {
-        let mut agg = self.agg.lock().unwrap();
+        let mut agg = self.agg.locked();
         let mut n = 0;
+        // Addresses that get a country now: their requests were counted under "?"
+        let mut newly: HashMap<String, String> = HashMap::new();
         for s in agg.ips.values_mut().filter(|s| s.kind == "public" && s.lat.is_none()) {
             let Ok(ip) = s.ip.parse::<IpAddr>() else { continue };
             if let Some(p) = self.geo.lookup(ip) {
+                if s.cc.is_empty() && !p.cc.is_empty() {
+                    newly.insert(s.ip.clone(), p.cc.clone());
+                }
                 (s.cc, s.country, s.city, s.lat, s.lon) = (p.cc, p.country, p.city, p.lat, p.lon);
                 n += 1;
             }
         }
         // Requests take the place found for their address
         let agg = &mut *agg;
+        // Countries of the statistics: the requests counted without one move
+        // to the country now known of their address (as far as the top lists keep them)
+        if !newly.is_empty() {
+            agg.detail.relocate(|ip| newly.get(ip).cloned());
+        }
         for ev in agg.recent.iter_mut().filter(|e| e.kind == "public" && e.lat.is_none()) {
             if let Some(s) = agg.ips.get(&ev.ip) {
                 (ev.cc, ev.country, ev.city, ev.lat, ev.lon) = (s.cc.clone(), s.country.clone(), s.city.clone(), s.lat, s.lon);
@@ -416,7 +461,7 @@ impl Logs {
     /// Drops what is older than the history kept
     fn prune(&self) {
         let t = now();
-        let mut agg = self.agg.lock().unwrap();
+        let mut agg = self.agg.locked();
         let ip_limit = t - self.cfg.backlog_days as f64 * 86400.0;
         agg.ips.retain(|_, s| s.last >= ip_limit);
         let minute_limit = ((t - 86400.0) / 60.0) as i64;
@@ -466,7 +511,7 @@ impl Logs {
             .flatten()
             .filter_map(|e| {
                 let name = e.file_name().to_string_lossy().to_string();
-                let rotated = name.starts_with(&format!("{stem}-")) && (name.ends_with(".log.gz") || name.ends_with(".log"));
+                let rotated = rotated_name(&self.cfg.log_file, stem, &name);
                 let modified = e.metadata().ok()?.modified().ok()?;
                 (rotated && modified >= since).then(|| (modified, e.path()))
             })
@@ -552,7 +597,7 @@ impl Logs {
 
     /// Where an address is: known to the statistics, else looked up
     fn place(&self, text: &str, ip: IpAddr) -> Place {
-        if let Some(s) = self.agg.lock().unwrap().ips.get(text) {
+        if let Some(s) = self.agg.locked().ips.get(text) {
             return (s.cc.clone(), s.country.clone(), s.city.clone(), s.lat, s.lon);
         }
         if kind(&ip) != "public" {
@@ -594,7 +639,7 @@ impl Logs {
                 if first {
                     first = false;
                     self.loading.store(false, Ordering::Relaxed);
-                    let n = self.agg.lock().unwrap().ips.len();
+                    let n = self.agg.locked().ips.len();
                     eprintln!("logs: history read in {:.1}s, {n} addresses", started.elapsed().as_secs_f64());
                 }
                 // Rotation: the path now names another file (the end of the old
@@ -626,6 +671,26 @@ impl Logs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eviction_and_rotated_names() {
+        let mut ips: HashMap<String, IpStat> = HashMap::new();
+        for (ip, last) in [("a", 5.0), ("b", 1.0), ("c", 1.0), ("d", 1.0), ("e", 9.0)] {
+            ips.insert(ip.into(), IpStat { last, ..Default::default() });
+        }
+        // Exactly k removed, the oldest first, whatever the ties
+        evict_ips(&mut ips, 2);
+        assert_eq!(ips.len(), 3);
+        assert!(ips.contains_key("a") && ips.contains_key("e"));
+        evict_ips(&mut ips, 10);
+        assert!(ips.is_empty());
+        for good in ["access-2026-12-07T10-00-00.000.log", "access-2026-12-07T10-00-00.000.log.gz", "access.log.1", "access.log.2.gz", "access.log-20261207.gz"] {
+            assert!(rotated_name("access.log", "access", good), "{good}");
+        }
+        for bad in ["access.log", "access.log.bak", "other.log.1", "access.log.1.gz.tmp", "access.log."] {
+            assert!(!rotated_name("access.log", "access", bad), "{bad}");
+        }
+    }
 
     #[test]
     fn kinds() {

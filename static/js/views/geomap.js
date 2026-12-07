@@ -190,7 +190,8 @@ export const geomap = {
       return;
     }
     this.map.flyTo(m.getLatLng(), Math.max(this.map.getZoom(), 6));
-    this.map.once('moveend', () => m.openPopup());
+    // The marker may be gone (reload of the clients) or the map unmounted meanwhile
+    this.map.once('moveend', () => this.markers.get(ev.ip) === m && m.openPopup());
   },
 
   shoot(ev) {

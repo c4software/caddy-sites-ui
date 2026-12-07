@@ -13,6 +13,10 @@ pub fn init_conf(cfg: &Config) -> anyhow::Result<()> {
         }
         return Ok(());
     }
+    // Values written as they are in the first Caddyfile: one plain token each
+    for (var, v) in [("CADDY_ADMIN", &cfg.admin), ("ACME_EMAIL", &cfg.acme_email), ("CADDY_LOG_PATH", &cfg.caddy_log_path), ("SITES_SUBDIR", &cfg.sites_subdir)] {
+        anyhow::ensure!(plain_token(v), "{var} : une seule valeur sans espace, guillemet, accolade ni # attendue ({v:?})");
+    }
     std::fs::create_dir_all(&cfg.sites_dir)?;
     let b = settings::bootstrap(&cfg.admin, &cfg.acme_email, &cfg.caddy_log_path, &cfg.sites_subdir);
     let snippets = cfg.conf_dir.join("snippets.caddy");
@@ -40,4 +44,20 @@ pub fn init_conf(cfg: &Config) -> anyhow::Result<()> {
     write_text(&cfg.caddyfile, &b.caddyfile, &cfg.conf_dir)?;
     eprintln!("new installation: {} written", cfg.caddyfile.display());
     Ok(())
+}
+
+/// A value Caddy reads as one token: no spaces, quotes, braces nor comment
+fn plain_token(v: &str) -> bool {
+    !v.chars().any(|c| c.is_whitespace() || c.is_control() || "\"'`{}#".contains(c))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn plain_tokens() {
+        assert!(super::plain_token("unix//config/admin.sock") && super::plain_token("") && super::plain_token("me@example.com"));
+        for bad in ["a b", "x\n}", "{x}", "a#b", "\"q\""] {
+            assert!(!super::plain_token(bad), "{bad}");
+        }
+    }
 }

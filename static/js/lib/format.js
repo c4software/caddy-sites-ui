@@ -21,11 +21,49 @@ export function ago(ts) {
 }
 
 export const clock = (ts) => new Date(ts * 1000).toLocaleTimeString('fr-FR', { hour12: false });
-export const size = (n) => (n < 1024 ? `${n} o` : n < 1048576 ? `${(n / 1024).toFixed(1)} Ko` : `${(n / 1048576).toFixed(1)} Mo`);
+export const size = (n) =>
+  n < 1024 ? `${n} o`
+  : n < 1048576 ? `${(n / 1024).toFixed(1)} Ko`
+  : n < 1073741824 ? `${(n / 1048576).toFixed(1)} Mo`
+  : `${(n / 1073741824).toFixed(2)} Go`;
+
+
+/** Whether a site address covers a host of the log (`*.example.com`: one label below), as on the server */
+export const covers = (site, host) => {
+  if (!site.startsWith('*.')) return site === host;
+  const dot = host.indexOf('.');
+  return dot > 0 && host.slice(dot + 1) === site.slice(2);
+};
+
+/** A route parameter or a path as people read it (left as is when not valid) */
+export function decode(s) {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
+/** Name of a country of the statistics: code, or a kind of network */
+export function countryName(cc, name) {
+  if (cc === 'local') return 'Réseau local';
+  if (cc === 'tailscale') return 'Tailscale';
+  if (!cc) return 'Autres';
+  if (cc === '?') return 'Pays inconnu';
+  return `${flag(cc)} ${name || cc}`;
+}
 export const num = (n) => Number(n || 0).toLocaleString('fr-FR');
 
 /** Host without scheme nor port, lower case: the key of per-host data */
 export const hostKey = (h) => String(h || '').replace(/^https?:\/\//, '').replace(/:\d+$/, '').toLowerCase();
+
+/** Saved preferences; private browsing may refuse the storage: then nothing is kept */
+export function stored(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+export function store(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* not kept */ }
+}
 
 /** DOM element without HTML: el('div', { class: 'x' }, 'text', child…) */
 export function el(tag, attrs = {}, ...children) {

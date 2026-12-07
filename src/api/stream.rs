@@ -37,11 +37,14 @@ pub async fn info(State(app): Shared) -> ApiResult {
 /// request as it is logged and the named events (site list when it changes,
 /// statistics every minute…)
 pub async fn events(State(app): Shared) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    // Subscribed before the state is read: nothing falls between the two
+    // Subscribed before the state is read: nothing falls between the two.
+    // A page too slow loses requests (the feed goes on), but a lost named
+    // event (sites, health, blocks) would leave it wrong: the stream ends
+    // there, the browser reconnects and gets a new `hello`
     let requests = BroadcastStream::new(app.logs.tx.subscribe())
-        .filter_map(|m| m.ok().map(|json| Ok(Event::default().data(json.as_str()))));
+        .filter_map(|m| m.ok().map(|json| Some(Event::default().data(json.as_str()))));
     let named = BroadcastStream::new(app.ui.subscribe())
-        .filter_map(|m| m.ok().map(|(name, json)| Ok(Event::default().event(name).data(json.as_str()))));
+        .map(|m| m.ok().map(|(name, json)| Event::default().event(name).data(json.as_str())));
     let hello = json!({
         "info": info_value(&app),
         "recent": recent_events(&app, &[]),
@@ -50,7 +53,8 @@ pub async fn events(State(app): Shared) -> Sse<impl Stream<Item = Result<Event, 
         "health": app.health.snapshot(),
     });
     let first = tokio_stream::once(Ok(Event::default().event("hello").data(hello.to_string())));
-    Sse::new(first.chain(requests.merge(named))).keep_alive(KeepAlive::default())
+    let live = requests.merge(named).take_while(|e| e.is_some()).filter_map(|e| e.map(Ok));
+    Sse::new(first.chain(live)).keep_alive(KeepAlive::default())
 }
 
 /// Every minute: statistics while a page is open, and the site list when
@@ -79,6 +83,8 @@ pub fn spawn_blocks(app: Arc<App>) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // Not at startup: Caddy may start after this container
+        tick.tick().await;
         loop {
             tick.tick().await;
             super::blocks::expire(&app).await;

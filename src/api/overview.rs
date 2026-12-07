@@ -1,7 +1,8 @@
 //! Dashboard: key figures of all sites over a period and the one before,
 //! sites by traffic, and the state of targets, certificates and blocks.
 
-use super::stats::host_of;
+use crate::sync::Locked;
+use super::stats::hosts_of;
 use super::Shared;
 use crate::app::{internal, ApiResult};
 use crate::sites;
@@ -23,19 +24,14 @@ pub async fn get(State(app): Shared, Query(p): Query<Period>) -> ApiResult {
     let max = app.cfg.backlog_days.max(1) as i64 * 24;
     let hours = p.hours.unwrap_or(24).clamp(1, max);
     let now = crate::app::now() as i64;
-    let list = sites::list(&app.cfg.sites_dir, &app.snippets()).map_err(|e| internal("Dossier des sites illisible", e))?;
+    let list = app.site_list().map_err(|e| internal("Dossier des sites illisible", e))?;
     let site_hosts: Vec<(&sites::SiteInfo, Vec<String>)> = list
         .iter()
-        .map(|s| {
-            let mut h: Vec<String> = s.hosts.iter().map(|x| host_of(x)).collect();
-            h.sort();
-            h.dedup();
-            (s, h)
-        })
+        .map(|s| (s, hosts_of(s)))
         .collect();
 
     let (current, previous, per_site, covered) = {
-        let agg = app.logs.agg.lock().unwrap();
+        let agg = app.logs.agg.locked();
         let all: Vec<String> = agg.detail.hosts.keys().cloned().collect();
         let since = now - (hours - 1) * 3600;
         let current = agg.detail.report(&all, since, now);
@@ -73,17 +69,16 @@ pub async fn get(State(app): Shared, Query(p): Query<Period>) -> ApiResult {
     }
     let checked = health.len();
 
-    let certs = super::certs::certs_value(&app).ok();
-    let mut cert_states: HashMap<String, u64> = HashMap::new();
-    let mut soonest: Option<Value> = None;
-    if let Some(c) = &certs {
-        for c in c["certs"].as_array().into_iter().flatten().filter(|c| c["used"].as_array().is_some_and(|u| !u.is_empty())) {
-            *cert_states.entry(c["state"].as_str().unwrap_or("ok").to_string()).or_default() += 1;
-            if soonest.as_ref().is_none_or(|s| s["not_after"].as_i64() > c["not_after"].as_i64()) {
-                soonest = Some(json!({ "names": c["names"], "not_after": c["not_after"], "state": c["state"] }));
-            }
+    let certs = super::certs::certs_view(&app).ok();
+    let mut cert_states: HashMap<&str, u64> = HashMap::new();
+    let mut soonest: Option<&super::certs::CertUse> = None;
+    for c in certs.iter().flat_map(|v| &v.certs).filter(|c| !c.used.is_empty()) {
+        *cert_states.entry(c.state).or_default() += 1;
+        if soonest.is_none_or(|s| s.cert.not_after > c.cert.not_after) {
+            soonest = Some(c);
         }
     }
+    let soonest = soonest.map(|c| json!({ "names": c.cert.names, "not_after": c.cert.not_after, "state": c.state }));
 
     let blocks = super::blocks::state(&app);
     let figures = |r: &crate::stats::Report| {
@@ -91,6 +86,8 @@ pub async fn get(State(app): Shared, Query(p): Query<Period>) -> ApiResult {
             "total": r.total, "bytes": r.bytes, "classes": r.classes,
             "p50": r.p50, "p90": r.p90,
             "hours": r.hours.iter().map(|p| p.classes).collect::<Vec<_>>(),
+            // Start (seconds) of the first hour: labels follow the server's clock
+            "start": r.hours.first().map(|p| p.t),
         })
     };
     Ok(Json(json!({
@@ -106,7 +103,7 @@ pub async fn get(State(app): Shared, Query(p): Query<Period>) -> ApiResult {
             "top": top,
         },
         "targets": { "checked": checked, "down": down },
-        "certs": certs.as_ref().map(|c| json!({ "readable": c["readable"], "states": cert_states, "soonest": soonest, "missing": c["missing"].as_array().map(|m| m.len()) })),
-        "blocks": { "count": blocks["entries"].as_array().map(|e| e.len()), "ready": blocks["ready"] },
+        "certs": certs.as_ref().map(|c| json!({ "readable": c.readable, "states": cert_states, "soonest": soonest, "missing": c.missing.len() })),
+        "blocks": { "count": blocks.entries.len(), "ready": blocks.ready },
     })))
 }

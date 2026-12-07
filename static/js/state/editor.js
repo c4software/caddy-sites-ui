@@ -183,10 +183,15 @@ export const editor = () => ({
 
   async editorMode(mode) {
     const e = this.ed;
+    // The latest choice wins: a late answer for the text does not undo a return
+    // to the form, even when the form was still shown
+    const seq = (e.modeSeq = (e.modeSeq || 0) + 1);
     if (mode === e.mode) return;
     if (mode === 'text') {
-      try { e.raw = (await api('POST', '/api/render', this.readSpec())).text; } catch { /* incomplete form: current text */ }
-      if (this.ed !== e) return;
+      let text = null;
+      try { text = (await api('POST', '/api/render', this.readSpec())).text; } catch { /* incomplete form: current text */ }
+      if (this.ed !== e || e.modeSeq !== seq) return;
+      if (text != null) e.raw = text;
       e.mode = 'text';
     } else {
       if (e.site && !e.site.spec) {

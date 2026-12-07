@@ -19,15 +19,45 @@ function v4(ip) {
   return p.reduce((a, x) => a * 256 + +x, 0);
 }
 
-/** Whether an entry (address or IPv4 range) covers an address */
-function covers(entry, ip) {
+/** IPv6 address as a BigInt, or null */
+function v6(ip) {
+  if (!ip.includes(':')) return null;
+  let [head, tail] = ip.split('::');
+  if (ip.split('::').length > 2) return null;
+  // An IPv4 tail (::ffff:1.2.3.4) as two groups
+  const last = (tail ?? head).split(':').at(-1);
+  const four = v4(last);
+  const fix = (s) => {
+    if (!s) return [];
+    const g = s.split(':');
+    if (four != null && g.at(-1) === last) g.splice(-1, 1, (four >>> 16).toString(16), (four & 0xffff).toString(16));
+    return g;
+  };
+  const h = tail === undefined ? [] : fix(head);
+  const t = tail === undefined ? fix(head) : fix(tail);
+  if (tail !== undefined && h.length + t.length >= 8) return null;
+  const groups = tail === undefined ? t : [...h, ...new Array(8 - h.length - t.length).fill('0'), ...t];
+  if (groups.length !== 8 || groups.some((g) => !/^[0-9a-f]{1,4}$/i.test(g))) return null;
+  return groups.reduce((a, g) => (a << 16n) + BigInt(parseInt(g, 16)), 0n);
+}
+
+/** Whether an entry (address or range, IPv4 or IPv6) covers an address */
+export function covers(entry, ip) {
   if (entry === ip) return true;
   const [base, bits] = entry.split('/');
+  if (bits == null || !/^\d{1,3}$/.test(bits)) return false;
   const a = v4(base);
   const b = v4(ip);
-  if (a == null || b == null || bits == null) return false;
-  const size = 2 ** (32 - +bits);
-  return Math.floor(a / size) === Math.floor(b / size);
+  if (a != null && b != null) {
+    if (+bits > 32) return false;
+    const size = 2 ** (32 - +bits);
+    return Math.floor(a / size) === Math.floor(b / size);
+  }
+  const x = v6(base);
+  const y = v6(ip);
+  if (x == null || y == null || +bits > 128) return false;
+  const shift = BigInt(128 - +bits);
+  return x >> shift === y >> shift;
 }
 
 export const blocks = () => ({
@@ -46,7 +76,12 @@ export const blocks = () => ({
       this.toast('Blocages illisibles', e);
     }
   },
-  blocksEnter() {
+  async blocksEnter() {
+    try {
+      await this.ready;
+    } catch {
+      return; // server unreachable: already shown
+    }
     this.loadBlocks();
   },
 

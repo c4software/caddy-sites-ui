@@ -25,6 +25,7 @@ mod search;
 mod settings;
 mod sites;
 mod stats;
+mod sync;
 mod web;
 
 use std::sync::Arc;
@@ -50,9 +51,32 @@ async fn main() -> anyhow::Result<()> {
         eprintln!("alerts: no longer sent by caddy-sites-ui (ALERTS, ALERT_* ignored); poll /api/status from a monitoring tool, see the README");
     }
 
-    let router = api::router(app.clone()).fallback(web::serve).with_state(app);
+    let router = api::router(app.clone()).fallback(web::serve).with_state(app.clone());
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
     eprintln!("caddy-sites-ui listening on {}", cfg.listen);
+    tokio::spawn(stopped(app));
     axum::serve(listener, router).await?;
     Ok(())
+}
+
+/// Stop asked (SIGTERM from `docker stop`, or Ctrl-C): waits for the change
+/// running, if any, so that its files are never left half applied
+async fn stopped(app: Arc<app::App>) {
+    let term = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut s) => {
+                s.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = term => {}
+    }
+    eprintln!("stopping: waiting for the change running, if any");
+    let _edit = app.edit.lock().await;
+    app.caddy.settled().await;
+    // The live streams never end by themselves: no reason to wait for them
+    std::process::exit(0);
 }

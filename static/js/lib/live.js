@@ -10,6 +10,8 @@ export const live = {
   counts: new Map(),
   /** Hosts of the site files */
   known: new Set(),
+  /** Wildcard addresses among them (`*.example.com`) */
+  wild: [],
   /** Arrival times over the last minute */
   times: [],
   /** Requests not yet shown in the feed */

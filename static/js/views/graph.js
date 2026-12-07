@@ -282,10 +282,12 @@ export const graph = {
         ctx.globalAlpha = 1;
         continue;
       }
+      // Glow drawn as a wider faint disc: shadowBlur costs a blur per packet
       ctx.fillStyle = p.color;
-      ctx.shadowColor = p.color; ctx.shadowBlur = 10;
+      ctx.globalAlpha = 0.25;
+      ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
       ctx.beginPath(); ctx.arc(x, y, 3.2, 0, Math.PI * 2); ctx.fill();
-      ctx.shadowBlur = 0;
     }
     ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
     ctx.textAlign = 'center';

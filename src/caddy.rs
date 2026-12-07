@@ -98,7 +98,9 @@ impl Caddy {
         if args[0] == "reload" {
             cmd.args(["--address", &self.cfg.admin]);
         }
-        let out = tokio::time::timeout(Duration::from_secs(90), cmd.output())
+        // Bounded: a change holds the edit lock, a Caddy that hangs must not hold it long
+        let limit = if args[0] == "reload" { 30 } else { 45 };
+        let out = tokio::time::timeout(Duration::from_secs(limit), cmd.output())
             .await
             .map_err(|_| format!("caddy {} ne répond pas", args[0]))?
             .map_err(|e| format!("impossible de lancer {} : {e}", self.cfg.caddy_bin))?;
@@ -215,10 +217,83 @@ impl Caddy {
         }
     }
 
+    /// Waits for the change running, if any: its files may still be put back
+    pub async fn settled(&self) {
+        drop(self.lock.lock().await);
+    }
+
     pub async fn reload(&self) -> Result<(), Failure> {
         let _guard = self.lock.lock().await;
         self.run(&["reload"])
             .await
             .map_err(|detail| Failure { message: "Caddy n'a pas pu recharger".into(), detail })
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// A configuration directory with a fake `caddy`: it fails `validate` or
+    /// `reload` while a file `fail-validate` / `fail-reload` exists, and
+    /// writes each call in `calls`
+    pub(crate) fn fake(tag: &str) -> (PathBuf, Arc<Config>) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("csu-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sites")).unwrap();
+        std::fs::write(dir.join("Caddyfile"), "import sites/*.caddy\n").unwrap();
+        // Written once for all tests: a file being written while another
+        // test forks cannot be run (text file busy)
+        static BIN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        let bin = BIN
+            .get_or_init(|| {
+                let bin = std::env::temp_dir().join(format!("csu-fake-caddy-{}", std::process::id()));
+                std::fs::write(&bin, "#!/bin/sh\necho \"$1\" >> calls\nif [ -e \"fail-$1\" ]; then echo \"Error: $1 refused\" >&2; exit 1; fi\n").unwrap();
+                std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+                bin
+            })
+            .clone();
+        let d = dir.clone();
+        let cfg = Config::from_vars(move |name| match name {
+            "CONF_DIR" => Some(d.to_string_lossy().to_string()),
+            "CADDY_BIN" => Some(bin.to_string_lossy().to_string()),
+            "GEO_DIR" => Some("off".into()),
+            "LOG_DIR" => Some(d.join("logs").to_string_lossy().to_string()),
+            _ => None,
+        });
+        (dir, Arc::new(cfg))
+    }
+
+    fn calls(dir: &std::path::Path) -> String {
+        std::fs::read_to_string(dir.join("calls")).unwrap_or_default().replace('\n', " ")
+    }
+
+    #[tokio::test]
+    async fn applies_or_puts_back() {
+        let (dir, cfg) = fake("apply");
+        let caddy = Caddy::new(cfg);
+        let site = dir.join("sites/a.caddy");
+        let other = dir.join("sites/b.caddy");
+        caddy.apply(vec![Op::Write(site.clone(), "v1\n".into())]).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&site).unwrap(), "v1\n");
+        assert_eq!(calls(&dir), "validate reload ");
+
+        // Refused by validate: both files as they were, no reload
+        std::fs::write(dir.join("fail-validate"), "").unwrap();
+        let e = caddy.apply(vec![Op::Write(site.clone(), "v2\n".into()), Op::Write(other.clone(), "new\n".into())]).await.unwrap_err();
+        assert!(e.message.contains("refuse") && e.detail.contains("validate refused"), "{e:?}");
+        assert_eq!(std::fs::read_to_string(&site).unwrap(), "v1\n");
+        assert!(!other.exists());
+        std::fs::remove_file(dir.join("fail-validate")).unwrap();
+
+        // Reload fails: files put back, then reloaded again
+        std::fs::write(dir.join("calls"), "").unwrap();
+        std::fs::write(dir.join("fail-reload"), "").unwrap();
+        let e = caddy.apply(vec![Op::Delete(site.clone())]).await.unwrap_err();
+        assert!(e.message.contains("anciens fichiers"), "{e:?}");
+        assert_eq!(std::fs::read_to_string(&site).unwrap(), "v1\n");
+        assert_eq!(calls(&dir), "validate reload reload ");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

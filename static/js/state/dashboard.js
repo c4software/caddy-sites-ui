@@ -2,7 +2,7 @@
 // state of targets, certificates and blocks, as cards.
 
 import { api } from '../lib/api.js';
-import { flag } from '../lib/format.js';
+import { countryName } from '../lib/format.js';
 import { STAT_CLASSES, periods } from './stats.js';
 
 /** Latest request of the dashboard: older answers are dropped */
@@ -73,17 +73,13 @@ export const dashboard = () => ({
   /** Height of a bar of a sparkline, in % */
   sparkH(v, bars) { return v ? Math.max(4, (v / Math.max(1, ...bars)) * 100) : 0; },
   hourLabel(i) {
-    const d = new Date((Math.floor(Date.now() / 3600000) - (this.dash.current.hours.length - 1 - i)) * 3600000);
+    const start = this.dash.current.start ?? (Math.floor(Date.now() / 3600000) - (this.dash.current.hours.length - 1)) * 3600;
+    const d = new Date((start + i * 3600) * 1000);
     return d.toLocaleString('fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
   },
 
   certCount(state) { return this.dash?.certs?.states?.[state] || 0; },
-  dashCountry(c) {
-    if (c.cc === 'local') return 'Réseau local';
-    if (c.cc === 'tailscale') return 'Tailscale';
-    if (c.cc === '?') return 'Pays inconnu';
-    return `${flag(c.cc)} ${c.cc}`;
-  },
+  dashCountry(c) { return countryName(c.cc); },
   openSite(name) {
     const s = this.sites.find((x) => x.name === name);
     if (s) this.openStats(s);

@@ -104,19 +104,37 @@ pub fn parse(body: &[u8]) -> Result<Vec<Container>, String> {
     Ok(out)
 }
 
-/// Body of an HTTP/1.0 answer (no chunked encoding at 1.0), or the error
-fn body_of(answer: &[u8]) -> Result<&[u8], String> {
+/// Body of the answer, or the error. Asked in HTTP/1.0 with `Connection:
+/// close`, but a proxy in front of Docker may still answer in chunks
+fn body_of(answer: &[u8]) -> Result<Vec<u8>, String> {
     let end = answer.windows(4).position(|w| w == b"\r\n\r\n").ok_or("réponse HTTP incomplète")?;
-    let head = String::from_utf8_lossy(&answer[..end]);
+    let head = String::from_utf8_lossy(&answer[..end]).to_ascii_lowercase();
     let status = head.split_whitespace().nth(1).unwrap_or("");
     if status != "200" {
         return Err(format!("Docker a répondu {status}"));
     }
-    Ok(&answer[end + 4..])
+    let body = &answer[end + 4..];
+    let chunked = head.lines().any(|l| l.split_once(':').is_some_and(|(k, v)| k.trim() == "transfer-encoding" && v.contains("chunked")));
+    if !chunked {
+        return Ok(body.to_vec());
+    }
+    let (mut out, mut rest) = (Vec::new(), body);
+    loop {
+        let line_end = rest.windows(2).position(|w| w == b"\r\n").ok_or("réponse HTTP par morceaux incomplète")?;
+        let size_text = String::from_utf8_lossy(&rest[..line_end]);
+        let size = usize::from_str_radix(size_text.split(';').next().unwrap_or("").trim(), 16).map_err(|_| "taille de morceau invalide")?;
+        rest = &rest[line_end + 2..];
+        if size == 0 {
+            return Ok(out);
+        }
+        let chunk = rest.get(..size).ok_or("réponse HTTP par morceaux incomplète")?;
+        out.extend_from_slice(chunk);
+        rest = rest.get(size + 2..).unwrap_or_default();
+    }
 }
 
 async fn get<S: AsyncRead + AsyncWrite + Unpin>(mut s: S, path: &str) -> Result<Vec<u8>, String> {
-    let req = format!("GET {path} HTTP/1.0\r\nHost: docker\r\nUser-Agent: caddy-sites-ui\r\n\r\n");
+    let req = format!("GET {path} HTTP/1.0\r\nHost: docker\r\nUser-Agent: caddy-sites-ui\r\nConnection: close\r\n\r\n");
     s.write_all(req.as_bytes()).await.map_err(|e| e.to_string())?;
     let mut buf = Vec::new();
     (&mut s).take(MAX_BODY).read_to_end(&mut buf).await.map_err(|e| e.to_string())?;
@@ -134,7 +152,7 @@ pub async fn containers(ep: &Endpoint) -> Result<Vec<Container>, String> {
     })
     .await
     .map_err(|_| "Docker ne répond pas".to_string())??;
-    parse(body_of(&answer)?)
+    parse(&body_of(&answer)?)
 }
 
 #[cfg(test)]
@@ -168,9 +186,11 @@ mod tests {
 
     #[test]
     fn answers() {
-        assert_eq!(body_of(b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n[]").unwrap(), b"[]");
+        assert_eq!(body_of(b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n[]").unwrap(), b"[]".to_vec());
         assert!(body_of(b"HTTP/1.0 403 Forbidden\r\n\r\n").unwrap_err().contains("403"));
         assert!(body_of(b"garbage").is_err());
+        let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n[{}\r\n2\r\n,{\r\n2\r\n}]\r\n0\r\n\r\n";
+        assert_eq!(body_of(chunked).unwrap(), b"[{},{}]");
     }
 
     #[tokio::test]
