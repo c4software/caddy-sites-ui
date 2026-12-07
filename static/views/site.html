@@ -12,7 +12,7 @@
     <div x-show="stSite" class="ml-auto flex items-center gap-1">
       <label class="switch mr-2" :title="stSite?.enabled ? 'Désactiver' : 'Activer'"><input type="checkbox" :checked="stSite?.enabled" @change="toggle(stSite, $event.target)"><span></span></label>
       <template x-for="a in siteActions.filter((a) => stSite && (!a.when || a.when(stSite)))" :key="a.id">
-        <button @click="a.run(stSite)" class="p-1.5 rounded text-neutral-400" :class="a.danger ? 'hover:bg-rose-950 hover:text-rose-400' : 'hover:bg-neutral-800 hover:text-neutral-50'" :title="a.label" :aria-label="a.label">
+        <button @click="a.run(stSite)" class="p-1.5 rounded text-neutral-400" :class="a.active ? 'bg-neutral-800 text-emerald-400' : a.danger ? 'hover:bg-rose-950 hover:text-rose-400' : 'hover:bg-neutral-800 hover:text-neutral-50'" :aria-pressed="a.id === 'logs' ? String(!!a.active) : null" :title="a.label" :aria-label="a.label">
           <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2"><path :d="a.icon"/></svg>
         </button>
       </template>
@@ -168,8 +168,8 @@
     </div>
     <p class="text-[11px] text-neutral-600">Chiffres tirés du journal d'accès, sur les jours d'historique gardés. Les listes gardent les 80 entrées les plus fréquentes de chaque heure ; le reste est compté dans « autres ».</p>
     <!-- Below the statistics on narrower screens, beside them on wide ones -->
-    <div class="xl:hidden h-[32rem] flex flex-col rounded-lg border border-neutral-800 bg-neutral-900/40 overflow-hidden" x-include="/views/parts/site-log.html"></div>
+    <div x-show="siteLogOpen" class="xl:hidden h-[32rem] flex flex-col rounded-lg border border-neutral-800 bg-neutral-900/40 overflow-hidden" x-include="/views/parts/site-log.html"></div>
   </div>
-  <aside class="hidden xl:flex w-[24rem] shrink-0 flex-col min-h-0 border-l border-neutral-800" x-include="/views/parts/site-log.html"></aside>
+  <aside x-show="siteLogOpen" class="hidden xl:flex w-[24rem] shrink-0 flex-col min-h-0 border-l border-neutral-800" x-include="/views/parts/site-log.html"></aside>
   </div>
 </section>

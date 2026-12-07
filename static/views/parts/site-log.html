@@ -6,6 +6,7 @@
   <div class="ml-auto flex items-center gap-1">
     <button @click="siteLogPaused = !siteLogPaused" class="px-2 py-1 rounded text-xs text-neutral-400 hover:bg-neutral-800 hover:text-neutral-50" x-text="siteLogPaused ? 'Reprendre' : 'Pause'"></button>
     <button @click="stSite && openLogs(stSite)" class="px-2 py-1 rounded text-xs text-neutral-400 hover:bg-neutral-800 hover:text-neutral-50" title="Ouvrir le flux filtré sur ce site, avec les recherches sur une période">Tout voir</button>
+    <button @click="toggleSiteLog()" class="p-1 rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-50" title="Fermer le panneau" aria-label="Fermer le panneau">✕</button>
   </div>
 </div>
 <div class="flex-1 min-h-0 overflow-y-auto">

@@ -3,7 +3,7 @@
 // paths, clients and countries).
 
 import { api } from '../lib/api.js';
-import { countryName, covers, decode, hostKey, size } from '../lib/format.js';
+import { countryName, covers, decode, hostKey, size, store, stored } from '../lib/format.js';
 import { live, nextId } from '../lib/live.js';
 import { navigate } from './core.js';
 
@@ -48,12 +48,19 @@ export const stats = () => ({
     this.stTip = null;
     this.loadStats();
     this.loadSiteCerts();
-    this.loadSiteLog();
+    if (this.siteLogOpen) this.loadSiteLog();
   },
 
   /** Last requests of the site, live (newest first) */
   siteLog: [],
   siteLogPaused: false,
+  /** Panel shown (kept from one visit to the next) */
+  siteLogOpen: stored('site-log') === 'open',
+  toggleSiteLog() {
+    this.siteLogOpen = !this.siteLogOpen;
+    store('site-log', this.siteLogOpen ? 'open' : 'closed');
+    if (this.siteLogOpen) this.loadSiteLog();
+  },
   /** Hosts of the site as the log names them */
   get siteLogHosts() { return (this.stSite?.hosts || []).map(hostKey); },
   siteLogMatch(ev) {
@@ -82,7 +89,7 @@ export const stats = () => ({
   },
   /** Requests just received (from flush) */
   siteLogAdd(fresh) {
-    if (this.siteLogPaused) return;
+    if (this.siteLogPaused || !this.siteLogOpen) return;
     const add = fresh.filter((e) => this.siteLogMatch(e)).reverse().map((e) => ({ ...e, _fresh: true }));
     if (add.length) this.siteLog = [...add, ...this.siteLog.map((r) => (r._fresh ? { ...r, _fresh: false } : r))].slice(0, SITE_LOG);
   },
@@ -139,7 +146,8 @@ export const stats = () => ({
   /** Everything that can be done with a site, in the order of its toolbar */
   get siteActions() {
     return [
-      { id: 'logs', label: 'Requêtes de ce site', icon: 'M4 6h16M4 10h10M4 14h16M4 18h8', run: (s) => this.openLogs(s) },
+      // On the site's page: its requests in a side panel; in the list: the feed of the site
+      { id: 'logs', label: this.view === 'site' ? (this.siteLogOpen ? 'Masquer les requêtes' : 'Requêtes de ce site, en direct') : 'Requêtes de ce site', icon: 'M4 6h16M4 10h10M4 14h16M4 18h8', active: this.view === 'site' && this.siteLogOpen, run: (s) => (this.view === 'site' ? this.toggleSiteLog() : this.openLogs(s)) },
       { id: 'live', label: 'Carte en direct de ce site', icon: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9s1.3-6.3 3.8-9z', run: (s) => this.openLogs(s, '/direct') },
       { id: 'open', label: 'Ouvrir le site', icon: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5', when: (s) => s.hosts.length > 0, run: (s) => window.open(this.hrefOf(s.hosts[0]), '_blank', 'noopener') },
       { id: 'edit', label: 'Modifier', icon: 'M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4', run: (s) => this.openEditor(s) },

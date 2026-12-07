@@ -45,7 +45,8 @@ Tailwind and Leaflet from CDNs). The interface is in French.
 - **A page per site** (`/site/<name>`), reached from the list, the sidebar or **Ctrl+K** (⌘K), which jumps to
   any site or page by typing part of its address, name, description or target. It gathers every action
   (requests, live map, open, edit, history, enable, delete), the configuration (addresses, targets and their
-  health, certificate, file and its text), the statistics, and its last requests live in a side panel.
+  health, certificate, file and its text), the statistics, and its last requests live in a side panel
+  that its requests icon opens and closes.
 - **Live traffic**: the JSON access log is followed (rotated files are read at startup: Caddy's
   `access-<date>.log[.gz]` and logrotate's `access.log.1[.gz]`) and pushed to the
   page in real time over a single Server-Sent Events stream (`/api/events`), which also carries the site
