@@ -11,6 +11,7 @@
 
 mod api;
 mod app;
+mod blocks;
 mod bootstrap;
 mod caddy;
 mod certs;
@@ -42,6 +43,7 @@ async fn main() -> anyhow::Result<()> {
     let app = Arc::new(app::App::new(cfg.clone(), logs, geo));
     api::stream::spawn_ticker(app.clone());
     api::stream::spawn_health(app.clone());
+    api::stream::spawn_blocks(app.clone());
 
     let router = api::router(app.clone()).fallback(web::serve).with_state(app);
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;

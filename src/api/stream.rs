@@ -72,6 +72,17 @@ pub fn spawn_ticker(app: Arc<App>) {
     });
 }
 
+/// Every minute: takes out the blocks that expired
+pub fn spawn_blocks(app: Arc<App>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            super::blocks::expire(&app).await;
+        }
+    });
+}
+
 /// Every 30 s: checks the targets of the enabled sites, and sends their
 /// state to the pages when one changed
 pub fn spawn_health(app: Arc<App>) {

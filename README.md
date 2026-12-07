@@ -46,6 +46,9 @@ Tailwind and Leaflet from CDNs). The interface is in French.
   - request feed, filterable per site;
   - world map of clients;
   - live map: the map and the feed together, arcs for the requests the filters keep;
+  - blocked addresses: block one from the feed, the map or the statistics, for an hour to a month or
+    without limit, with a reason; Caddy closes its connections on every site, and an expired block is
+    taken out by itself;
   - statistics of a site over a day or the history kept: requests per hour by response class, refused and
     server errors, response time percentiles, volume, most requested paths, clients and countries (enough to
     do without a separate log analyser such as GoAccess);
@@ -143,6 +146,9 @@ Then:
 2. Give the UI access to Caddy's admin endpoint (a shared unix socket, or `localhost:2019` in the same network namespace).
 3. Have your sites log in JSON (`log { output file … ; format json }`), usually from a shared snippet.
 4. Optionally, mount Caddy's data directory read-only at `/caddy-data` for the certificates view.
+   Blocking addresses needs the block snippet imported by your base snippets and `order abort first` in
+   the global options (otherwise Caddy aborts after redirections and `forward_auth`): the **Blocages**
+   page does both in one checked change. New installations have them already.
    For container suggestions in the form, give read access to the Docker API: preferably a socket proxy
    that only allows listing containers (`DOCKER_HOST=tcp://docker-proxy:2375`, e.g. `CONTAINERS=1` with
    tecnativa/docker-socket-proxy), or the socket itself mounted read-only (`/var/run/docker.sock:ro`,

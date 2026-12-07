@@ -99,6 +99,8 @@
               <span x-show="!c.ip" class="text-neutral-500">autres clients</span>
               <span class="text-neutral-500 truncate" x-text="c.ip ? where({ kind: c.kind || 'public', cc: c.cc, city: c.city, country: c.country }, true) : ''"></span>
               <span class="ml-auto text-neutral-400" x-text="num(c.count)"></span>
+              <span x-show="c.ip && blockedBy(c.ip)" class="text-[10px] text-rose-300">bloquée</span>
+              <button x-show="c.ip && !blockedBy(c.ip)" @click="askBlock(c.ip, c.kind || 'public')" class="text-[11px] text-rose-400 hover:underline" title="Bloquer cette adresse">bloquer</button>
             </div>
           </div>
         </template>

@@ -32,6 +32,7 @@
 <template x-route="/direct/:site?" x-handler="[(ctx) => feedRoute(ctx)]" x-template.target.app="/views/live.html"></template>
 <template x-route="/visualiseur" x-template.target.app="/views/visualizer.html"></template>
 <template x-route="/stats/:site" x-handler="[(ctx) => statsRoute(ctx)]" x-template.target.app="/views/stats.html"></template>
+<template x-route="/blocages" x-handler="[() => blocksEnter()]" x-template.target.app="/views/blocks.html"></template>
 <template x-route="/certificats" x-handler="[() => certsEnter()]" x-template.target.app="/views/certs.html"></template>
 <template x-route="/reglages" x-handler="[() => settingsEnter()]" x-template.target.app="/views/settings.html"></template>
 <template x-route="notfound" x-handler="[() => $router.navigate('/sites')]"></template>
@@ -39,6 +40,7 @@
 <!-- Dialogs and notifications, above every view -->
 <div x-include="/views/parts/editor.html"></div>
 <div x-include="/views/parts/history.html"></div>
+<div x-include="/views/parts/block-dialog.html"></div>
 <div x-include="/views/parts/confirm.html"></div>
 <div x-include="/views/parts/toasts.html"></div>
 </body>

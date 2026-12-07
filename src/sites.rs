@@ -25,7 +25,7 @@ pub struct Node {
 }
 
 impl Node {
-    fn is(&self, words: &[&str]) -> bool {
+    pub fn is(&self, words: &[&str]) -> bool {
         self.tokens.len() == words.len() && self.tokens.iter().zip(words).all(|(a, b)| a == b)
     }
 }

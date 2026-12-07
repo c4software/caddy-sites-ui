@@ -126,6 +126,14 @@ pub fn discover(conf_dir: &Path, caddyfile: &Path) -> Vec<SnippetInfo> {
     out
 }
 
+/// Text of snippet `name` in a file, from `(name) {` to its `}`
+pub fn snippet_text(text: &str, name: &str) -> Option<String> {
+    let nodes = parse(text).ok()?;
+    let n = nodes.iter().find(|n| n.children.is_some() && n.tokens == [format!("({name})")])?;
+    let lines: Vec<&str> = text.lines().collect();
+    Some(lines.get(n.span.0..=n.span.1)?.join("\n"))
+}
+
 /// Replaces snippet `name` in `text` by `new` (or removes it when `new` is
 /// None, with the comment lines just above it). Appends when absent.
 pub fn replace_snippet(text: &str, name: &str, new: Option<&str>) -> Result<String, String> {
@@ -189,7 +197,7 @@ pub fn bootstrap(admin: &str, email: &str, log_path: &str, sites_subdir: &str) -
     let caddyfile = format!(
         "# Options globales de Caddy. Créé par caddy-sites-ui ; les sites sont dans {sites_subdir}/,\n\
          # les briques communes dans snippets.caddy.\n\
-         {{\n\tadmin {admin}\n{email}}}\n\n\
+         {{\n\torder abort first\n\tadmin {admin}\n{email}}}\n\n\
          import snippets.caddy\n\
          import {sites_subdir}/*.caddy\n"
     );
@@ -198,12 +206,15 @@ pub fn bootstrap(admin: &str, email: &str, log_path: &str, sites_subdir: &str) -
          # modifiables depuis la page Réglages ou à la main.\n\n\
          # Base de chaque site : journal d'accès JSON (lu par caddy-sites-ui) et en-têtes\n\
          (base) {{\n\
+         \timport {block}\n\
          \tlog {{\n\t\toutput file {log_path} {{\n\t\t\troll_size 20MiB\n\t\t\troll_keep 10\n\t\t}}\n\t\tformat json\n\t}}\n\
          \theader {{\n\t\t?X-Content-Type-Options nosniff\n\t\t?Referrer-Policy strict-origin-when-cross-origin\n\t\t-Server\n\t}}\n\
          }}\n\n\
          # Réseau local seulement : connexion fermée pour les autres adresses\n\
-         {}",
-        render_access("local", &["private_ranges".to_string()])
+         {}\n{}",
+        render_access("local", &["private_ranges".to_string()]),
+        crate::blocks::render(crate::blocks::DEFAULT_SNIPPET, &[]),
+        block = crate::blocks::DEFAULT_SNIPPET,
     );
     let saved = Saved {
         roles: Roles {
@@ -211,6 +222,7 @@ pub fn bootstrap(admin: &str, email: &str, log_path: &str, sites_subdir: &str) -
             access: vec![AccessProfile { snippet: "local".into(), label: "Réseau local".into() }],
             ..Default::default()
         },
+        ..Default::default()
     };
     Bootstrap { caddyfile, snippets, saved }
 }
@@ -227,12 +239,27 @@ pub struct Roles {
 }
 
 /// Everything the settings page saves, in caddy-sites-ui.json
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Saved {
     /// At the top level of the file (its first format)
     #[serde(flatten)]
     pub roles: Roles,
+    /// Snippet of the blocked addresses
+    #[serde(default = "block_snippet")]
+    pub block_snippet: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<crate::blocks::Block>,
+}
+
+fn block_snippet() -> String {
+    crate::blocks::DEFAULT_SNIPPET.to_string()
+}
+
+impl Default for Saved {
+    fn default() -> Saved {
+        Saved { roles: Roles::default(), block_snippet: block_snippet(), blocks: vec![] }
+    }
 }
 
 impl Saved {
@@ -258,7 +285,7 @@ impl Saved {
 
 impl From<&Snippets> for Saved {
     fn from(s: &Snippets) -> Saved {
-        Saved { roles: Roles::from(s) }
+        Saved { roles: Roles::from(s), ..Default::default() }
     }
 }
 
@@ -311,6 +338,12 @@ pub fn load(conf_dir: &Path, defaults: &Snippets) -> Saved {
 }
 
 pub fn check(saved: &Saved) -> Result<(), String> {
+    if !ok_snippet_name(&saved.block_snippet) {
+        return Err(format!("nom de snippet invalide : {}", saved.block_snippet));
+    }
+    if saved.blocks.len() > crate::blocks::MAX_ENTRIES {
+        return Err(format!("trop d'adresses bloquées (au plus {})", crate::blocks::MAX_ENTRIES));
+    }
     let s = &saved.roles;
     for n in [&s.tls, &s.tls_no_hsts, &s.sso, &s.public] {
         if !n.is_empty() && !ok_snippet_name(n) {
@@ -373,7 +406,8 @@ mod tests {
     fn bootstrap_files() {
         let b = bootstrap("unix//config/admin.sock", "", "/var/log/caddy/access.log", "sites");
         let nodes = parse(&b.caddyfile).unwrap();
-        assert_eq!(nodes[0].children.as_ref().unwrap()[0].tokens, ["admin", "unix//config/admin.sock"]);
+        assert_eq!(nodes[0].children.as_ref().unwrap()[1].tokens, ["admin", "unix//config/admin.sock"]);
+        assert!(crate::blocks::abort_first(&b.caddyfile));
         assert!(b.caddyfile.contains("import sites/*.caddy") && !b.caddyfile.contains("email"));
         let dir = std::env::temp_dir().join(format!("csu-boot-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -381,7 +415,8 @@ mod tests {
         std::fs::write(dir.join("snippets.caddy"), &b.snippets).unwrap();
         let found = discover(&dir, &dir.join("Caddyfile"));
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(found.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["base", "local"]);
+        assert_eq!(found.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["base", "local", "blocage"]);
+        assert!(found[0].body.contains("\timport blocage\n"));
         assert_eq!(found[1].ranges.as_deref(), Some(&["private_ranges".to_string()][..]));
         assert!(check(&b.saved).is_ok());
         assert!(bootstrap("localhost:2019", "me@example.com", "/l", "s").caddyfile.contains("\temail me@example.com\n"));

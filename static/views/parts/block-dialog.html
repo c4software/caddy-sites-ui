@@ -1,0 +1,24 @@
+<div x-show="blk" x-transition.opacity class="fixed inset-0 z-[1040] bg-black/70 backdrop-blur-sm py-16 px-4" @mousedown.self="blk?.busy || (blk = null)" @keydown.escape.window="blk?.busy || (blk = null)">
+  <template x-if="blk">
+    <form class="mx-auto max-w-lg rounded-xl border border-neutral-800 bg-neutral-900 shadow-2xl p-6 space-y-4" @submit.prevent="doBlock()">
+      <h2 class="text-lg font-semibold">Bloquer <span class="font-mono" x-text="blk.ip"></span></h2>
+      <p class="text-sm text-neutral-400">Caddy fermera ses connexions sur tous les sites, sans réponse.</p>
+      <div x-show="blk.kind !== 'public'" class="rounded-md border border-amber-800 bg-amber-950/50 px-3 py-2 text-sm text-amber-200">⚠ Adresse de votre réseau (<span x-text="blk.kind === 'tailscale' ? 'Tailscale' : 'réseau local'"></span>) : la bloquer peut vous couper l'accès à cette page.</div>
+      <div>
+        <span class="text-xs text-neutral-400">Durée</span>
+        <div class="mt-1 flex flex-wrap gap-1.5">
+          <template x-for="[h, l] in BLOCK_DURATIONS" :key="h">
+            <button type="button" @click="blk.hours = h" class="px-3 py-1.5 rounded-md border text-sm" :class="blk.hours === h ? 'border-emerald-600 bg-emerald-950/30 text-neutral-100' : 'border-neutral-700 text-neutral-400 hover:border-neutral-500'" x-text="l"></button>
+          </template>
+        </div>
+      </div>
+      <label class="block"><span class="text-xs text-neutral-400">Motif <span class="text-neutral-600">(facultatif)</span></span>
+        <input x-model="blk.reason" maxlength="200" class="mt-1 w-full inp py-2" placeholder="scan de /wp-login.php…"></label>
+      <div x-show="blk.error" class="rounded-md border border-rose-800 bg-rose-950/60 px-3 py-2 text-sm text-rose-200" x-text="blk.error"></div>
+      <div class="flex justify-end gap-2">
+        <button type="button" @click="blk = null" class="btn">Annuler</button>
+        <button :disabled="blk.busy" class="disabled:opacity-50 px-3 py-1.5 rounded-md bg-rose-600 text-sm text-white hover:bg-rose-500" x-text="blk.busy ? 'Vérification par Caddy…' : 'Bloquer'"></button>
+      </div>
+    </form>
+  </template>
+</div>
