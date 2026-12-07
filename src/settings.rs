@@ -250,6 +250,7 @@ pub struct Saved {
     pub block_snippet: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<crate::blocks::Block>,
+    pub alerts: crate::alerts::AlertSettings,
 }
 
 fn block_snippet() -> String {
@@ -258,7 +259,7 @@ fn block_snippet() -> String {
 
 impl Default for Saved {
     fn default() -> Saved {
-        Saved { roles: Roles::default(), block_snippet: block_snippet(), blocks: vec![] }
+        Saved { roles: Roles::default(), block_snippet: block_snippet(), blocks: vec![], alerts: Default::default() }
     }
 }
 
@@ -341,6 +342,7 @@ pub fn check(saved: &Saved) -> Result<(), String> {
     if !ok_snippet_name(&saved.block_snippet) {
         return Err(format!("nom de snippet invalide : {}", saved.block_snippet));
     }
+    saved.alerts.check()?;
     if saved.blocks.len() > crate::blocks::MAX_ENTRIES {
         return Err(format!("trop d'adresses bloquées (au plus {})", crate::blocks::MAX_ENTRIES));
     }

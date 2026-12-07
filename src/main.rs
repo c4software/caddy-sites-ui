@@ -9,6 +9,7 @@
 //! - `app`: state shared by the API and the workers
 //! - `api`: HTTP handlers, `web`: the page
 
+mod alerts;
 mod api;
 mod app;
 mod blocks;
@@ -45,6 +46,7 @@ async fn main() -> anyhow::Result<()> {
     api::stream::spawn_ticker(app.clone());
     api::stream::spawn_health(app.clone());
     api::stream::spawn_blocks(app.clone());
+    api::alerts::spawn(app.clone());
 
     let router = api::router(app.clone()).fallback(web::serve).with_state(app);
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;

@@ -50,6 +50,9 @@ Tailwind and Leaflet from CDNs). The interface is in French.
     read from the log files, rotated ones included, with the same filters;
   - traffic, one page with three tabs: clients on the world map; live, the map and the feed together
     with arcs for the requests the filters keep; graph of clients → Caddy → sites;
+  - alerts to Telegram and/or a webhook (Home Assistant or any JSON receiver): a target that stops
+    answering and when it answers again, a burst of server errors on a site, a burst of refused requests,
+    a certificate close to expiry; thresholds on the settings page, with a test button;
   - blocked addresses: block one from the feed, the map or the statistics, for an hour to a month or
     without limit, with a reason; Caddy closes its connections on every site, and an expired block is
     taken out by itself;
@@ -199,6 +202,8 @@ The roles are saved in `caddy-sites-ui.json` next to the Caddyfile. The `SNIPPET
 | `GEO_DIR` | `/geo` | DB-IP City Lite database, refreshed monthly; `off` disables geolocation |
 | `CADDY_DATA_DIR` | `/caddy-data` | Caddy's data directory, read-only: certificates (`.crt` files only) |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker API for container suggestions (`unix://` or `tcp://`, one GET of the containers); off when unreachable |
+| `ALERT_TELEGRAM_TOKEN`, `ALERT_TELEGRAM_CHAT` | — | Telegram bot token and chat id for alerts |
+| `ALERT_WEBHOOK_URL` | — | Alerts as JSON `POST` (`title`, `kind`, `subject`, `message`, `ts`), e.g. a Home Assistant webhook (`https://ha.example.com/api/webhook/<id>`) |
 | `BASE_DOMAIN` | `example.com` | suggested suffix for new sites |
 | `HOME_NAME`, `HOME_LAT`, `HOME_LON` | `Caddy`, Paris | server position on the map |
 | `LISTEN` | `0.0.0.0:8080` | |

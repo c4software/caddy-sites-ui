@@ -24,6 +24,9 @@ pub struct App {
     pub caddy: Caddy,
     /// Last check of the site targets
     pub health: health::Checks,
+    /// Alerts sent, and where to send them (environment)
+    pub alerts: crate::alerts::Alerts,
+    pub channels: crate::alerts::Channels,
     /// Held by each change, from reading files to saving settings
     pub edit: tokio::sync::Mutex<()>,
     /// Named events of the page stream besides requests (site list, statistics…)
@@ -38,6 +41,8 @@ impl App {
             settings: RwLock::new(settings::load(&cfg.conf_dir, &cfg.snippets)),
             caddy: Caddy::new(cfg.clone()),
             health: health::Checks::default(),
+            alerts: Default::default(),
+            channels: crate::alerts::Channels::from_env(),
             cfg,
             logs,
             geo,

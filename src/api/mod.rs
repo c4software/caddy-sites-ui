@@ -1,5 +1,6 @@
 //! HTTP API, under /api. Reads are GET; every change goes through `guard`.
 
+pub mod alerts;
 mod blocks;
 mod certs;
 mod containers;
@@ -91,6 +92,8 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
         .route("/api/blocks", get(blocks::list).post(blocks::add))
         .route("/api/blocks/remove", post(blocks::remove))
         .route("/api/blocks/setup", post(blocks::setup))
+        .route("/api/alerts", get(alerts::get).put(alerts::put))
+        .route("/api/alerts/test", post(alerts::test))
         .route("/api/ips", get(traffic::ips))
         .route("/api/recent", get(traffic::recent))
         .route("/api/search", get(traffic::search))
