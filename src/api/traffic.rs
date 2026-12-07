@@ -89,3 +89,45 @@ pub fn host_stats(app: &App) -> Value {
         .collect();
     json!(stats)
 }
+
+#[derive(Deserialize)]
+pub struct SearchQuery {
+    /// Period in seconds since the epoch; `to` defaults to now
+    from: f64,
+    to: Option<f64>,
+    host: Option<String>,
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    cls: String,
+    #[serde(default)]
+    nolocal: bool,
+    limit: Option<usize>,
+}
+
+/// One search at a time: each reads the log files
+static SEARCHING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
+/// Requests of a period, read from the log files (rotated ones included)
+pub async fn search(State(app): Shared, Query(q): Query<SearchQuery>) -> ApiResult {
+    let hosts: Vec<String> =
+        q.host.unwrap_or_default().split(',').map(|h| h.trim().to_lowercase()).filter(|h| !h.is_empty()).collect();
+    let s = crate::search::Search {
+        from: q.from,
+        to: q.to.unwrap_or_else(|| now() + 1.0),
+        hosts,
+        q: q.q.trim().to_lowercase(),
+        cls: q.cls,
+        nolocal: q.nolocal,
+        limit: q.limit.unwrap_or(1000).clamp(1, crate::search::MAX_LIMIT),
+    };
+    let Ok(_one) = SEARCHING.try_acquire() else {
+        return Err(crate::app::bad("Une recherche est déjà en cours, réessayez dans un instant"));
+    };
+    let started = std::time::Instant::now();
+    let logs = app.logs.clone();
+    let (events, total) = tokio::task::spawn_blocking(move || logs.search(&s))
+        .await
+        .map_err(|e| crate::app::internal("Recherche interrompue", e))?;
+    Ok(Json(json!({ "events": events, "total": total, "ms": started.elapsed().as_millis() as u64 })))
+}

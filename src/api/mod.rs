@@ -91,5 +91,6 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
         .route("/api/blocks/setup", post(blocks::setup))
         .route("/api/ips", get(traffic::ips))
         .route("/api/recent", get(traffic::recent))
+        .route("/api/search", get(traffic::search))
         .layer(middleware::from_fn_with_state(app, guard))
 }

@@ -26,13 +26,88 @@ function decode(s) {
 /** Requests listed beside the live map */
 export const LIVE_ROWS = 150;
 
+/** Requests asked to the server at once, over a period */
+const SEARCH_LIMIT = 1000;
+
+/** Last search sent: an older answer is dropped */
+let searchSeq = 0;
+
+/** Value of a datetime-local field, from seconds */
+function localInput(ts) {
+  const d = new Date(ts * 1000);
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 16);
+}
+
 export const feed = () => ({
   FEED_CLASSES,
   LIVE_ROWS,
   /** Site whose history is being asked for */
   siteLoading: null,
   /** site: { name, hosts } when the feed shows one site; siteEvents: its history */
-  feed: { site: null, siteEvents: null, q: '', cls: 'all', nolocal: false, paused: false, rows: [], rate: 0 },
+  feed: { site: null, siteEvents: null, q: '', cls: 'all', nolocal: false, paused: false, rows: [], rate: 0, period: 0, from: '', to: '' },
+  /** Answer of the last search over a period: { total, ms, loading, error } */
+  logSearch: null,
+
+  /** Periods of the feed, in hours: 0 is the live feed, -1 dates typed */
+  get feedPeriods() {
+    const days = this.info?.backlog_days || 7;
+    return [[0, 'Direct'], [1, '1 h'], [6, '6 h'], [24, '24 h'], [24 * days, `${days} j`], [-1, 'Dates…']];
+  },
+
+  setPeriod(h) {
+    const f = this.feed;
+    f.period = h;
+    if (h === -1 && !f.from) {
+      const now = Date.now() / 1000;
+      f.from = localInput(now - 86400);
+      f.to = localInput(now);
+    }
+    this.feedRefresh();
+  },
+
+  /** Period searched, in seconds: [from, to) */
+  periodRange() {
+    const f = this.feed;
+    const now = Date.now() / 1000;
+    if (f.period > 0) return [now - f.period * 3600, now + 1];
+    const from = Date.parse(f.from) / 1000;
+    const to = f.to ? Date.parse(f.to) / 1000 : now + 1;
+    return [from, to];
+  },
+
+  /** Requests of the period from the log files; `more`: older ones, after those shown */
+  async feedSearch(more = false) {
+    const f = this.feed;
+    let [from, to] = this.periodRange();
+    if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to) {
+      this.logSearch = { error: 'Période invalide', total: 0 };
+      f.rows = [];
+      return;
+    }
+    if (more) to = f.rows.at(-1)?.ts ?? to;
+    const seq = ++searchSeq;
+    const params = new URLSearchParams({ from, to, limit: SEARCH_LIMIT, cls: f.cls, q: f.q.trim(), nolocal: f.nolocal });
+    if (f.site) params.set('host', f.site.hosts.join(','));
+    this.logSearch = { ...(more ? this.logSearch : { total: 0 }), loading: true, error: '' };
+    try {
+      const d = await api('GET', `/api/search?${params}`);
+      if (seq !== searchSeq) return;
+      const rows = d.events.map((e) => ({ ...e, _id: nextId(), _fresh: false }));
+      f.rows = more ? [...f.rows, ...rows] : rows;
+      this.logSearch = { total: more ? this.logSearch.total : d.total, ms: d.ms, loading: false, more: d.events.length === SEARCH_LIMIT };
+    } catch (e) {
+      if (seq !== searchSeq) return;
+      this.logSearch = { ...this.logSearch, loading: false, error: e.message };
+    }
+  },
+
+  /** Time of a row: with the day when the period is not the live feed */
+  feedTime(ev) {
+    if (!this.feed.period) return this.clock(ev.ts);
+    const d = new Date(ev.ts * 1000);
+    return `${d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })} ${this.clock(ev.ts)}`;
+  },
 
   /** The request feed or the live map is shown: both list the filtered requests */
   get feedOn() { return this.view === 'flux' || this.view === 'direct'; },
@@ -52,7 +127,8 @@ export const feed = () => ({
 
   /** On entering the view, or when the stream starts again */
   feedEnter() {
-    if (this.feed.site?.hosts.length) this.loadSiteEvents();
+    if (this.feed.period) this.feedSearch();
+    else if (this.feed.site?.hosts.length) this.loadSiteEvents();
     else this.feedRefresh();
   },
 
@@ -112,6 +188,11 @@ export const feed = () => ({
   },
 
   feedRefresh() {
+    if (this.feed.period) {
+      this.feedSearch();
+      return;
+    }
+    this.logSearch = null;
     let source = live.events;
     if (this.feed.site && this.feed.siteEvents) {
       const last = this.feed.siteEvents.at(-1)?.ts ?? 0;
@@ -126,7 +207,7 @@ export const feed = () => ({
 
   /** Requests just received, on top of the feed */
   feedAdd(fresh) {
-    if (this.feed.paused) return;
+    if (this.feed.paused || this.feed.period) return;
     const add = fresh.filter((e) => this.feedMatch(e)).reverse().map((e) => ({ ...e, _fresh: true }));
     if (add.length) this.feed.rows = [...add, ...this.feed.rows.map((r) => (r._fresh ? { ...r, _fresh: false } : r))].slice(0, FEED_MAX);
   },

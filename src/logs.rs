@@ -46,6 +46,23 @@ pub fn host_name(h: &str) -> String {
     cut(name.to_lowercase(), 253)
 }
 
+/// Calls `f` with each line of a reader; a bad byte or an endless line skips that line only
+fn each_line<R: Read>(reader: R, mut f: impl FnMut(&str)) {
+    let mut buf = Vec::new();
+    let mut r = BufReader::with_capacity(1 << 16, reader);
+    loop {
+        buf.clear();
+        match (&mut r).take(MAX_LINE as u64).read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) if buf.last() != Some(&b'\n') && buf.len() >= MAX_LINE => {
+                let mut skip = Vec::new();
+                let _ = r.read_until(b'\n', &mut skip);
+            }
+            Ok(_) => f(String::from_utf8_lossy(&buf).trim_end()),
+        }
+    }
+}
+
 /// Requests kept in memory for the feed (all sites)
 const RECENT: usize = 20_000;
 /// Sent to a page at once
@@ -100,6 +117,69 @@ struct Req {
 struct Headers {
     #[serde(rename = "User-Agent")]
     ua: Option<Vec<String>>,
+}
+
+/// One access log line, read
+pub struct Parsed {
+    l: Line,
+    pub ip_text: String,
+    pub ip: IpAddr,
+    pub host: String,
+    pub method: String,
+    pub path: String,
+    pub ua: String,
+}
+
+pub fn parse_line(line: &str) -> Option<Parsed> {
+    let mut l = serde_json::from_str::<Line>(line).ok()?;
+    let r = l.request.take()?;
+    let ip_text = r.client_ip.filter(|c| !c.is_empty()).unwrap_or(r.remote_ip);
+    let ip = ip_text.parse::<IpAddr>().ok()?;
+    let mut path = r.uri;
+    if let Some(q) = path.find('?') {
+        path.truncate(q);
+    }
+    Some(Parsed {
+        path: cut(path, 300),
+        host: host_name(&r.host),
+        ua: cut(r.headers.and_then(|h| h.ua).and_then(|v| v.into_iter().next()).unwrap_or_default(), 256),
+        method: cut(r.method, 16),
+        ip_text,
+        ip,
+        l,
+    })
+}
+
+impl Parsed {
+    /// The request, placed with `place` (country code, country, city, lat, lon)
+    pub fn event(self, place: (String, String, String, Option<f64>, Option<f64>)) -> Event {
+        let (cc, country, city, lat, lon) = place;
+        Event {
+            ts: self.l.ts,
+            kind: kind(&self.ip),
+            ip: self.ip_text,
+            host: self.host,
+            method: self.method,
+            path: self.path,
+            status: self.l.status,
+            ms: (self.l.duration * 1000.0 * 10.0).round() / 10.0,
+            size: self.l.size,
+            ua: self.ua,
+            cc,
+            country,
+            city,
+            lat,
+            lon,
+        }
+    }
+}
+
+/// Time of a line without reading it all (`"ts":<seconds>`)
+pub fn line_ts(line: &str) -> Option<f64> {
+    let i = line.find("\"ts\":")? + 5;
+    let rest = line[i..].trim_start();
+    let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-')).unwrap_or(rest.len());
+    rest[..end].parse().ok()
 }
 
 /// local: private networks; tailscale: CGNAT range and Tailscale IPv6; else public
@@ -202,18 +282,7 @@ impl Logs {
     }
 
     fn handle(&self, line: &str, live: bool) {
-        let Ok(l) = serde_json::from_str::<Line>(line) else { return };
-        let Some(r) = l.request else { return };
-        let ip_text = r.client_ip.filter(|c| !c.is_empty()).unwrap_or(r.remote_ip);
-        let Ok(ip) = ip_text.parse::<IpAddr>() else { return };
-        let mut path = r.uri;
-        if let Some(q) = path.find('?') {
-            path.truncate(q);
-        }
-        let path = cut(path, 300);
-        let host = host_name(&r.host);
-        let ua = cut(r.headers.and_then(|h| h.ua).and_then(|v| v.into_iter().next()).unwrap_or_default(), 256);
-        let method = cut(r.method, 16);
+        let Some(Parsed { l, ip_text, ip, host, method, path, ua }) = parse_line(line) else { return };
         let kind = kind(&ip);
 
         let mut agg = self.agg.lock().unwrap();
@@ -332,23 +401,6 @@ impl Logs {
         agg.detail.prune(ip_limit as i64);
     }
 
-    fn read_all<R: Read>(&self, reader: R) {
-        let mut buf = Vec::new();
-        let mut r = BufReader::with_capacity(1 << 16, reader);
-        loop {
-            buf.clear();
-            // A bad byte or an endless line skips that line only
-            match (&mut r).take(MAX_LINE as u64).read_until(b'\n', &mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(_) if buf.last() != Some(&b'\n') && buf.len() >= MAX_LINE => {
-                    let mut skip = Vec::new();
-                    let _ = r.read_until(b'\n', &mut skip);
-                }
-                Ok(_) => self.handle(String::from_utf8_lossy(&buf).trim_end(), false),
-            }
-        }
-    }
-
     /// Reads what the open file holds past `pos`, in bounded chunks
     fn drain(&self, f: &mut File, pos: &mut u64, partial: &mut Vec<u8>, live: bool) {
         if f.seek(SeekFrom::Start(*pos)).is_err() {
@@ -379,12 +431,9 @@ impl Logs {
         }
     }
 
-    /// Rotated files of the last days, oldest first
-    fn backlog(&self) {
+    /// Rotated files last written after `since`, oldest first
+    fn rotated(&self, since: SystemTime) -> Vec<std::path::PathBuf> {
         let stem = self.cfg.log_file.trim_end_matches(".log");
-        let limit = SystemTime::now()
-            .checked_sub(Duration::from_secs(self.cfg.backlog_days.saturating_mul(86400)))
-            .unwrap_or(SystemTime::UNIX_EPOCH);
         let mut files: Vec<(SystemTime, std::path::PathBuf)> = std::fs::read_dir(&self.cfg.log_dir)
             .into_iter()
             .flatten()
@@ -393,17 +442,72 @@ impl Logs {
                 let name = e.file_name().to_string_lossy().to_string();
                 let rotated = name.starts_with(&format!("{stem}-")) && (name.ends_with(".log.gz") || name.ends_with(".log"));
                 let modified = e.metadata().ok()?.modified().ok()?;
-                (rotated && modified >= limit).then(|| (modified, e.path()))
+                (rotated && modified >= since).then(|| (modified, e.path()))
             })
             .collect();
         files.sort();
-        for (_, path) in files {
-            let Ok(f) = File::open(&path) else { continue };
-            if path.extension().map(|e| e == "gz").unwrap_or(false) {
-                self.read_all(GzDecoder::new(f));
-            } else {
-                self.read_all(f);
-            }
+        files.into_iter().map(|(_, p)| p).collect()
+    }
+
+    /// Lines of a log file, gzipped or not
+    fn read_file(path: &std::path::Path, f: impl FnMut(&str)) {
+        let Ok(file) = File::open(path) else { return };
+        if path.extension().map(|e| e == "gz").unwrap_or(false) {
+            each_line(GzDecoder::new(file), f);
+        } else {
+            each_line(file, f);
+        }
+    }
+
+    /// Rotated files of the last days, oldest first
+    fn backlog(&self) {
+        let limit = SystemTime::now()
+            .checked_sub(Duration::from_secs(self.cfg.backlog_days.saturating_mul(86400)))
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        for path in self.rotated(limit) {
+            Self::read_file(&path, |line| self.handle(line, false));
+        }
+    }
+
+    /// Requests of the log files matching a search, newest first: at most
+    /// `limit` of them, with how many matched in all
+    pub fn search(&self, s: &crate::search::Search) -> (Vec<Event>, u64) {
+        let since = SystemTime::UNIX_EPOCH + Duration::from_secs_f64(s.from.max(0.0));
+        let mut files = self.rotated(since);
+        files.push(self.cfg.log_dir.join(&self.cfg.log_file));
+        let mut found = crate::search::Found::new(s.limit);
+        let mut places = HashMap::new();
+        for path in files {
+            Self::read_file(&path, |line| {
+                let Some(ts) = line_ts(line) else { return };
+                if ts < s.from || ts >= s.to || !s.may_match(line) {
+                    return;
+                }
+                let Some(p) = parse_line(line) else { return };
+                if !s.hosts.is_empty() && !s.hosts.contains(&p.host) {
+                    return;
+                }
+                let place = places.entry(p.ip_text.clone()).or_insert_with(|| self.place(&p.ip_text, p.ip)).clone();
+                let ev = p.event(place);
+                if s.matches(&ev) {
+                    found.push(ev);
+                }
+            });
+        }
+        found.finish()
+    }
+
+    /// Where an address is: known to the statistics, else looked up
+    fn place(&self, text: &str, ip: IpAddr) -> (String, String, String, Option<f64>, Option<f64>) {
+        if let Some(s) = self.agg.lock().unwrap().ips.get(text) {
+            return (s.cc.clone(), s.country.clone(), s.city.clone(), s.lat, s.lon);
+        }
+        if kind(&ip) != "public" {
+            return (String::new(), String::new(), String::new(), Some(self.cfg.home.lat), Some(self.cfg.home.lon));
+        }
+        match self.geo.lookup(ip) {
+            Some(p) => (p.cc, p.country, p.city, p.lat, p.lon),
+            None => Default::default(),
         }
     }
 
@@ -490,6 +594,13 @@ mod tests {
         assert_eq!(host_name("a.example.com"), "a.example.com");
         assert_eq!(kind(&"::ffff:192.168.1.5".parse().unwrap()), "local");
         assert_eq!(cut("é".repeat(10), 5), "éé…");
+    }
+
+    #[test]
+    fn times() {
+        assert_eq!(line_ts(r#"{"level":"info","ts":1796657539.42,"x":1}"#), Some(1796657539.42));
+        assert_eq!(line_ts(r#"{"ts": 1.5e9}"#), Some(1.5e9));
+        assert_eq!(line_ts(r#"{"level":"info"}"#), None);
     }
 
     #[test]

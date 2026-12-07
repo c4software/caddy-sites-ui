@@ -21,6 +21,7 @@ mod geo;
 mod health;
 mod history;
 mod logs;
+mod search;
 mod settings;
 mod sites;
 mod stats;
