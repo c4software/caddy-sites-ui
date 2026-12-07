@@ -22,6 +22,10 @@ Tailwind and Leaflet from CDNs). The interface is in French.
   Other files are edited as text.
 - **Safe changes**: every change is checked with `caddy validate`, then applied with
   `caddy reload`. When either fails, the files are put back as they were and the error is shown.
+- **History**: each file changed through the page keeps its last 50 versions (in
+  `.caddy-sites-ui/history/` next to the Caddyfile), including changes found made by hand in between and
+  deletions. Any version can be compared with the current file and restored, with the same checks; a site
+  deleted while disabled comes back disabled.
 - **Settings page**: everything specific to an installation is managed from the page:
   - which snippet the form imports for each option;
   - the access restrictions (allowed IP ranges);
@@ -31,6 +35,7 @@ Tailwind and Leaflet from CDNs). The interface is in French.
   list when it changes and the traffic statistics every minute: the page does not poll. Views:
   - request feed, filterable per site;
   - world map of clients;
+  - live map: the map and the feed together, arcs for the requests the filters keep;
   - animated graph clients → Caddy → sites.
 - **Starts from nothing**: on an empty directory it writes a working `Caddyfile`, a
   `snippets.caddy` with a base snippet (JSON access log, headers) and a “private networks only”

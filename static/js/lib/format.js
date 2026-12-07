@@ -73,3 +73,5 @@ export function where(ev, short) {
   if (short) return `${flag(ev.cc)} ${ev.city || ev.country || ev.cc || ''}`;
   return `${flag(ev.cc)} ${ev.city ? ev.city + ', ' : ''}${ev.country || ev.cc || '?'}`;
 }
+
+export const dateTime = (ts) => new Date(ts * 1000).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });

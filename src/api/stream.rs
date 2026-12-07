@@ -15,10 +15,10 @@ use std::time::Duration;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::{Stream, StreamExt};
 
-
 pub fn info_value(app: &App) -> Value {
     json!({
         "base_domain": app.cfg.base_domain,
+        "sites_subdir": app.cfg.sites_subdir,
         "home": app.cfg.home,
         "snippets": app.snippets(),
         "geo": app.geo.ready(),

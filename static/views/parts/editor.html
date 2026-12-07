@@ -3,7 +3,8 @@
     <div class="mx-auto w-full max-w-5xl rounded-xl border border-neutral-800 bg-neutral-900 shadow-2xl">
       <div class="flex items-center gap-3 px-6 py-4 border-b border-neutral-800">
         <h2 class="text-lg font-semibold truncate" x-text="ed.site ? 'Modifier ' + (ed.site.hosts[0] || ed.site.name) : 'Nouveau site'"></h2>
-        <div class="ml-auto flex rounded-md border border-neutral-700 overflow-hidden text-xs">
+        <button x-show="ed.site" @click="openHistory(siteKey(ed.site), ed.site.hosts[0] || ed.site.name)" class="ml-auto btn text-xs text-neutral-300">Historique</button>
+        <div class="flex rounded-md border border-neutral-700 overflow-hidden text-xs" :class="!ed.site && 'ml-auto'">
           <button @click="editorMode('form')" class="px-3 py-1.5" :class="ed.mode === 'form' ? 'bg-neutral-200 text-neutral-900' : 'text-neutral-400 hover:bg-neutral-800'">Formulaire</button>
           <button @click="editorMode('text')" class="px-3 py-1.5" :class="ed.mode === 'text' ? 'bg-neutral-200 text-neutral-900' : 'text-neutral-400 hover:bg-neutral-800'">Texte (Caddyfile)</button>
         </div>

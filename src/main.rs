@@ -15,6 +15,7 @@ mod bootstrap;
 mod caddy;
 mod config;
 mod geo;
+mod history;
 mod logs;
 mod settings;
 mod sites;

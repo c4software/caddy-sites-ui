@@ -1,0 +1,76 @@
+//! Versions of the configuration files: list, difference with the current
+//! file, restoration (applied like any change: validated, reloaded or put back).
+
+use super::Shared;
+use crate::app::{bad, ok, ApiResult};
+use crate::caddy::Op;
+use crate::history::{self, Version};
+use axum::extract::{Query, State};
+use axum::Json;
+use serde::Deserialize;
+use serde_json::json;
+
+#[derive(Deserialize)]
+pub struct FileQuery {
+    file: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct VersionQuery {
+    file: String,
+    id: u64,
+}
+
+fn summary(v: &Version) -> serde_json::Value {
+    json!({
+        "id": v.id,
+        "source": v.source,
+        "deleted": v.content.is_none(),
+        "off": v.off,
+        "lines": v.content.as_deref().map(|c| c.lines().count()).unwrap_or(0),
+    })
+}
+
+/// Files with versions, or the versions of one file (newest first)
+pub async fn list(State(app): Shared, Query(q): Query<FileQuery>) -> ApiResult {
+    let h = &app.caddy.history;
+    let Some(file) = q.file else {
+        let files: Vec<_> = h.files().into_iter().map(|(file, last, count)| json!({ "file": file, "last": last, "count": count })).collect();
+        return Ok(Json(json!({ "files": files })));
+    };
+    if !history::valid_key(&file) {
+        return Err(bad("Fichier invalide"));
+    }
+    let versions: Vec<_> = h.list(&file).iter().rev().map(summary).collect();
+    Ok(Json(json!({ "file": file, "exists": h.current(&file).is_some(), "versions": versions })))
+}
+
+/// A version, and what restoring it would change in the current file
+pub async fn version(State(app): Shared, Query(q): Query<VersionQuery>) -> ApiResult {
+    let h = &app.caddy.history;
+    let v = h.get(&q.file, q.id).ok_or_else(|| bad("Version introuvable"))?;
+    let current = h.current(&q.file).map(|(_, t)| t);
+    let diff = history::diff(current.as_deref().unwrap_or(""), v.content.as_deref().unwrap_or(""), "actuel", "version");
+    Ok(Json(json!({ "version": summary(&v), "content": v.content, "current": current.is_some(), "diff": diff })))
+}
+
+/// Puts a version back: the file as it was, or deleted if it was
+pub async fn restore(State(app): Shared, Json(q): Json<VersionQuery>) -> ApiResult {
+    let h = &app.caddy.history;
+    let v = h.get(&q.file, q.id).ok_or_else(|| bad("Version introuvable"))?;
+    let current = h.current(&q.file);
+    let op = match (v.content, current) {
+        // Same path as now (a disabled site stays disabled)
+        (Some(text), Some((path, _))) => Op::Write(path, text),
+        (Some(text), None) => {
+            let mut paths = h.paths(&q.file);
+            // A site deleted while disabled comes back disabled
+            let path = if v.off && paths.len() > 1 { paths.remove(1) } else { paths.remove(0) };
+            Op::Write(path, text)
+        }
+        (None, Some((path, _))) => Op::Delete(path),
+        (None, None) => return Err(bad("Le fichier n'existe déjà plus")),
+    };
+    app.caddy.apply(vec![op]).await?;
+    ok()
+}

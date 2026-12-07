@@ -2,7 +2,7 @@
 // confirmation dialog and display helpers.
 
 import { api } from '../lib/api.js';
-import { CLASSES, blocked, clock, hostKey, num, size, statusClass, where } from '../lib/format.js';
+import { CLASSES, blocked, clock, dateTime, hostKey, num, size, statusClass, where } from '../lib/format.js';
 import { MAX_EVENTS, live, nextId } from '../lib/live.js';
 import { geomap } from '../views/geomap.js';
 import { graph } from '../views/graph.js';
@@ -179,6 +179,7 @@ export const core = () => ({
 
   num,
   clock,
+  dateTime,
   size,
   where,
   cls(ev) { return CLASSES[statusClass(ev.status)]; },

@@ -8,6 +8,7 @@ import { compose, includeDirective, mountDirective, preload } from './lib/alpine
 import { core } from './state/core.js';
 import { editor } from './state/editor.js';
 import { feed } from './state/feed.js';
+import { history } from './state/history.js';
 import { settings } from './state/settings.js';
 import { sites } from './state/sites.js';
 import { visual } from './state/visual.js';
@@ -15,11 +16,11 @@ import { geomap } from './views/geomap.js';
 import { graph } from './views/graph.js';
 
 // Parts of every page and of list rows: fetched at once, before Alpine starts
-preload(['sidebar', 'editor', 'confirm', 'toasts', 'site-traffic', 'site-actions', 'feed-filters', 'map-legend'].map((p) => `/views/parts/${p}.html`));
+preload(['sidebar', 'editor', 'confirm', 'toasts', 'site-traffic', 'site-actions', 'feed-filters', 'map-legend', 'history'].map((p) => `/views/parts/${p}.html`));
 
 document.addEventListener('alpine:init', () => {
   const Alpine = window.Alpine;
   includeDirective(Alpine);
   mountDirective(Alpine, { map: geomap, graph });
-  Alpine.data('ui', () => compose(core(), sites(), feed(), visual(), editor(), settings()));
+  Alpine.data('ui', () => compose(core(), sites(), feed(), visual(), editor(), history(), settings()));
 });
