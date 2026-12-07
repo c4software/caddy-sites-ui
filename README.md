@@ -5,6 +5,8 @@ lighter: each site is a plain Caddyfile that stays readable and editable by hand
 watches the traffic live. Single Rust binary, page embedded in it (Alpine.js with Pinecone Router,
 Tailwind and Leaflet from CDNs). The interface is in French.
 
+![Tour: dashboard, Ctrl+K, a site's page with its live requests, its feed and live map](docs/tour.gif)
+
 ![Sites](docs/sites.png)
 
 - **Sites**: list or grid, with a search box and filters, access, protections and 24 h traffic
