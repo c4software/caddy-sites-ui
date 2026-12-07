@@ -9,6 +9,7 @@ import { graph } from '../views/graph.js';
 
 /** Menu entries: view id, path, label, icon */
 export const NAV = [
+  { id: 'tableau', path: '/', label: 'Tableau de bord', icon: 'M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z' },
   { id: 'sites', path: '/sites', label: 'Sites', icon: 'M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01' },
   { id: 'flux', path: '/flux', label: 'Flux des requêtes', icon: 'M4 6h16M4 12h16M4 18h10' },
   { id: 'carte', path: '/carte', label: 'Carte et trafic', group: ['direct', 'visu'], icon: 'M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14' },
@@ -139,6 +140,7 @@ export const core = () => ({
     on('blocks', (d) => (this.bl = d));
     on('health', (d) => (this.health = d));
     on('stats', (d) => {
+      if (this.view === 'tableau') this.loadDash();
       Object.assign(this.info, d.info);
       this.stats = d.stats;
       live.counts = new Map();

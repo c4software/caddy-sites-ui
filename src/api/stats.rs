@@ -17,7 +17,7 @@ pub struct Period {
 }
 
 /// Host of a site address, as requests name it
-fn host_of(address: &str) -> String {
+pub(super) fn host_of(address: &str) -> String {
     logs::host_name(address.trim_start_matches("https://").trim_start_matches("http://"))
 }
 

@@ -14,6 +14,7 @@ import { settings } from './state/settings.js';
 import { sites } from './state/sites.js';
 import { stats } from './state/stats.js';
 import { blocks } from './state/blocks.js';
+import { dashboard } from './state/dashboard.js';
 import { visual } from './state/visual.js';
 import { geomap } from './views/geomap.js';
 import { graph } from './views/graph.js';
@@ -25,5 +26,5 @@ document.addEventListener('alpine:init', () => {
   const Alpine = window.Alpine;
   includeDirective(Alpine);
   mountDirective(Alpine, { map: geomap, graph });
-  Alpine.data('ui', () => compose(core(), sites(), feed(), visual(), editor(), history(), certs(), stats(), blocks(), settings()));
+  Alpine.data('ui', () => compose(core(), sites(), feed(), visual(), editor(), history(), certs(), stats(), blocks(), dashboard(), settings()));
 });

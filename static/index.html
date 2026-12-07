@@ -25,7 +25,7 @@
 </div>
 
 <!-- Routes: path → view (views/*.html) -->
-<template x-route="/" x-handler="[() => $router.navigate('/sites')]"></template>
+<template x-route="/" x-handler="[() => dashEnter()]" x-template.target.app="/views/dashboard.html"></template>
 <template x-route="/sites" x-template.target.app="/views/sites.html"></template>
 <template x-route="/flux/:site?" x-handler="[(ctx) => feedRoute(ctx)]" x-template.target.app="/views/feed.html"></template>
 <template x-route="/carte" x-template.target.app="/views/map.html"></template>
@@ -35,7 +35,7 @@
 <template x-route="/blocages" x-handler="[() => blocksEnter()]" x-template.target.app="/views/blocks.html"></template>
 <template x-route="/certificats" x-handler="[() => certsEnter()]" x-template.target.app="/views/certs.html"></template>
 <template x-route="/reglages" x-handler="[() => settingsEnter()]" x-template.target.app="/views/settings.html"></template>
-<template x-route="notfound" x-handler="[() => $router.navigate('/sites')]"></template>
+<template x-route="notfound" x-handler="[() => $router.navigate('/')]"></template>
 
 <!-- Dialogs and notifications, above every view -->
 <div x-include="/views/parts/editor.html"></div>

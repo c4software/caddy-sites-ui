@@ -43,6 +43,9 @@ Tailwind and Leaflet from CDNs). The interface is in French.
 - **Live traffic**: the JSON access log is followed (rotated `.gz` files are read at startup) and pushed to the
   page in real time over a single Server-Sent Events stream (`/api/events`), which also carries the site
   list when it changes and the traffic statistics every minute: the page does not poll. Views:
+  - dashboard, the home page: requests, refused, server errors, response time and volume over a day or
+    the days kept, with their trend and hourly bars; targets that do not answer, certificates, blocks,
+    countries; sites by traffic;
   - request feed, filterable per site, live or over a period (1 h to the days kept, or dates typed)
     read from the log files, rotated ones included, with the same filters;
   - traffic, one page with three tabs: clients on the world map; live, the map and the feed together
