@@ -43,6 +43,9 @@ Tailwind and Leaflet from CDNs). The interface is in French.
   - request feed, filterable per site;
   - world map of clients;
   - live map: the map and the feed together, arcs for the requests the filters keep;
+  - statistics of a site over a day or the history kept: requests per hour by response class, refused and
+    server errors, response time percentiles, volume, most requested paths, clients and countries (enough to
+    do without a separate log analyser such as GoAccess);
   - animated graph clients → Caddy → sites.
 - **Starts from nothing**: on an empty directory it writes a working `Caddyfile`, a
   `snippets.caddy` with a base snippet (JSON access log, headers) and a “private networks only”

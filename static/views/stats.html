@@ -1,0 +1,118 @@
+<section class="flex flex-col flex-1 min-h-0">
+  <header class="h-14 shrink-0 px-6 flex items-center gap-3 border-b border-neutral-800">
+    <a href="/sites" class="text-neutral-500 hover:text-white" title="Retour aux sites">←</a>
+    <h1 class="text-lg font-semibold truncate" x-text="'Statistiques · ' + shortHost(stSite?.hosts[0] || stName)"></h1>
+    <span class="text-sm text-neutral-500 truncate" x-show="st && st.hosts.length > 1" x-text="st?.hosts.join(', ')"></span>
+    <div class="ml-auto flex items-center gap-2">
+      <div class="flex rounded-md border border-neutral-700 overflow-hidden text-xs">
+        <template x-for="[l, h] in stPeriods" :key="h">
+          <button @click="statsPeriod(h)" class="px-3 py-1.5" :class="stHours === h ? 'bg-neutral-200 text-neutral-900' : 'text-neutral-400 hover:bg-neutral-800'" x-text="l"></button>
+        </template>
+      </div>
+      <button x-show="stSite" @click="openLogs(stSite)" class="btn text-neutral-300">Requêtes</button>
+      <button x-show="stSite" @click="openLogs(stSite, '/direct')" class="btn text-neutral-300">Carte en direct</button>
+    </div>
+  </header>
+
+  <div class="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-6" x-show="st">
+    <!-- Key figures -->
+    <div class="grid gap-3 grid-cols-2 lg:grid-cols-5">
+      <div class="rounded-lg border border-neutral-800 bg-neutral-900/40 px-4 py-3">
+        <div class="text-xs text-neutral-500">Requêtes</div>
+        <div class="mt-1 text-2xl font-semibold" x-text="num(st?.total)"></div>
+      </div>
+      <div class="rounded-lg border border-neutral-800 bg-neutral-900/40 px-4 py-3">
+        <div class="text-xs text-neutral-500">Refusées par Caddy</div>
+        <div class="mt-1 text-2xl font-semibold" x-text="num(st?.by_class[3])"></div>
+        <div class="text-xs text-neutral-500" x-text="pct(st?.by_class[3] || 0) + ' · accès, protection, débit'"></div>
+      </div>
+      <div class="rounded-lg border border-neutral-800 bg-neutral-900/40 px-4 py-3">
+        <div class="text-xs text-neutral-500">Erreurs serveur (5xx)</div>
+        <div class="mt-1 text-2xl font-semibold" :class="st?.by_class[4] && 'text-rose-300'" x-text="num(st?.by_class[4])"></div>
+        <div class="text-xs text-neutral-500" x-text="pct(st?.by_class[4] || 0)"></div>
+      </div>
+      <div class="rounded-lg border border-neutral-800 bg-neutral-900/40 px-4 py-3">
+        <div class="text-xs text-neutral-500">Temps de réponse</div>
+        <div class="mt-1 text-2xl font-semibold" x-text="msText(st?.p50)"></div>
+        <div class="text-xs text-neutral-500" x-text="'médiane · 90 % ' + msText(st?.p90) + ' · 99 % ' + msText(st?.p99)"></div>
+      </div>
+      <div class="rounded-lg border border-neutral-800 bg-neutral-900/40 px-4 py-3">
+        <div class="text-xs text-neutral-500">Volume envoyé</div>
+        <div class="mt-1 text-2xl font-semibold" x-text="bytes(st?.bytes || 0)"></div>
+      </div>
+    </div>
+
+    <!-- Requests per hour, by class -->
+    <div class="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4">
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+        <span class="text-sm font-medium text-neutral-200">Requêtes par heure</span>
+        <template x-for="(c, i) in STAT_CLASSES" :key="c.key">
+          <span class="flex items-center gap-1.5 text-neutral-300"><i class="inline-block w-2.5 h-2.5 rounded-sm" :style="{ background: c.color }"></i><span x-text="c.label"></span> <span class="text-neutral-500" x-text="num(st?.by_class[i])"></span></span>
+        </template>
+      </div>
+      <div class="mt-3 relative" data-plot @mouseleave="stTip = null">
+        <div class="absolute inset-x-0 top-0 border-t border-dashed border-neutral-800"></div>
+        <div class="absolute -top-2 right-0 text-[10px] text-neutral-500 bg-neutral-900 pl-1" x-text="num(stMax)"></div>
+        <div class="h-48 flex items-end gap-[2px] border-b border-neutral-700">
+          <template x-for="(p, i) in st?.series || []" :key="p.t">
+            <div class="flex-1 h-full flex flex-col justify-end cursor-default hover:bg-neutral-800/40 rounded-t" @mouseenter="showTip(p, $event)">
+              <div class="flex flex-col-reverse gap-[2px] rounded-t overflow-hidden">
+                <template x-for="(c, k) in STAT_CLASSES" :key="c.key">
+                  <div x-show="segHeight(p.classes[k]) * 1.92 >= 1" :style="{ height: 'calc(' + segHeight(p.classes[k]) * 0.01 + ' * 12rem)', background: c.color }"></div>
+                </template>
+              </div>
+            </div>
+          </template>
+        </div>
+        <div class="flex gap-[2px] mt-1 text-[10px] text-neutral-500 h-4">
+          <template x-for="(p, i) in st?.series || []" :key="p.t"><div class="flex-1 relative"><span class="absolute left-0 whitespace-nowrap" x-text="axisLabel(p, i)"></span></div></template>
+        </div>
+        <div x-show="stTip" class="absolute top-2 z-20 w-56 -translate-x-1/2 pointer-events-none rounded-md border border-neutral-700 bg-neutral-950/95 px-3 py-2 text-xs shadow-xl" :style="stTip && { left: stTip.x + 'px' }">
+          <div class="font-medium text-neutral-100" x-text="stTip?.title"></div>
+          <div class="text-neutral-400" x-text="num(stTip?.total) + ' requêtes'"></div>
+          <template x-for="[c, n] in stTip?.rows || []" :key="c.key">
+            <div class="flex items-center gap-2 mt-0.5"><i class="inline-block w-2 h-2 rounded-sm" :style="{ background: c.color }"></i><span class="text-neutral-300" x-text="c.label"></span><span class="ml-auto text-neutral-200" x-text="num(n)"></span></div>
+          </template>
+        </div>
+      </div>
+    </div>
+
+    <!-- Most requested -->
+    <div class="grid gap-4 xl:grid-cols-3">
+      <div class="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4 min-w-0">
+        <div class="text-sm font-medium text-neutral-200 mb-2">Chemins les plus demandés</div>
+        <template x-for="(p, i) in st?.paths || []" :key="i">
+          <div class="relative py-1 text-xs">
+            <div class="absolute inset-y-0.5 left-0 rounded-sm bg-emerald-500/10" :style="{ width: share(p.count, st.paths.filter((x) => x.path)) }" x-show="p.path"></div>
+            <div class="relative flex gap-3"><span class="font-mono truncate" :class="p.path ? 'text-neutral-200' : 'text-neutral-500'" :title="p.path" x-text="p.path || 'autres chemins'"></span><span class="ml-auto text-neutral-400" x-text="num(p.count)"></span></div>
+          </div>
+        </template>
+        <p x-show="!st?.paths.length" class="text-xs text-neutral-500">Aucune requête sur la période</p>
+      </div>
+      <div class="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4 min-w-0">
+        <div class="text-sm font-medium text-neutral-200 mb-2">Clients</div>
+        <template x-for="(c, i) in st?.ips || []" :key="i">
+          <div class="relative py-1 text-xs">
+            <div class="absolute inset-y-0.5 left-0 rounded-sm bg-sky-500/10" :style="{ width: share(c.count, st.ips.filter((x) => x.ip)) }" x-show="c.ip"></div>
+            <div class="relative flex gap-3">
+              <button x-show="c.ip" @click="showIp(c.ip)" class="font-mono text-neutral-200 hover:text-emerald-400" title="Voir ses requêtes" x-text="c.ip"></button>
+              <span x-show="!c.ip" class="text-neutral-500">autres clients</span>
+              <span class="text-neutral-500 truncate" x-text="c.ip ? where({ kind: c.kind || 'public', cc: c.cc, city: c.city, country: c.country }, true) : ''"></span>
+              <span class="ml-auto text-neutral-400" x-text="num(c.count)"></span>
+            </div>
+          </div>
+        </template>
+      </div>
+      <div class="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4 min-w-0">
+        <div class="text-sm font-medium text-neutral-200 mb-2">Pays et réseaux</div>
+        <template x-for="(c, i) in st?.countries || []" :key="i">
+          <div class="relative py-1 text-xs">
+            <div class="absolute inset-y-0.5 left-0 rounded-sm bg-violet-500/10" :style="{ width: share(c.count, st.countries.filter((x) => x.cc)) }" x-show="c.cc"></div>
+            <div class="relative flex gap-3"><span class="text-neutral-200 truncate" x-text="countryName(c)"></span><span class="ml-auto text-neutral-400" x-text="num(c.count) + ' · ' + pct(c.count)"></span></div>
+          </div>
+        </template>
+      </div>
+    </div>
+    <p class="text-[11px] text-neutral-600">Chiffres tirés du journal d'accès, sur les jours d'historique gardés. Les listes gardent les 40 premières entrées de chaque heure ; le reste est compté dans « autres ».</p>
+  </div>
+</section>

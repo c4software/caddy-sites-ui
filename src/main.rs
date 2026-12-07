@@ -21,6 +21,7 @@ mod history;
 mod logs;
 mod settings;
 mod sites;
+mod stats;
 mod web;
 
 use std::sync::Arc;

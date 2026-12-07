@@ -179,6 +179,8 @@ pub struct Agg {
     pub ips: HashMap<String, IpStat>,
     pub recent: VecDeque<Event>,
     pub hosts: HashMap<String, BTreeMap<i64, Bucket>>,
+    /// Per site and per hour, over the days of history kept
+    pub detail: crate::stats::Detail,
 }
 
 pub struct Logs {
@@ -276,6 +278,11 @@ impl Logs {
                 _ => {}
             }
         }
+        if l.ts > now() - self.cfg.backlog_days as f64 * 86400.0 {
+            let country = if kind == "public" { ev.cc.as_str() } else { kind };
+            let r = crate::stats::Request { ts: l.ts, status: l.status, ms: ev.ms, bytes: l.size, path: &ev.path, ip: &ev.ip, country };
+            agg.detail.add(&ev.host, &r);
+        }
         if agg.recent.len() >= RECENT {
             agg.recent.pop_front();
         }
@@ -322,6 +329,7 @@ impl Logs {
             *m = m.split_off(&minute_limit);
         }
         agg.hosts.retain(|_, m| !m.is_empty());
+        agg.detail.prune(ip_limit as i64);
     }
 
     fn read_all<R: Read>(&self, reader: R) {

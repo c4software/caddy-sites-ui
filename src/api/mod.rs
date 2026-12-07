@@ -4,6 +4,7 @@ mod certs;
 mod history;
 mod settings;
 mod sites;
+mod stats;
 pub mod stream;
 mod traffic;
 
@@ -81,6 +82,7 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
         .route("/api/history", get(history::list))
         .route("/api/history/version", get(history::version))
         .route("/api/history/restore", post(history::restore))
+        .route("/api/stats/{name}", get(stats::site))
         .route("/api/ips", get(traffic::ips))
         .route("/api/recent", get(traffic::recent))
         .layer(middleware::from_fn_with_state(app, guard))
