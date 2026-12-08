@@ -312,9 +312,14 @@ impl Auth {
 
 /// Whether the request carries `Authorization: Bearer <token>` (constant time)
 pub fn bearer_is(headers: &HeaderMap, token: &str) -> bool {
+    !token.is_empty() && bearer_matches(headers, &Sha256::digest(token.as_bytes()).into())
+}
+
+/// The bearer token given, compared by its SHA-256
+pub fn bearer_matches(headers: &HeaderMap, digest: &[u8; 32]) -> bool {
     use subtle::ConstantTimeEq;
-    let given = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
-    !token.is_empty() && bool::from(Sha256::digest(given.trim().as_bytes()).ct_eq(&Sha256::digest(token.as_bytes())))
+    let given = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("").trim();
+    !given.is_empty() && bool::from(Sha256::digest(given.as_bytes()).ct_eq(digest))
 }
 
 /// Paths open without a session

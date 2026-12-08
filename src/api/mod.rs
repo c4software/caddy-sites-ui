@@ -4,6 +4,7 @@ mod blocks;
 mod certs;
 mod containers;
 mod history;
+mod mcp;
 mod overview;
 mod settings;
 mod sites;
@@ -101,6 +102,8 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
         .route("/api/settings", get(settings::get).put(settings::put_roles))
         .route("/api/access/{name}", put(settings::put_access).delete(settings::delete_access))
         .route("/api/snippets/{name}", put(settings::put_snippet).delete(settings::delete_snippet))
+        .route("/api/mcp", get(mcp::get).put(mcp::put_mode).delete(mcp::forget))
+        .route("/api/mcp/token", post(mcp::new_token).delete(mcp::turn_off))
         .route("/api/certs", get(certs::list))
         .route("/api/history", get(history::list))
         .route("/api/history/version", get(history::version))
@@ -135,7 +138,7 @@ mod tests {
         let logs = Arc::new(crate::logs::Logs::new(cfg.clone(), geo.clone()));
         let auth = crate::auth::Auth::new(&cfg).unwrap();
         let app = Arc::new(App::new(cfg, logs, geo, auth));
-        (dir, router(app.clone()).with_state(app))
+        (dir, router(app.clone()).route("/mcp", axum::routing::any(crate::mcp::handle)).with_state(app))
     }
 
     async fn send(r: &Router, method: &str, path: &str, headers: &[(&str, &str)]) -> StatusCode {
@@ -159,6 +162,41 @@ mod tests {
         let ours = ("x-requested-by", "caddy-sites-ui");
         assert_eq!(send(&r, "POST", "/api/reload", &[ours, ("sec-fetch-site", "same-site")]).await, StatusCode::FORBIDDEN);
         assert_eq!(send(&r, "POST", "/api/reload", &[ours]).await, StatusCode::OK);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn mcp_settings() {
+        let (dir, r) = app("mcpset");
+        let ours = ("x-requested-by", "caddy-sites-ui");
+        let call = |method: &str, path: &str, body: &str, agent: bool| {
+            let mut req = HttpRequest::builder().method(method).uri(path).header("content-type", "application/json").header(ours.0, ours.1).body(Body::from(body.to_string())).unwrap();
+            if agent {
+                req.extensions_mut().insert(crate::mcp::FromMcp);
+            }
+            let r = r.clone();
+            async move {
+                let res = r.oneshot(req).await.unwrap();
+                let status = res.status();
+                let b = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+                (status, serde_json::from_slice::<serde_json::Value>(&b).unwrap_or_default())
+            }
+        };
+        // Off until a token is made; the token works on /mcp
+        assert_eq!(send(&r, "POST", "/mcp", &[]).await, StatusCode::NOT_FOUND);
+        let (s, v) = call("POST", "/api/mcp/token", "", false).await;
+        assert_eq!(s, StatusCode::OK);
+        let token = v["token"].as_str().unwrap().to_string();
+        assert!(token.len() >= 40);
+        assert_eq!(send(&r, "POST", "/mcp", &[("authorization", "Bearer nope")]).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(send(&r, "POST", "/mcp", &[("authorization", &format!("Bearer {token}"))]).await, StatusCode::BAD_REQUEST);
+        // An agent cannot change its own rights
+        assert_eq!(call("PUT", "/api/mcp", r#"{"write":"raw"}"#, true).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call("PUT", "/api/mcp", r#"{"write":"raw"}"#, false).await.0, StatusCode::OK);
+        let (_, v) = call("GET", "/api/mcp", "", false).await;
+        assert_eq!((v["on"].as_bool(), v["write"].as_str(), v["from_page"].as_bool()), (Some(true), Some("raw"), Some(true)));
+        assert_eq!(call("DELETE", "/api/mcp/token", "", false).await.0, StatusCode::OK);
+        assert_eq!(send(&r, "POST", "/mcp", &[("authorization", &format!("Bearer {token}"))]).await, StatusCode::NOT_FOUND);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

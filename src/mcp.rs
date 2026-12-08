@@ -1,11 +1,12 @@
 //! MCP server (Model Context Protocol, Streamable HTTP) at /mcp, for an
 //! agent: JSON-RPC over POST, one answer in JSON per request, no stream.
-//! Off without MCP_TOKEN; every call carries `Authorization: Bearer <token>`.
+//! Off without a token (set on the settings page, or MCP_TOKEN); every call
+//! carries `Authorization: Bearer <token>`.
 //!
 //! Each tool is a request to this server's own API, so that it goes
 //! through the same checks: a change is validated by Caddy and put back
 //! if refused, one at a time. Tools that change something exist only with
-//! MCP_WRITE=on.
+//! MCP_WRITE=on (or the same choice on the settings page).
 
 use crate::app::App;
 use axum::body::Body;
@@ -14,8 +15,108 @@ use axum::http::{header, Method, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Value};
+use crate::sync::ReadWrite;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::path::Path;
 use std::sync::Arc;
 use tower::ServiceExt;
+
+/// Who may call /mcp and what it may change: as set on the settings page
+/// (mcp.json in STATE_DIR) once it was set there, else MCP_TOKEN and MCP_WRITE
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Access {
+    /// SHA-256 of the token (the token itself is not kept); none: /mcp is off
+    pub token: Option<[u8; 32]>,
+    pub write: bool,
+    pub raw: bool,
+    /// Set on the settings page, not by the environment
+    pub from_page: bool,
+    /// Last change on the settings page (Unix seconds)
+    pub changed: u64,
+}
+
+const ACCESS_FILE: &str = "mcp.json";
+
+#[derive(Serialize, Deserialize)]
+struct Stored {
+    token_sha256: Option<String>,
+    write: String,
+    changed: u64,
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn unhex(s: &str) -> Option<[u8; 32]> {
+    let mut out = [0u8; 32];
+    if s.len() != 64 || !s.is_ascii() {
+        return None;
+    }
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+pub fn digest(token: &str) -> [u8; 32] {
+    Sha256::digest(token.as_bytes()).into()
+}
+
+impl Access {
+    pub fn from_env(cfg: &crate::config::McpConfig) -> Access {
+        Access { token: cfg.token.as_deref().map(digest), write: cfg.write, raw: cfg.raw, from_page: false, changed: 0 }
+    }
+
+    /// The page's choice when there is one; a file that cannot be read turns MCP off
+    pub fn load(dir: &Path, env: &crate::config::McpConfig) -> Access {
+        let path = dir.join(ACCESS_FILE);
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return Access::from_env(env);
+        };
+        let off = Access { from_page: true, ..Access::default() };
+        let Ok(s) = serde_json::from_str::<Stored>(&text) else {
+            eprintln!("mcp: {} unreadable: MCP off", path.display());
+            return off;
+        };
+        let token = match s.token_sha256.as_deref().map(unhex) {
+            Some(None) => {
+                eprintln!("mcp: {} unreadable: MCP off", path.display());
+                return off;
+            }
+            Some(t) => t,
+            None => None,
+        };
+        Access { token, write: matches!(s.write.as_str(), "on" | "raw"), raw: s.write == "raw", from_page: true, changed: s.changed }
+    }
+
+    pub fn save(&self, dir: &Path) -> std::io::Result<()> {
+        let s = Stored { token_sha256: self.token.as_ref().map(|t| hex(t)), write: self.mode().into(), changed: self.changed };
+        crate::auth::session::write_private(&dir.join(ACCESS_FILE), &serde_json::to_string_pretty(&s).unwrap_or_default())
+    }
+
+    /// Back to the environment's choice
+    pub fn forget(dir: &Path) -> std::io::Result<()> {
+        match std::fs::remove_file(dir.join(ACCESS_FILE)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    /// off: reading only, on: changes with the form's fields, raw: Caddyfile text too
+    pub fn mode(&self) -> &'static str {
+        match (self.write, self.raw) {
+            (false, _) => "off",
+            (true, false) => "on",
+            (true, true) => "raw",
+        }
+    }
+}
+
+/// Marks a request made by an MCP tool: it may not change the MCP settings
+#[derive(Clone)]
+pub struct FromMcp;
 
 /// Protocol versions understood, newest first
 const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -40,7 +141,8 @@ fn untrusted(v: Value) -> Value {
 const MAX_MESSAGE: usize = 1 << 20;
 
 pub async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response {
-    let Some(token) = app.cfg.mcp.token.as_deref() else {
+    let access = app.mcp.reading().clone();
+    let Some(token) = access.token else {
         return StatusCode::NOT_FOUND.into_response();
     };
     // Checked before the body is read: nothing is read for a caller without the token
@@ -53,7 +155,7 @@ pub async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response
             return StatusCode::FORBIDDEN.into_response();
         }
     }
-    if !crate::auth::bearer_is(headers, token) {
+    if !crate::auth::bearer_matches(headers, &token) {
         return (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Bearer")]).into_response();
     }
     if req.method() != Method::POST {
@@ -103,7 +205,7 @@ pub async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response
             }))
         }
         "ping" => ok(id, json!({})),
-        "tools/list" => ok(id, json!({ "tools": tools(app.cfg.mcp.write, app.cfg.mcp.raw) })),
+        "tools/list" => ok(id, json!({ "tools": tools(access.write, access.raw) })),
         "tools/call" => {
             let tool = params["name"].as_str().unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
@@ -253,10 +355,10 @@ async fn call(app: &Arc<App>, tool: &str, args: &Value) -> Result<Value, Fail> {
     let hours = args.get("hours").and_then(Value::as_u64).unwrap_or(24).max(1);
     let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(50).clamp(1, MAX_EVENTS) as usize;
     let host = arg_str(args, "host").unwrap_or("");
-    let write = app.cfg.mcp.write;
+    let write = app.mcp.reading().write;
     let changes = ["create_site", "update_site", "set_site_enabled", "delete_site", "block_ip", "unblock_ip"];
     if changes.contains(&tool) && !write {
-        return Err(Fail::Params(format!("outil inconnu : {tool} (modifications fermées, MCP_WRITE=on)")));
+        return Err(Fail::Params(format!("outil inconnu : {tool} (modifications fermées : à ouvrir dans les réglages, ou MCP_WRITE=on)")));
     }
     if changes.contains(&tool) {
         eprintln!("mcp: {tool} {}", crate::app::loggable(args.get("name").or(args.get("ip")).and_then(Value::as_str).unwrap_or("")));
@@ -329,8 +431,8 @@ async fn call(app: &Arc<App>, tool: &str, args: &Value) -> Result<Value, Fail> {
 fn site_body(app: &App, args: &Value) -> Result<Value, Fail> {
     match (args.get("spec").filter(|s| s.is_object()), arg_str(args, "content")) {
         (Some(spec), _) => Ok(json!({ "spec": spec })),
-        (None, Some(text)) if app.cfg.mcp.raw => Ok(json!({ "raw": text })),
-        (None, Some(_)) => Err(Fail::Params("texte Caddyfile refusé (MCP_WRITE=raw pour l'autoriser) : donnez spec".into())),
+        (None, Some(text)) if app.mcp.reading().raw => Ok(json!({ "raw": text })),
+        (None, Some(_)) => Err(Fail::Params("texte Caddyfile refusé (à autoriser dans les réglages, ou MCP_WRITE=raw) : donnez spec".into())),
         (None, None) => Err(Fail::Params("argument spec attendu".into())),
     }
 }
@@ -357,6 +459,7 @@ async fn api(app: &Arc<App>, method: Method, uri: &str, body: Option<Value>) -> 
         .map_err(|e| Fail::Tool(e.to_string()))?;
     // Named in the server's log as the author of a change
     req.extensions_mut().insert(crate::auth::User::named("mcp"));
+    req.extensions_mut().insert(FromMcp);
     let router = crate::api::router(app.clone()).with_state(app.clone());
     let res = match router.oneshot(req).await {
         Ok(r) => r,
@@ -377,6 +480,27 @@ async fn api(app: &Arc<App>, method: Method, uri: &str, body: Option<Value>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn access_file() {
+        let dir = std::env::temp_dir().join(format!("csu-mcp-{}", std::process::id()));
+        let env = crate::config::McpConfig { token: Some("e".repeat(40)), write: false, raw: false };
+        // No file: the environment
+        let a = Access::load(&dir, &env);
+        assert_eq!((a.token, a.from_page), (Some(digest(&"e".repeat(40))), false));
+        // Saved on the page: kept, the token by its digest only
+        let page = Access { token: Some(digest("t")), write: true, raw: true, from_page: true, changed: 7 };
+        page.save(&dir).unwrap();
+        let text = std::fs::read_to_string(dir.join(ACCESS_FILE)).unwrap();
+        assert!(!text.contains("\"t\"") && text.contains(&hex(&digest("t"))));
+        assert_eq!(Access::load(&dir, &env), page);
+        // Unreadable: off, not the environment
+        std::fs::write(dir.join(ACCESS_FILE), "{\"token_sha256\":\"zz\",\"write\":\"raw\",\"changed\":0}").unwrap();
+        assert_eq!(Access::load(&dir, &env).token, None);
+        Access::forget(&dir).unwrap();
+        assert!(!Access::load(&dir, &env).from_page);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn tool_list() {

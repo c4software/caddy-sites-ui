@@ -305,10 +305,15 @@ import must be readable by all (the default): a glob in a folder `nobody` cannot
 
 ## MCP server
 
-With `MCP_TOKEN` set, an agent (Claude, or any MCP client) reaches the server at `<address>/mcp`
-(Streamable HTTP, JSON answers), with the header `Authorization: Bearer <MCP_TOKEN>` (32 characters at least,
-`openssl rand -hex 32`). Without the token, or with another, the answer is 401; without `MCP_TOKEN`, `/mcp` does
-not exist.
+An agent (Claude, or any MCP client) reaches the server at `<address>/mcp` (Streamable HTTP, JSON answers), with
+the header `Authorization: Bearer <token>`. Without a token, or with another, the answer is 401; when no token is
+set, `/mcp` does not exist.
+
+The token and what the agent may change are set on the settings page (section *Serveur MCP*): the page makes a
+token, shows it once with the `claude mcp add` command, and keeps only its SHA-256 (`mcp.json` in `STATE_DIR`).
+Renewing it stops the old one; *Désactiver* turns `/mcp` off. Once set there, this replaces `MCP_TOKEN` and
+`MCP_WRITE`, which apply again with *Revenir à MCP_TOKEN*. Without a page setting, `MCP_TOKEN` (32 characters at
+least, `openssl rand -hex 32`) and `MCP_WRITE` decide. An MCP tool cannot change these settings.
 
 Read tools: `status`, `overview`, `list_sites`, `get_site` (with its Caddyfile text), `site_stats`,
 `recent_requests`, `search_logs`, `list_certificates`, `list_blocks`, `history`. With `MCP_WRITE=on`, also:
@@ -367,7 +372,7 @@ claude mcp add --transport http caddy https://caddy-ui.example.com/mcp --header 
 | `SESSION_HOURS` | `168` | how long a login lasts |
 | `AUTH_INSECURE_COOKIES` | `off` | cookies without `Secure` (plain http, tests only) |
 | `STATUS_TOKEN` | | bearer token that reads `/api/status` without a session (32 characters at least) |
-| `MCP_TOKEN` | | turns the MCP server on, bearer token of `/mcp` (32 characters at least) |
+| `MCP_TOKEN` | | turns the MCP server on, bearer token of `/mcp` (32 characters at least); replaced by the settings page once set there |
 | `MCP_WRITE` | `off` | MCP tools that change sites and blocks: `on` (form fields), `raw` (also Caddyfile text) |
 
 Changes from the page require the header `x-requested-by: caddy-sites-ui`, which a cross-site form cannot send,

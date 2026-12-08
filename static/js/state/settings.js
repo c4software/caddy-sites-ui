@@ -13,12 +13,23 @@ export const ROLES = [
     help: 'Pour les sites ouverts sur Internet : CrowdSec, AppSec, rate_limit… Reçoit deux valeurs : un nom de zone et une limite de requêtes par minute et par IP.' },
 ];
 
+/** What an agent may do through /mcp */
+export const MCP_MODES = {
+  off: 'lecture seule',
+  on: 'modifie les sites (champs du formulaire) et les blocages',
+  raw: 'modifie aussi le texte Caddyfile des sites',
+};
+
 const lines = (t) => t.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
 
 export const settings = () => ({
   ROLES,
   /** As read from the server */
   settings: null,
+  /** MCP server as read, the mode chosen, and a new token (shown once) */
+  mcp: null,
+  mcpMode: 'off',
+  mcpToken: '',
   /** Being edited */
   set: { roles: {}, access: [], snippets: [], newAccess: { name: '', label: '', ranges: '' }, newSnip: { name: '', text: '', auto: true } },
 
@@ -43,6 +54,7 @@ export const settings = () => ({
       return; // server unreachable: already shown
     }
     this.loadSettings().catch((e) => this.toast('Réglages illisibles', e));
+    this.loadMcp().catch((e) => this.toast('Réglages MCP illisibles', e));
     this.loadHistoryFiles();
   },
 
@@ -151,6 +163,89 @@ export const settings = () => ({
       ok: 'Supprimer',
       action: () => this.settingsRun(() => api('DELETE', `/api/snippets/${encodeURIComponent(x.name)}`), `${x.name} supprimé · Caddy rechargé`),
     };
+  },
+
+  async loadMcp() {
+    this.mcp = await api('GET', '/api/mcp');
+    this.mcpMode = this.mcp.write;
+  },
+
+  mcpState() {
+    const m = this.mcp;
+    if (!m) return '';
+    return m.on ? `Actif · ${MCP_MODES[m.write]}` : 'Désactivé';
+  },
+  mcpSource() {
+    const m = this.mcp;
+    if (!m) return '';
+    if (m.from_page) return m.env.on ? 'Réglé sur cette page, à la place de MCP_TOKEN et MCP_WRITE' : 'Réglé sur cette page';
+    return m.env.on ? 'Réglé par MCP_TOKEN et MCP_WRITE' : '';
+  },
+  mcpModeChanged() { return !!this.mcp && this.mcpMode !== this.mcp.write; },
+  mcpCommand() {
+    return `claude mcp add --transport http caddy ${location.origin}/mcp --header "Authorization: Bearer ${this.mcpToken || '<jeton>'}"`;
+  },
+
+  async mcpRun(fn, msg) {
+    await fn();
+    await this.loadMcp();
+    this.toast(msg);
+  },
+  /** Errors of a change made without the confirmation dialog */
+  mcpTry(fn, msg) { return this.mcpRun(fn, msg).catch((e) => this.toast(e.message, e)); },
+
+  saveMcpMode() {
+    const write = this.mcpMode;
+    const run = () => this.mcpRun(() => api('PUT', '/api/mcp', { write }), 'Droits MCP enregistrés');
+    if (write !== 'raw') return this.mcpTry(() => api('PUT', '/api/mcp', { write }), 'Droits MCP enregistrés');
+    this.confirm = {
+      title: 'Laisser l’agent écrire du Caddyfile ?',
+      text: 'Il pourra écrire n’importe quelle directive dans un site, avec autant de pouvoir que vous sur Caddy. Le trafic qu’il lit vient d’Internet et peut contenir des instructions qui lui sont destinées : à réserver à un agent dont vous relisez les changements.',
+      ok: 'Autoriser',
+      action: run,
+    };
+  },
+
+  newMcpToken() {
+    const make = async () => {
+      const r = await api('POST', '/api/mcp/token');
+      this.mcpToken = r.token;
+    };
+    if (!this.mcp?.on) return this.mcpTry(make, 'Jeton créé · MCP actif');
+    this.confirm = {
+      title: 'Renouveler le jeton MCP ?',
+      text: 'L’ancien jeton cesse de fonctionner tout de suite : les agents qui l’utilisent devront recevoir le nouveau.',
+      ok: 'Renouveler',
+      action: () => this.mcpRun(make, 'Nouveau jeton créé'),
+    };
+  },
+
+  mcpOff() {
+    this.confirm = {
+      title: 'Désactiver le serveur MCP ?',
+      text: 'Le jeton est oublié et /mcp ne répond plus, même avec MCP_TOKEN. Un nouveau jeton le réactive.',
+      ok: 'Désactiver',
+      action: () => this.mcpRun(async () => {
+        await api('DELETE', '/api/mcp/token');
+        this.mcpToken = '';
+      }, 'Serveur MCP désactivé'),
+    };
+  },
+
+  mcpForget() {
+    this.confirm = {
+      title: 'Revenir à MCP_TOKEN et MCP_WRITE ?',
+      text: 'Le jeton et les droits réglés ici sont oubliés ; ceux des variables d’environnement reprennent effet.',
+      ok: 'Revenir',
+      action: () => this.mcpRun(async () => {
+        await api('DELETE', '/api/mcp');
+        this.mcpToken = '';
+      }, 'Réglages MCP de l’environnement repris'),
+    };
+  },
+
+  copyText(text) {
+    navigator.clipboard.writeText(text).then(() => this.toast('Copié'), (e) => this.toast('Copie impossible', e));
   },
 
   newSnipName() {

@@ -108,6 +108,46 @@
     </section>
 
     <section>
+      <h2 class="text-sm font-semibold text-neutral-200">Serveur MCP</h2>
+      <p class="text-xs text-neutral-500 mt-1 max-w-4xl">Un agent (Claude ou tout client MCP) lit les sites, le trafic, les certificats et les blocages sur <code class="font-mono">/mcp</code>, avec un jeton. Le trafic vient d'Internet : un chemin ou un user agent peut contenir du texte destiné à l'agent. N'ouvrez les modifications qu'à un agent dont vous relisez les changements.</p>
+      <div x-show="mcp" class="mt-3 rounded-lg border border-neutral-800 p-4 space-y-4">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+          <span class="w-2 h-2 rounded-full" :class="(mcp && mcp.on) ? 'bg-emerald-500' : 'bg-neutral-600'"></span>
+          <span class="text-neutral-100" x-text="mcpState()"></span>
+          <span class="text-xs text-neutral-500" x-text="mcpSource()"></span>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <label for="mcp-mode" class="text-sm text-neutral-400">L'agent</label>
+          <select id="mcp-mode" x-model="mcpMode" class="inp w-auto">
+            <option value="off">lit seulement</option>
+            <option value="on">modifie les sites (champs du formulaire) et les blocages</option>
+            <option value="raw">modifie aussi le texte Caddyfile des sites</option>
+          </select>
+          <button @click="saveMcpMode()" class="btn-ok" :disabled="!mcpModeChanged()">Enregistrer</button>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button @click="newMcpToken()" class="btn-ok" x-text="(mcp && mcp.on) ? 'Renouveler le jeton' : 'Créer un jeton'"></button>
+          <button x-show="mcp && mcp.on" @click="mcpOff()" class="btn-del">Désactiver</button>
+          <button x-show="mcp && mcp.from_page && mcp.env.on" @click="mcpForget()" class="btn">Revenir à MCP_TOKEN</button>
+        </div>
+        <div x-show="mcpToken" class="rounded-md border border-amber-700/60 bg-amber-950/30 p-3 space-y-2">
+          <p class="text-xs text-amber-300">Copiez le jeton maintenant : seule son empreinte est gardée, il ne sera plus affiché.</p>
+          <div class="flex items-center gap-2">
+            <code class="flex-1 font-mono text-[12px] break-all text-neutral-100" x-text="mcpToken"></code>
+            <button @click="copyText(mcpToken)" class="btn">Copier</button>
+          </div>
+        </div>
+        <div x-show="mcp && mcp.on" class="space-y-1">
+          <p class="text-xs text-neutral-500">Pour Claude Code :</p>
+          <div class="flex items-center gap-2">
+            <code class="flex-1 font-mono text-[12px] break-all text-neutral-300" x-text="mcpCommand()"></code>
+            <button @click="copyText(mcpCommand())" class="btn">Copier</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
       <h2 class="text-sm font-semibold text-neutral-200">Supervision</h2>
       <p class="text-xs text-neutral-500 mt-1">Cette interface n'envoie pas d'alertes. Son état est lisible en JSON sur <a href="/api/status" target="_blank" class="text-emerald-400 hover:underline font-mono">/api/status</a> : cibles injoignables, erreurs serveur et requêtes refusées sur 5 minutes, certificats qui expirent. Un outil de supervision (Home Assistant, Uptime Kuma, Gatus…) l'interroge et décide quand prévenir ; exemple dans le README.</p>
     </section>
