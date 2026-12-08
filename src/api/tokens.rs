@@ -1,0 +1,140 @@
+//! Settings page: the access tokens (MCP server and /api/status), made,
+//! changed and revoked here; those of the environment may be turned off.
+
+use super::Shared;
+use crate::app::{bad, internal, ok, ApiError, ApiResult};
+use crate::mcp::FromMcp;
+use crate::sync::ReadWrite;
+use crate::tokens::{clean_name, Refused, Scope};
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::{Extension, Json};
+use serde::Deserialize;
+use serde_json::json;
+
+/// An agent does not change tokens, its own or others
+fn not_agent(agent: &Option<Extension<FromMcp>>) -> Result<(), ApiError> {
+    match agent {
+        Some(_) => Err(ApiError(StatusCode::FORBIDDEN, "Jetons : réservés à la page".into(), String::new())),
+        None => Ok(()),
+    }
+}
+
+fn not_saved(e: std::io::Error) -> ApiError {
+    internal("Jetons non enregistrés", e)
+}
+
+fn refused(r: Refused) -> ApiError {
+    match r {
+        Refused::NotFound => ApiError(StatusCode::NOT_FOUND, "Jeton inconnu".into(), String::new()),
+        Refused::Broken => ApiError(StatusCode::CONFLICT, "Fichier des jetons illisible : créez un jeton pour le remplacer".into(), String::new()),
+        Refused::Io(e) => not_saved(e),
+    }
+}
+
+fn scope(s: &str) -> Result<Scope, ApiError> {
+    Scope::parse(s).ok_or_else(|| bad("Droits inconnus : status, read, write ou raw"))
+}
+
+pub async fn list(State(app): Shared, agent: Option<Extension<FromMcp>>) -> ApiResult {
+    not_agent(&agent)?;
+    let s = &app.tokens;
+    let t = s.state.reading().clone();
+    let tokens: Vec<_> = t.tokens.iter().map(|k| json!({ "id": k.id, "name": k.name, "scope": k.scope, "created": k.created, "used": s.used(&k.id), "kept": k.secret.is_some() })).collect();
+    let env: Vec<_> = s.env.iter().map(|e| json!({ "var": e.var, "scope": e.scope, "off": t.broken || t.env_off.iter().any(|v| v == e.var), "used": s.used(e.var) })).collect();
+    Ok(Json(json!({ "tokens": tokens, "env": env, "broken": t.broken, "mcp_on": s.mcp_on() })))
+}
+
+#[derive(Deserialize)]
+pub struct NewBody {
+    name: String,
+    scope: String,
+}
+
+pub async fn create(State(app): Shared, agent: Option<Extension<FromMcp>>, Json(b): Json<NewBody>) -> ApiResult {
+    not_agent(&agent)?;
+    let name = clean_name(&b.name).ok_or_else(|| bad("Nom du jeton manquant"))?;
+    let scope = scope(&b.scope)?;
+    let (id, token) = app.tokens.create(name.clone(), scope).map_err(not_saved)?;
+    eprintln!("tokens: {} ({scope:?}) made on the settings page", crate::app::loggable(&name));
+    Ok(Json(json!({ "id": id, "token": token })))
+}
+
+#[derive(Deserialize)]
+pub struct EditBody {
+    name: Option<String>,
+    scope: Option<String>,
+}
+
+pub async fn edit(State(app): Shared, agent: Option<Extension<FromMcp>>, Path(id): Path<String>, Json(b): Json<EditBody>) -> ApiResult {
+    not_agent(&agent)?;
+    let name = b.name.as_deref().map(|n| clean_name(n).ok_or_else(|| bad("Nom du jeton manquant"))).transpose()?;
+    let scope = b.scope.as_deref().map(scope).transpose()?;
+    let what = scope.map(|s| format!(" ({s:?})")).unwrap_or_default();
+    app.tokens
+        .change(|t| {
+            let k = t.tokens.iter_mut().find(|k| k.id == id).ok_or(Refused::NotFound)?;
+            if let Some(n) = name {
+                k.name = n;
+            }
+            if let Some(s) = scope {
+                k.scope = s;
+            }
+            Ok(())
+        })
+        .map_err(refused)?;
+    eprintln!("tokens: {}{what} changed on the settings page", crate::app::loggable(&id));
+    ok()
+}
+
+pub async fn revoke(State(app): Shared, agent: Option<Extension<FromMcp>>, Path(id): Path<String>) -> ApiResult {
+    not_agent(&agent)?;
+    app.tokens
+        .change(|t| {
+            let n = t.tokens.len();
+            t.tokens.retain(|k| k.id != id);
+            if n == t.tokens.len() {
+                return Err(Refused::NotFound);
+            }
+            Ok(())
+        })
+        .map_err(refused)?;
+    eprintln!("tokens: {} revoked on the settings page", crate::app::loggable(&id));
+    ok()
+}
+
+#[derive(Deserialize)]
+pub struct EnvBody {
+    off: bool,
+}
+
+/// MCP_TOKEN or STATUS_TOKEN turned off, or back on
+pub async fn env(State(app): Shared, agent: Option<Extension<FromMcp>>, Path(var): Path<String>, Json(b): Json<EnvBody>) -> ApiResult {
+    not_agent(&agent)?;
+    let Some(var) = app.tokens.env.iter().map(|e| e.var).find(|v| *v == var) else {
+        return Err(ApiError(StatusCode::NOT_FOUND, "Variable non définie".into(), String::new()));
+    };
+    app.tokens
+        .change(|t| {
+            t.env_off.retain(|v| v != var);
+            if b.off {
+                t.env_off.push(var.to_string());
+            }
+            Ok(())
+        })
+        .map_err(refused)?;
+    eprintln!("tokens: {var} turned {} on the settings page", if b.off { "off" } else { "on" });
+    ok()
+}
+
+/// A token made on the page, shown again
+pub async fn secret(State(app): Shared, agent: Option<Extension<FromMcp>>, Path(id): Path<String>) -> ApiResult {
+    not_agent(&agent)?;
+    let t = app.tokens.state.reading();
+    let k = t.tokens.iter().find(|k| k.id == id).ok_or_else(|| refused(Refused::NotFound))?;
+    let Some(token) = k.secret.clone() else {
+        return Err(ApiError(StatusCode::GONE, "Jeton repris de la version 0.7 : seule son empreinte est connue, créez-en un autre pour l’afficher".into(), String::new()));
+    };
+    eprintln!("tokens: {} shown on the settings page", crate::app::loggable(&k.name));
+    Ok(Json(json!({ "token": token })))
+}

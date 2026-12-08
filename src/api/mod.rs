@@ -4,7 +4,7 @@ mod blocks;
 mod certs;
 mod containers;
 mod history;
-mod mcp;
+mod tokens;
 mod overview;
 mod settings;
 mod sites;
@@ -102,8 +102,10 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
         .route("/api/settings", get(settings::get).put(settings::put_roles))
         .route("/api/access/{name}", put(settings::put_access).delete(settings::delete_access))
         .route("/api/snippets/{name}", put(settings::put_snippet).delete(settings::delete_snippet))
-        .route("/api/mcp", get(mcp::get).put(mcp::put_mode).delete(mcp::forget))
-        .route("/api/mcp/token", post(mcp::new_token).delete(mcp::turn_off))
+        .route("/api/tokens", get(tokens::list).post(tokens::create))
+        .route("/api/tokens/{id}", axum::routing::put(tokens::edit).delete(tokens::revoke))
+        .route("/api/tokens/{id}/secret", get(tokens::secret))
+        .route("/api/tokens/env/{var}", axum::routing::put(tokens::env))
         .route("/api/certs", get(certs::list))
         .route("/api/history", get(history::list))
         .route("/api/history/version", get(history::version))
@@ -171,7 +173,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mcp_settings() {
+    async fn tokens_page() {
         let (dir, r, state) = app_state("mcpset");
         let bearer = |t: &str| {
             let mut h = axum::http::HeaderMap::new();
@@ -192,24 +194,44 @@ mod tests {
                 (status, serde_json::from_slice::<serde_json::Value>(&b).unwrap_or_default())
             }
         };
-        // Off until a token is made; the token works on /mcp
+        let auth = |t: &str| format!("Bearer {t}");
+        // Off until a token opens it
         assert_eq!(send(&r, "POST", "/mcp", &[]).await, StatusCode::NOT_FOUND);
-        let (s, v) = call("POST", "/api/mcp/token", "", false).await;
+        let (s, v) = call("POST", "/api/tokens", r#"{"name":"Kuma","scope":"status"}"#, false).await;
         assert_eq!(s, StatusCode::OK);
-        let token = v["token"].as_str().unwrap().to_string();
-        assert!(token.len() >= 40);
+        let kuma = v["token"].as_str().unwrap().to_string();
+        let kuma_id = v["id"].as_str().unwrap().to_string();
+        assert!(kuma.len() >= 40);
+        // A status token: /api/status only, /mcp stays off
+        assert!(crate::auth::status_bearer(&state, &bearer(&kuma)) && !crate::auth::status_bearer(&state, &bearer("nope")));
+        assert_eq!(send(&r, "POST", "/mcp", &[("authorization", &auth(&kuma))]).await, StatusCode::NOT_FOUND);
+        let (_, v) = call("POST", "/api/tokens", r#"{"name":"Claude","scope":"read"}"#, false).await;
+        let agent = v["token"].as_str().unwrap().to_string();
         assert_eq!(send(&r, "POST", "/mcp", &[("authorization", "Bearer nope")]).await, StatusCode::UNAUTHORIZED);
-        assert_eq!(send(&r, "POST", "/mcp", &[("authorization", &format!("Bearer {token}"))]).await, StatusCode::BAD_REQUEST);
-        // The same token reads /api/status without a session
-        assert!(crate::auth::status_bearer(&state, &bearer(&token)) && !crate::auth::status_bearer(&state, &bearer("nope")));
-        // An agent cannot change its own rights
-        assert_eq!(call("PUT", "/api/mcp", r#"{"write":"raw"}"#, true).await.0, StatusCode::FORBIDDEN);
-        assert_eq!(call("PUT", "/api/mcp", r#"{"write":"raw"}"#, false).await.0, StatusCode::OK);
-        let (_, v) = call("GET", "/api/mcp", "", false).await;
-        assert_eq!((v["on"].as_bool(), v["write"].as_str(), v["from_page"].as_bool()), (Some(true), Some("raw"), Some(true)));
-        assert_eq!(call("DELETE", "/api/mcp/token", "", false).await.0, StatusCode::OK);
-        assert_eq!(send(&r, "POST", "/mcp", &[("authorization", &format!("Bearer {token}"))]).await, StatusCode::NOT_FOUND);
-        assert!(!crate::auth::status_bearer(&state, &bearer(&token)));
+        assert_eq!(send(&r, "POST", "/mcp", &[("authorization", &auth(&kuma))]).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(send(&r, "POST", "/mcp", &[("authorization", &auth(&agent))]).await, StatusCode::BAD_REQUEST);
+        assert!(crate::auth::status_bearer(&state, &bearer(&agent)));
+        // Bad input; an agent changes no token
+        assert_eq!(call("POST", "/api/tokens", r#"{"name":"  ","scope":"read"}"#, false).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(call("POST", "/api/tokens", r#"{"name":"x","scope":"all"}"#, false).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(call("POST", "/api/tokens", r#"{"name":"x","scope":"raw"}"#, true).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call("GET", "/api/tokens", "", true).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call("PUT", &format!("/api/tokens/{kuma_id}"), r#"{"scope":"raw"}"#, true).await.0, StatusCode::FORBIDDEN);
+        // Listed without the token, changed, revoked
+        let (_, v) = call("GET", "/api/tokens", "", false).await;
+        assert_eq!(v["tokens"].as_array().unwrap().len(), 2);
+        assert!(!v.to_string().contains(&kuma) && v["mcp_on"] == true && v["tokens"][0]["used"].is_u64());
+        // Shown again to the page, not to an agent
+        let (s, v) = call("GET", &format!("/api/tokens/{kuma_id}/secret"), "", false).await;
+        assert_eq!((s, v["token"].as_str()), (StatusCode::OK, Some(kuma.as_str())));
+        assert_eq!(call("GET", &format!("/api/tokens/{kuma_id}/secret"), "", true).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call("GET", "/api/tokens/nope/secret", "", false).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(call("PUT", &format!("/api/tokens/{kuma_id}"), r#"{"name":"Uptime","scope":"read"}"#, false).await.0, StatusCode::OK);
+        assert_eq!(send(&r, "POST", "/mcp", &[("authorization", &auth(&kuma))]).await, StatusCode::BAD_REQUEST);
+        assert_eq!(call("PUT", "/api/tokens/nope", r#"{"scope":"read"}"#, false).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(call("DELETE", &format!("/api/tokens/{kuma_id}"), "", false).await.0, StatusCode::OK);
+        assert!(!crate::auth::status_bearer(&state, &bearer(&kuma)));
+        assert_eq!(call("PUT", "/api/tokens/env/MCP_TOKEN", r#"{"off":true}"#, false).await.0, StatusCode::NOT_FOUND);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

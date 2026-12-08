@@ -14,25 +14,27 @@ export const ROLES = [
     help: 'Pour les sites ouverts sur Internet : CrowdSec, AppSec, rate_limit… Reçoit deux valeurs : un nom de zone et une limite de requêtes par minute et par IP.' },
 ];
 
-/** What an agent may do through /mcp */
-export const MCP_MODES = {
-  off: 'lecture seule',
-  on: 'modifie les sites (champs du formulaire) et les blocages',
-  raw: 'modifie aussi le texte Caddyfile des sites',
-};
+/** What a token opens: id, label, what it does */
+export const SCOPES = [
+  ['status', 'Supervision', 'lit /api/status, rien d’autre'],
+  ['read', 'Agent MCP · lecture', 'lit les sites, le trafic, les certificats et les blocages sur /mcp (et /api/status)'],
+  ['write', 'Agent MCP · modification', 'modifie aussi les sites (champs du formulaire) et les blocages'],
+  ['raw', 'Agent MCP · texte Caddyfile', 'écrit aussi le texte Caddyfile des sites : autant de pouvoir que vous sur Caddy'],
+];
+const RAW_WARNING = 'L’agent pourra écrire n’importe quelle directive dans un site, avec autant de pouvoir que vous sur Caddy. Le trafic qu’il lit vient d’Internet et peut contenir des instructions qui lui sont destinées : à réserver à un agent dont vous relisez les changements.';
 
 /** Tabs of the settings page: id, label */
 export const SETTINGS_TABS = [
   ['form', 'Formulaire'],
   ['acces', 'Accès'],
   ['snippets', 'Snippets'],
-  ['mcp', 'MCP'],
+  ['jetons', 'Jetons'],
   ['supervision', 'Supervision'],
   ['historique', 'Historique'],
 ];
 const SET_TAB = 'settings-tab';
 const firstTab = () => {
-  const t = stored(SET_TAB);
+  const t = stored(SET_TAB) === 'mcp' ? 'jetons' : stored(SET_TAB);
   return SETTINGS_TABS.some((x) => x[0] === t) ? t : 'form';
 };
 
@@ -72,10 +74,11 @@ export const settings = () => ({
   },
   /** As read from the server */
   settings: null,
-  /** MCP server as read, the mode chosen, and a new token (shown once) */
-  mcp: null,
-  mcpMode: 'off',
-  mcpToken: '',
+  SCOPES,
+  /** Tokens as read, the one being made, and the one shown */
+  tok: null,
+  newTok: { name: '', scope: 'status' },
+  shownTok: null,
   /** Being edited */
   set: { roles: {}, access: [], snippets: [], newAccess: { name: '', label: '', ranges: '' }, newSnip: { name: '', text: '', auto: true } },
 
@@ -100,8 +103,8 @@ export const settings = () => ({
       return; // server unreachable: already shown
     }
     this.loadSettings().catch((e) => this.toast('Réglages illisibles', e));
-    this.mcpToken = '';
-    this.loadMcp().catch((e) => this.toast('Réglages MCP illisibles', e));
+    this.shownTok = null;
+    this.loadTokens().catch((e) => this.toast('Jetons illisibles', e));
     this.loadHistoryFiles();
   },
 
@@ -212,95 +215,107 @@ export const settings = () => ({
     };
   },
 
-  async loadMcp() {
-    this.mcp = await api('GET', '/api/mcp');
-    this.mcpMode = this.mcp.write;
+  async loadTokens() {
+    this.tok = await api('GET', '/api/tokens');
   },
 
-  mcpState() {
-    const m = this.mcp;
-    if (!m) return '';
-    return m.on ? `Actif · ${MCP_MODES[m.write]}` : 'Désactivé';
+  scopeLabel(id) { return SCOPES.find((x) => x[0] === id)?.[1] || id; },
+  scopeHelp(id) { return SCOPES.find((x) => x[0] === id)?.[2] || ''; },
+  tokUsed(t) { return t.used ? `utilisé le ${this.dateTime(t.used)}` : 'pas utilisé depuis le démarrage'; },
+  tokMeta(t) { return [t.created ? `créé le ${this.dateTime(t.created)}` : '', this.tokUsed(t), t.kept ? '' : 'non affichable (repris de la 0.7)'].filter(Boolean).join(' · '); },
+  tokList() { return this.tok ? this.tok.tokens : []; },
+  envList() { return this.tok ? this.tok.env : []; },
+  tokCount() { return this.tok ? this.tok.tokens.length + this.tok.env.length : 0; },
+  /** A token that works */
+  hasActiveTok() { return !!this.tok && !this.tok.broken && (this.tok.tokens.length > 0 || this.tok.env.some((e) => !e.off)); },
+  /** The select of a token's rights shows what is saved */
+  syncValue(el, v) { this.$nextTick(() => { el.value = v; }); },
+
+  async showToken(t) {
+    if (this.shownTok && this.shownTok.id === t.id) {
+      this.shownTok = null;
+      return;
+    }
+    try {
+      const r = await api('GET', `/api/tokens/${encodeURIComponent(t.id)}/secret`);
+      this.shownTok = { id: t.id, name: t.name, scope: t.scope, token: r.token };
+    } catch (e) {
+      this.toast(e.message, e);
+    }
   },
-  mcpSource() {
-    const m = this.mcp;
-    if (!m) return '';
-    if (m.from_page) return m.env.on ? 'Réglé sur cette page, à la place de MCP_TOKEN et MCP_WRITE' : 'Réglé sur cette page';
-    return m.env.on ? 'Réglé par MCP_TOKEN et MCP_WRITE' : '';
-  },
-  mcpModeChanged() { return !!this.mcp && this.mcpMode !== this.mcp.write; },
+  isShown(t) { return !!this.shownTok && this.shownTok.id === t.id; },
+
+  /** Commands for the token just made, or with a placeholder */
   mcpCommand() {
-    return `claude mcp add --transport http caddy ${location.origin}/mcp --header "Authorization: Bearer ${this.mcpToken || '<jeton>'}"`;
+    const t = this.shownTok && this.shownTok.scope !== 'status' ? this.shownTok.token : '<jeton>';
+    return `claude mcp add --transport http caddy ${location.origin}/mcp --header "Authorization: Bearer ${t}"`;
   },
-
   statusCommand() {
-    return `curl -H "Authorization: Bearer ${this.mcpToken || '<jeton>'}" ${location.origin}/api/status`;
+    const t = this.shownTok ? this.shownTok.token : '<jeton>';
+    return `curl -H "Authorization: Bearer ${t}" ${location.origin}/api/status`;
   },
+  madeCommand() { return this.shownTok && this.shownTok.scope !== 'status' ? this.mcpCommand() : this.statusCommand(); },
 
-  async mcpRun(fn, msg) {
+  async tokRun(fn, msg) {
     await fn();
-    await this.loadMcp();
+    await this.loadTokens();
     this.toast(msg);
   },
   /** Errors of a change made without the confirmation dialog */
-  mcpTry(fn, msg) { return this.mcpRun(fn, msg).catch((e) => this.toast(e.message, e)); },
+  tokTry(fn, msg) { return this.tokRun(fn, msg).catch((e) => this.toast(e.message, e)); },
 
-  saveMcpMode() {
-    const write = this.mcpMode;
-    const run = () => this.mcpRun(() => api('PUT', '/api/mcp', { write }), 'Droits MCP enregistrés');
-    if (write !== 'raw') return this.mcpTry(() => api('PUT', '/api/mcp', { write }), 'Droits MCP enregistrés');
+  createToken() {
+    const name = this.newTok.name.trim();
+    const scope = this.newTok.scope;
+    if (!name) return;
+    const make = async () => {
+      const r = await api('POST', '/api/tokens', { name, scope });
+      this.shownTok = { id: r.id, name, scope, token: r.token };
+      this.newTok.name = '';
+    };
+    if (scope !== 'raw') return this.tokTry(make, 'Jeton créé');
+    this.confirm = { title: 'Laisser cet agent écrire du Caddyfile ?', text: RAW_WARNING, ok: 'Créer le jeton', action: () => this.tokRun(make, 'Jeton créé') };
+  },
+
+  /** From the token's select: shown back as saved until the change is done */
+  setScope(t, el) {
+    const scope = el.value;
+    el.value = t.scope;
+    if (scope === t.scope) return;
+    const put = async () => {
+      await api('PUT', `/api/tokens/${encodeURIComponent(t.id)}`, { scope });
+      if (this.shownTok && this.shownTok.id === t.id) this.shownTok.scope = scope;
+    };
+    const run = () => this.tokRun(put, `Droits de ${t.name} enregistrés`);
+    if (scope !== 'raw') return this.tokTry(put, `Droits de ${t.name} enregistrés`);
+    this.confirm = { title: 'Laisser cet agent écrire du Caddyfile ?', text: RAW_WARNING, ok: 'Autoriser', action: run };
+  },
+
+  revokeToken(t) {
     this.confirm = {
-      title: 'Laisser l’agent écrire du Caddyfile ?',
-      text: 'Il pourra écrire n’importe quelle directive dans un site, avec autant de pouvoir que vous sur Caddy. Le trafic qu’il lit vient d’Internet et peut contenir des instructions qui lui sont destinées : à réserver à un agent dont vous relisez les changements.',
-      ok: 'Autoriser',
-      action: run,
+      title: `Révoquer « ${t.name} » ?`,
+      text: 'Le jeton cesse de fonctionner tout de suite. Ce qui l’utilise devra en recevoir un nouveau.',
+      ok: 'Révoquer',
+      action: () => this.tokRun(async () => {
+        await api('DELETE', `/api/tokens/${encodeURIComponent(t.id)}`);
+        if (this.shownTok && this.shownTok.id === t.id) this.shownTok = null;
+      }, `${t.name} révoqué`),
     };
   },
 
-  newMcpToken() {
-    const make = async () => {
-      const r = await api('POST', '/api/mcp/token');
-      this.mcpToken = r.token;
-    };
-    if (!this.mcp?.on && this.mcp?.write !== 'raw') return this.mcpTry(make, 'Jeton créé · MCP actif');
-    if (!this.mcp?.on) {
-      this.confirm = {
-        title: 'Activer le serveur MCP avec le texte Caddyfile ?',
-        text: 'Les droits en place laissent l’agent écrire n’importe quelle directive dans un site. Choisissez un autre mode avant si ce n’est pas voulu.',
-        ok: 'Créer le jeton',
-        action: () => this.mcpRun(make, 'Jeton créé · MCP actif'),
-      };
+  envToggle(e) {
+    const off = !e.off;
+    const run = () => this.tokRun(() => api('PUT', `/api/tokens/env/${e.var}`, { off }), off ? `${e.var} désactivé` : `${e.var} réactivé`);
+    if (!off && e.scope === 'raw') {
+      this.confirm = { title: 'Laisser cet agent écrire du Caddyfile ?', text: RAW_WARNING, ok: 'Réactiver', action: run };
       return;
     }
+    if (!off) return this.tokTry(() => api('PUT', `/api/tokens/env/${e.var}`, { off }), `${e.var} réactivé`);
     this.confirm = {
-      title: 'Renouveler le jeton MCP ?',
-      text: 'L’ancien jeton cesse de fonctionner tout de suite : les agents qui l’utilisent devront recevoir le nouveau.',
-      ok: 'Renouveler',
-      action: () => this.mcpRun(make, 'Nouveau jeton créé'),
-    };
-  },
-
-  mcpOff() {
-    this.confirm = {
-      title: 'Désactiver le serveur MCP ?',
-      text: 'Le jeton est oublié et /mcp ne répond plus, même avec MCP_TOKEN. Un nouveau jeton le réactive, en lecture seule.',
+      title: `Désactiver ${e.var} ?`,
+      text: 'Le jeton de la variable d’environnement ne fonctionne plus, jusqu’à ce que vous le réactiviez ici.',
       ok: 'Désactiver',
-      action: () => this.mcpRun(async () => {
-        await api('DELETE', '/api/mcp/token');
-        this.mcpToken = '';
-      }, 'Serveur MCP désactivé'),
-    };
-  },
-
-  mcpForget() {
-    this.confirm = {
-      title: 'Revenir à MCP_TOKEN et MCP_WRITE ?',
-      text: 'Le jeton et les droits réglés ici sont oubliés ; ceux des variables d’environnement reprennent effet.',
-      ok: 'Revenir',
-      action: () => this.mcpRun(async () => {
-        await api('DELETE', '/api/mcp');
-        this.mcpToken = '';
-      }, 'Réglages MCP de l’environnement repris'),
+      action: run,
     };
   },
 

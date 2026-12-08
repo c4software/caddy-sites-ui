@@ -1,12 +1,12 @@
 //! MCP server (Model Context Protocol, Streamable HTTP) at /mcp, for an
 //! agent: JSON-RPC over POST, one answer in JSON per request, no stream.
-//! Off without a token (set on the settings page, or MCP_TOKEN); every call
-//! carries `Authorization: Bearer <token>`.
+//! Off without a token that opens it (made on the settings page, or
+//! MCP_TOKEN); every call carries `Authorization: Bearer <token>`.
 //!
 //! Each tool is a request to this server's own API, so that it goes
 //! through the same checks: a change is validated by Caddy and put back
-//! if refused, one at a time. Tools that change something exist only with
-//! MCP_WRITE=on (or the same choice on the settings page).
+//! if refused, one at a time. Tools that change something exist only for a
+//! token with those rights.
 
 use crate::app::App;
 use axum::body::Body;
@@ -15,111 +15,11 @@ use axum::http::{header, Method, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Value};
-use crate::sync::ReadWrite;
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::path::Path;
+use crate::tokens::Grant;
 use std::sync::Arc;
 use tower::ServiceExt;
 
-/// Who may call /mcp and what it may change: as set on the settings page
-/// (mcp.json in STATE_DIR) once it was set there, else MCP_TOKEN and MCP_WRITE
-#[derive(Clone, Default, Debug, PartialEq)]
-pub struct Access {
-    /// SHA-256 of the token (the token itself is not kept); none: /mcp is off
-    pub token: Option<[u8; 32]>,
-    pub write: bool,
-    pub raw: bool,
-    /// Set on the settings page, not by the environment
-    pub from_page: bool,
-    /// Last change on the settings page (Unix seconds)
-    pub changed: u64,
-}
-
-const ACCESS_FILE: &str = "mcp.json";
-
-#[derive(Serialize, Deserialize)]
-struct Stored {
-    token_sha256: Option<String>,
-    write: String,
-    changed: u64,
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
-}
-
-fn unhex(s: &str) -> Option<[u8; 32]> {
-    let mut out = [0u8; 32];
-    if s.len() != 64 || !s.is_ascii() {
-        return None;
-    }
-    for (i, o) in out.iter_mut().enumerate() {
-        *o = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()?;
-    }
-    Some(out)
-}
-
-pub fn digest(token: &str) -> [u8; 32] {
-    Sha256::digest(token.as_bytes()).into()
-}
-
-impl Access {
-    pub fn from_env(cfg: &crate::config::McpConfig) -> Access {
-        Access { token: cfg.token.as_deref().map(digest), write: cfg.write, raw: cfg.raw, from_page: false, changed: 0 }
-    }
-
-    /// The page's choice when there is one; a file that cannot be read turns MCP off
-    pub fn load(dir: &Path, env: &crate::config::McpConfig) -> Access {
-        let path = dir.join(ACCESS_FILE);
-        let off = Access { from_page: true, ..Access::default() };
-        let text = match std::fs::read_to_string(&path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Access::from_env(env),
-            Err(e) => {
-                eprintln!("mcp: {} unreadable ({e}): MCP off", path.display());
-                return off;
-            }
-        };
-        let Some(s) = serde_json::from_str::<Stored>(&text).ok().filter(|s| matches!(s.write.as_str(), "off" | "on" | "raw")) else {
-            eprintln!("mcp: {} unreadable: MCP off", path.display());
-            return off;
-        };
-        let token = match s.token_sha256.as_deref().map(unhex) {
-            Some(None) => {
-                eprintln!("mcp: {} unreadable: MCP off", path.display());
-                return off;
-            }
-            Some(t) => t,
-            None => None,
-        };
-        Access { token, write: matches!(s.write.as_str(), "on" | "raw"), raw: s.write == "raw", from_page: true, changed: s.changed }
-    }
-
-    pub fn save(&self, dir: &Path) -> std::io::Result<()> {
-        let s = Stored { token_sha256: self.token.as_ref().map(|t| hex(t)), write: self.mode().into(), changed: self.changed };
-        crate::auth::session::write_private(&dir.join(ACCESS_FILE), &serde_json::to_string_pretty(&s).unwrap_or_default())
-    }
-
-    /// Back to the environment's choice
-    pub fn forget(dir: &Path) -> std::io::Result<()> {
-        match std::fs::remove_file(dir.join(ACCESS_FILE)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        }
-    }
-
-    /// off: reading only, on: changes with the form's fields, raw: Caddyfile text too
-    pub fn mode(&self) -> &'static str {
-        match (self.write, self.raw) {
-            (false, _) => "off",
-            (true, false) => "on",
-            (true, true) => "raw",
-        }
-    }
-}
-
-/// Marks a request made by an MCP tool: it may not change the MCP settings
+/// Marks a request made by an MCP tool: it may not change the tokens
 #[derive(Clone)]
 pub struct FromMcp;
 
@@ -146,10 +46,9 @@ fn untrusted(v: Value) -> Value {
 const MAX_MESSAGE: usize = 1 << 20;
 
 pub async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response {
-    let access = app.mcp.reading().clone();
-    let Some(token) = access.token else {
+    if !app.tokens.mcp_on() {
         return StatusCode::NOT_FOUND.into_response();
-    };
+    }
     // Checked before the body is read: nothing is read for a caller without the token
     let headers = req.headers();
     // A page of another site in a browser cannot call it (the token is
@@ -160,7 +59,8 @@ pub async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response
             return StatusCode::FORBIDDEN.into_response();
         }
     }
-    if !crate::auth::bearer_matches(headers, &token) {
+    let given = crate::auth::bearer(headers).to_string();
+    if !app.tokens.check(&given).is_some_and(|g| g.scope.mcp()) {
         return (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Bearer")]).into_response();
     }
     if req.method() != Method::POST {
@@ -200,10 +100,10 @@ pub async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response
     let params = &msg["params"];
     // Read again once the body is in: a token turned off or renewed meanwhile
     // no longer works, and one view of the rights serves the whole call
-    let access = app.mcp.reading().clone();
-    if access.token != Some(token) {
+    let Some(grant) = app.tokens.check(&given).filter(|g| g.scope.mcp()) else {
         return (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Bearer")]).into_response();
-    }
+    };
+    app.tokens.note_used(&grant);
     let answer = match name {
         "initialize" => {
             let asked = params["protocolVersion"].as_str().unwrap_or("");
@@ -216,11 +116,11 @@ pub async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response
             }))
         }
         "ping" => ok(id, json!({})),
-        "tools/list" => ok(id, json!({ "tools": tools(access.write, access.raw) })),
+        "tools/list" => ok(id, json!({ "tools": tools(grant.scope.write(), grant.scope.raw()) })),
         "tools/call" => {
             let tool = params["name"].as_str().unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            match call(&app, &access, tool, &args).await {
+            match call(&app, &grant, tool, &args).await {
                 Ok(v) => ok(id, json!({ "content": [{ "type": "text", "text": v.to_string() }], "isError": false })),
                 Err(Fail::Params(m)) => error(id, -32602, &m),
                 Err(Fail::Tool(m)) => ok(id, json!({ "content": [{ "type": "text", "text": m }], "isError": true })),
@@ -362,28 +262,28 @@ fn enc(s: &str) -> String {
     url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
 }
 
-async fn call(app: &Arc<App>, access: &Access, tool: &str, args: &Value) -> Result<Value, Fail> {
+async fn call(app: &Arc<App>, grant: &Grant, tool: &str, args: &Value) -> Result<Value, Fail> {
     let hours = args.get("hours").and_then(Value::as_u64).unwrap_or(24).max(1);
     let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(50).clamp(1, MAX_EVENTS) as usize;
     let host = arg_str(args, "host").unwrap_or("");
-    let write = access.write;
+    let write = grant.scope.write();
     let changes = ["create_site", "update_site", "set_site_enabled", "delete_site", "block_ip", "unblock_ip"];
     if changes.contains(&tool) && !write {
-        return Err(Fail::Params(format!("outil inconnu : {tool} (modifications fermées : à ouvrir dans les réglages, ou MCP_WRITE=on)")));
+        return Err(Fail::Params(format!("outil inconnu : {tool} (ce jeton ne modifie rien : droits à changer dans Réglages › Jetons, ou MCP_WRITE)")));
     }
     if changes.contains(&tool) {
         eprintln!("mcp: {tool} {}", crate::app::loggable(args.get("name").or(args.get("ip")).and_then(Value::as_str).unwrap_or("")));
     }
     match tool {
-        "status" => api(app, Method::GET, "/api/status", None).await,
-        "overview" => api(app, Method::GET, &format!("/api/overview?hours={hours}"), None).await.map(untrusted),
+        "status" => api(app, grant, Method::GET, "/api/status", None).await,
+        "overview" => api(app, grant, Method::GET, &format!("/api/overview?hours={hours}"), None).await.map(untrusted),
         "list_sites" => {
-            let v = api(app, Method::GET, "/api/sites", None).await?;
+            let v = api(app, grant, Method::GET, "/api/sites", None).await?;
             Ok(Value::Array(v["sites"].as_array().into_iter().flatten().map(site_summary).collect()))
         }
         "get_site" => {
             let name = site_name(args)?;
-            let v = api(app, Method::GET, "/api/sites", None).await?;
+            let v = api(app, grant, Method::GET, "/api/sites", None).await?;
             let s = v["sites"].as_array().into_iter().flatten().find(|s| s["name"] == name.as_str()).ok_or_else(|| Fail::Tool(format!("site inconnu : {name}")))?;
             let mut out = site_summary(s);
             out["spec"] = s["spec"].clone();
@@ -391,9 +291,9 @@ async fn call(app: &Arc<App>, access: &Access, tool: &str, args: &Value) -> Resu
             out["parse_error"] = s["parse_error"].clone();
             Ok(out)
         }
-        "site_stats" => api(app, Method::GET, &format!("/api/stats/{}?hours={hours}", site_name(args)?), None).await.map(untrusted),
+        "site_stats" => api(app, grant, Method::GET, &format!("/api/stats/{}?hours={hours}", site_name(args)?), None).await.map(untrusted),
         "recent_requests" => {
-            let v = api(app, Method::GET, &format!("/api/recent?host={}", enc(host)), None).await?;
+            let v = api(app, grant, Method::GET, &format!("/api/recent?host={}", enc(host)), None).await?;
             let mut events: Vec<Value> = v["events"].as_array().cloned().unwrap_or_default();
             events.sort_by(|a, b| b["ts"].as_f64().partial_cmp(&a["ts"].as_f64()).unwrap_or(std::cmp::Ordering::Equal));
             events.truncate(limit);
@@ -403,47 +303,47 @@ async fn call(app: &Arc<App>, access: &Access, tool: &str, args: &Value) -> Resu
             let from = crate::app::now() - hours as f64 * 3600.0;
             let q = enc(arg_str(args, "q").unwrap_or(""));
             let cls = enc(arg_str(args, "class").unwrap_or(""));
-            api(app, Method::GET, &format!("/api/search?from={from}&host={}&q={q}&cls={cls}&limit={limit}", enc(host)), None).await.map(untrusted)
+            api(app, grant, Method::GET, &format!("/api/search?from={from}&host={}&q={q}&cls={cls}&limit={limit}", enc(host)), None).await.map(untrusted)
         }
-        "list_certificates" => api(app, Method::GET, "/api/certs", None).await,
-        "list_blocks" => api(app, Method::GET, "/api/blocks", None).await,
+        "list_certificates" => api(app, grant, Method::GET, "/api/certs", None).await,
+        "list_blocks" => api(app, grant, Method::GET, "/api/blocks", None).await,
         "history" => {
             let file = arg_str(args, "file").map(|f| format!("?file={}", enc(f))).unwrap_or_default();
-            api(app, Method::GET, &format!("/api/history{file}"), None).await
+            api(app, grant, Method::GET, &format!("/api/history{file}"), None).await
         }
         "create_site" => {
             let enabled = args.get("enabled").and_then(Value::as_bool).unwrap_or(true);
-            let mut body = site_body(access, args)?;
+            let mut body = site_body(grant, args)?;
             body["name"] = json!(site_name(args)?);
             body["enabled"] = json!(enabled);
-            api(app, Method::POST, "/api/sites", Some(body)).await
+            api(app, grant, Method::POST, "/api/sites", Some(body)).await
         }
         "update_site" => {
-            let body = site_body(access, args)?;
-            api(app, Method::PUT, &format!("/api/sites/{}", site_name(args)?), Some(body)).await
+            let body = site_body(grant, args)?;
+            api(app, grant, Method::PUT, &format!("/api/sites/{}", site_name(args)?), Some(body)).await
         }
         "set_site_enabled" => {
             let name = site_name(args)?;
             let want = args.get("enabled").and_then(Value::as_bool).ok_or_else(|| Fail::Params("argument enabled attendu".into()))?;
             // The state wanted, not a switch: checked and changed in the same change
-            api(app, Method::POST, &format!("/api/sites/{name}/toggle"), Some(json!({ "enabled": want }))).await
+            api(app, grant, Method::POST, &format!("/api/sites/{name}/toggle"), Some(json!({ "enabled": want }))).await
         }
-        "delete_site" => api(app, Method::DELETE, &format!("/api/sites/{}", site_name(args)?), None).await,
+        "delete_site" => api(app, grant, Method::DELETE, &format!("/api/sites/{}", site_name(args)?), None).await,
         "block_ip" => {
             let body = json!({ "ip": need(args, "ip")?, "hours": args.get("hours").and_then(Value::as_u64), "reason": arg_str(args, "reason").unwrap_or("") });
-            api(app, Method::POST, "/api/blocks", Some(body)).await
+            api(app, grant, Method::POST, "/api/blocks", Some(body)).await
         }
-        "unblock_ip" => api(app, Method::POST, "/api/blocks/remove", Some(json!({ "ip": need(args, "ip")? }))).await,
+        "unblock_ip" => api(app, grant, Method::POST, "/api/blocks/remove", Some(json!({ "ip": need(args, "ip")? }))).await,
         _ => Err(Fail::Params(format!("outil inconnu : {tool}"))),
     }
 }
 
-/// What a site is made of: the form's fields, or (MCP_WRITE=raw only) Caddyfile text
-fn site_body(access: &Access, args: &Value) -> Result<Value, Fail> {
+/// What a site is made of: the form's fields, or (a token with the raw right only) Caddyfile text
+fn site_body(grant: &Grant, args: &Value) -> Result<Value, Fail> {
     match (args.get("spec").filter(|s| s.is_object()), arg_str(args, "content")) {
         (Some(spec), _) => Ok(json!({ "spec": spec })),
-        (None, Some(text)) if access.raw => Ok(json!({ "raw": text })),
-        (None, Some(_)) => Err(Fail::Params("texte Caddyfile refusé (à autoriser dans les réglages, ou MCP_WRITE=raw) : donnez spec".into())),
+        (None, Some(text)) if grant.scope.raw() => Ok(json!({ "raw": text })),
+        (None, Some(_)) => Err(Fail::Params("texte Caddyfile refusé (droit à donner au jeton dans Réglages › Jetons, ou MCP_WRITE=raw) : donnez spec".into())),
         (None, None) => Err(Fail::Params("argument spec attendu".into())),
     }
 }
@@ -460,7 +360,7 @@ fn site_summary(s: &Value) -> Value {
 }
 
 /// A request to this server's API, as the page would send it
-async fn api(app: &Arc<App>, method: Method, uri: &str, body: Option<Value>) -> Result<Value, Fail> {
+async fn api(app: &Arc<App>, grant: &Grant, method: Method, uri: &str, body: Option<Value>) -> Result<Value, Fail> {
     let mut req = Request::builder()
         .method(method)
         .uri(uri)
@@ -469,7 +369,7 @@ async fn api(app: &Arc<App>, method: Method, uri: &str, body: Option<Value>) -> 
         .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
         .map_err(|e| Fail::Tool(e.to_string()))?;
     // Named in the server's log as the author of a change
-    req.extensions_mut().insert(crate::auth::User::named("mcp"));
+    req.extensions_mut().insert(crate::auth::User::named(&format!("mcp:{}", grant.name)));
     req.extensions_mut().insert(FromMcp);
     let router = crate::api::router(app.clone()).with_state(app.clone());
     let res = match router.oneshot(req).await {
@@ -493,35 +393,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn access_file() {
-        let dir = std::env::temp_dir().join(format!("csu-mcp-{}", std::process::id()));
-        let env = crate::config::McpConfig { token: Some("e".repeat(40)), write: false, raw: false };
-        // No file: the environment
-        let a = Access::load(&dir, &env);
-        assert_eq!((a.token, a.from_page), (Some(digest(&"e".repeat(40))), false));
-        // Saved on the page: kept, the token by its digest only
-        let page = Access { token: Some(digest("t")), write: true, raw: true, from_page: true, changed: 7 };
-        page.save(&dir).unwrap();
-        let text = std::fs::read_to_string(dir.join(ACCESS_FILE)).unwrap();
-        assert!(!text.contains("\"t\"") && text.contains(&hex(&digest("t"))));
-        assert_eq!(Access::load(&dir, &env), page);
-        // Unreadable: off, not the environment
-        std::fs::write(dir.join(ACCESS_FILE), "{\"token_sha256\":\"zz\",\"write\":\"raw\",\"changed\":0}").unwrap();
-        assert_eq!(Access::load(&dir, &env).token, None);
-        std::fs::write(dir.join(ACCESS_FILE), [0xff, 0xfe]).unwrap();
-        assert_eq!(Access::load(&dir, &env).token, None);
-        std::fs::write(dir.join(ACCESS_FILE), "{\"token_sha256\":null,\"write\":\"all\",\"changed\":0}").unwrap();
-        assert_eq!(Access::load(&dir, &env), Access { from_page: true, ..Access::default() });
-        Access::forget(&dir).unwrap();
-        assert!(!Access::load(&dir, &env).from_page);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
     fn tool_list() {
         let read = tools(false, false);
         assert!(read.iter().all(|t| t["annotations"]["readOnlyHint"] == true));
-        // Caddyfile text only with MCP_WRITE=raw
+        // Caddyfile text only with the raw right
         let form = tools(true, false);
         let create = form.iter().find(|t| t["name"] == "create_site").unwrap();
         assert!(create["inputSchema"]["properties"].get("content").is_none());

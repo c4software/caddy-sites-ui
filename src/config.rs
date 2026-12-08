@@ -128,7 +128,7 @@ pub struct OidcConfig {
 #[derive(Clone, Default)]
 pub struct McpConfig {
     pub token: Option<String>,
-    /// Tools that change sites and blocks (MCP_WRITE=on): with the form's fields
+    /// MCP_TOKEN may change sites and blocks (MCP_WRITE=on): with the form's fields
     pub write: bool,
     /// MCP_WRITE=raw: also with a site's Caddyfile text (as much power as the admin)
     pub raw: bool,

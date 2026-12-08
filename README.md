@@ -70,8 +70,9 @@ is built, `scripts/css.sh` by hand). The interface is in French.
   - animated graph clients → Caddy → sites.
 - **Login, if you want one**: OpenID Connect (code flow with PKCE, users or groups let in), or one user and
   password from the environment; or none, behind Caddy's own protection as before (see *Login*).
-- **MCP server** for an agent: the state, sites, traffic, logs and certificates, and with `MCP_WRITE=on` sites
-  and blocks changed through the same checks (see *MCP server*).
+- **MCP server** for an agent: the state, sites, traffic, logs and certificates, and for a token with that right
+  sites and blocks changed through the same checks (see *MCP server*).
+- **Access tokens** made, changed and revoked on the settings page, one per tool or agent (see *Access tokens*).
 - **Starts from nothing**: on an empty directory it writes a working `Caddyfile`, a
   `snippets.caddy` with a base snippet (JSON access log, headers) and a “private networks only”
   restriction.
@@ -234,9 +235,8 @@ already run. It gives that tool what it sees, at `GET /api/status`:
 - `certs`: certificates in use, `state` `expiring` or `expired`, `not_after` in seconds.
 
 Without a login of its own (see *Login*), poll it from inside (the Docker network, or a port published on
-`127.0.0.1`), not through the public site. With one, send `Authorization: Bearer <token>` with the
-MCP token made on the settings page (it reads the same through its `status` tool), or with
-`STATUS_TOKEN`, a token that opens `/api/status` only.
+`127.0.0.1`), not through the public site. With one, send `Authorization: Bearer <token>` with a token from
+the settings page (*Jetons*, right *Supervision* is enough; see *Access tokens*).
 
 Home Assistant, with a REST sensor (`configuration.yaml`, or a package):
 
@@ -293,8 +293,7 @@ deleting it ends every session. A session also ends at a logout (kept in `logout
 end), and when the login settings change
 (user, password, provider, who gets in). The live stream of a page ends with its session. Without a session,
 the pages lead to the login and the API answers 401. Open without one: the login, the page's own files (code,
-no data), `/healthz` for the container's healthcheck, `/mcp` (its own token) and `/api/status` with
-`STATUS_TOKEN`. Each change is logged with its author (`change: PUT /api/sites/app by alice: 200`).
+no data), `/healthz` for the container's healthcheck, `/mcp` and `/api/status` with an access token. Each change is logged with its author (`change: PUT /api/sites/app by alice: 200`).
 
 In every mode, the page answers only to the names it knows: an IP address, `localhost`, a name without a dot
 (a container), `PUBLIC_URL`, `UI_HOST`, `ALLOWED_HOSTS` and the sites' own hosts; any other `Host` gets 421. A web
@@ -304,33 +303,47 @@ may import snippets only, not files, and may not use `{file.…}`. Whatever its 
 program's environment; Caddy then checks and loads that JSON. The configuration files and the folders they
 import must be readable by all (the default): a glob in a folder `nobody` cannot open imports nothing.
 
+## Access tokens
+
+What calls the page without a session uses a bearer token (`Authorization: Bearer <token>`): a supervision tool on
+`/api/status`, an agent on `/mcp`. The settings page (tab *Jetons*) makes them, one per tool or agent, each with
+a name and its rights:
+
+| Rights | Opens |
+|---|---|
+| `status` (*Supervision*) | `/api/status` only |
+| `read` (*Agent MCP · lecture*) | `/mcp` with the reading tools, and `/api/status` |
+| `write` (*Agent MCP · modification*) | also the tools that change sites (form's fields) and blocks |
+| `raw` (*Agent MCP · texte Caddyfile*) | also a site's Caddyfile text: as much power as the admin |
+
+Tokens are kept in `tokens.json` of `STATE_DIR` (0600, beside the session key, which gives as much) and compared
+by their SHA-256; the page shows one again on demand, with the `claude mcp add` or `curl` command. The list shows
+when each was made and last used (since the start); rights change and a token is revoked from there, at once. `MCP_TOKEN` (with `MCP_WRITE`) and `STATUS_TOKEN` from the environment work as well
+and are listed with them; the page can turn them off. A file that cannot be read refuses every token until the
+page makes a new one. An MCP tool cannot see or change the tokens. The single MCP token of 0.7.0 to 0.7.3
+(`mcp.json`) is taken into the list at the first start (its digest only: it cannot be shown).
+
 ## MCP server
 
-An agent (Claude, or any MCP client) reaches the server at `<address>/mcp` (Streamable HTTP, JSON answers), with
-the header `Authorization: Bearer <token>`. Without a token, or with another, the answer is 401; when no token is
-set, `/mcp` does not exist.
-
-The token and what the agent may change are set on the settings page (section *Serveur MCP*): the page makes a
-token, shows it once with the `claude mcp add` command, and keeps only its SHA-256 (`mcp.json` in `STATE_DIR`).
-Renewing it stops the old one; *Désactiver* turns `/mcp` off. Once set there, this replaces `MCP_TOKEN` and
-`MCP_WRITE`, which apply again with *Revenir à MCP_TOKEN*. Without a page setting, `MCP_TOKEN` (32 characters at
-least, `openssl rand -hex 32`) and `MCP_WRITE` decide. An MCP tool cannot change these settings.
+An agent (Claude, or any MCP client) reaches the server at `<address>/mcp` (Streamable HTTP, JSON answers) with an
+access token that opens it (see *Access tokens*). Without a token, or with another, the answer is 401; when no
+token opens it, `/mcp` does not exist.
 
 Read tools: `status`, `overview`, `list_sites`, `get_site` (with its Caddyfile text), `site_stats`,
-`recent_requests`, `search_logs`, `list_certificates`, `list_blocks`, `history`. With `MCP_WRITE=on`, also:
+`recent_requests`, `search_logs`, `list_certificates`, `list_blocks`, `history`. With the `write` right, also:
 `create_site`, `update_site`, `set_site_enabled`, `delete_site`, `block_ip`, `unblock_ip`; sites are given with the
-form's fields (`spec`), and with `MCP_WRITE=raw` also as Caddyfile text. Each tool is a request to the API, with
-its checks: a site Caddy refuses is put back and the tool says why. Changes are logged with `mcp` as their author.
+form's fields (`spec`), and with `raw` also as Caddyfile text. Each tool is a request to the API, with
+its checks: a site Caddy refuses is put back and the tool says why. Changes are logged with `mcp:<token name>` as their author.
 
 Traffic is written by anyone on the Internet: a path or a user agent can hold text meant for the agent (prompt
 injection). The tools hand it under `untrusted_request_data` and tell the agent not to act on it, which lowers
-the risk but does not remove it. Keep `MCP_WRITE` off unless the agent's changes are reviewed, and never give
+the risk but does not remove it. Give `write` only to an agent whose changes are reviewed, and never give
 `raw` to an agent that reads logs unattended.
 
 For Claude Code:
 
 ```sh
-claude mcp add --transport http caddy https://caddy-ui.example.com/mcp --header "Authorization: Bearer <MCP_TOKEN>"
+claude mcp add --transport http caddy https://caddy-ui.example.com/mcp --header "Authorization: Bearer <token>"
 ```
 
 ## Environment
@@ -372,9 +385,9 @@ claude mcp add --transport http caddy https://caddy-ui.example.com/mcp --header 
 | `ALLOWED_HOSTS` | | other names the page answers to, comma-separated |
 | `SESSION_HOURS` | `168` | how long a login lasts |
 | `AUTH_INSECURE_COOKIES` | `off` | cookies without `Secure` (plain http, tests only) |
-| `STATUS_TOKEN` | | bearer token that reads `/api/status` without a session (32 characters at least) |
-| `MCP_TOKEN` | | turns the MCP server on, bearer token of `/mcp` (32 characters at least); replaced by the settings page once set there |
-| `MCP_WRITE` | `off` | MCP tools that change sites and blocks: `on` (form fields), `raw` (also Caddyfile text) |
+| `STATUS_TOKEN` | | a token that reads `/api/status` without a session (32 characters at least); tokens are better made on the settings page |
+| `MCP_TOKEN` | | a token that opens `/mcp` (32 characters at least); tokens are better made on the settings page, which can turn this one off |
+| `MCP_WRITE` | `off` | rights of `MCP_TOKEN`: `on` (form fields), `raw` (also Caddyfile text) |
 
 Changes from the page require the header `x-requested-by: caddy-sites-ui`, which a cross-site form cannot send,
 and the API refuses any request a browser marks as coming from another site (`Sec-Fetch-Site`). The page is

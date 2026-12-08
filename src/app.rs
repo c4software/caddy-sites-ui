@@ -21,7 +21,7 @@ pub struct App {
     /// Login: none, a password, or OIDC
     pub auth: crate::auth::Auth,
     /// Token and rights of the MCP server
-    pub mcp: RwLock<crate::mcp::Access>,
+    pub tokens: crate::tokens::Store,
     /// What the settings page saves (caddy-sites-ui.json)
     pub settings: RwLock<settings::Saved>,
     pub logs: Arc<Logs>,
@@ -60,7 +60,7 @@ impl App {
             auth,
             settings: RwLock::new(settings::load(&cfg.conf_dir, &cfg.snippets)),
             caddy: Caddy::new(cfg.clone()),
-            mcp: RwLock::new(crate::mcp::Access::load(&cfg.state_dir, &cfg.mcp)),
+            tokens: crate::tokens::Store::load(&cfg),
             health: health::Checks::default(),
             cfg,
             logs,

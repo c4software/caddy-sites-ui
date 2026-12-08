@@ -30,6 +30,7 @@ mod settings;
 mod sites;
 mod stats;
 mod sync;
+mod tokens;
 mod web;
 
 use std::sync::Arc;

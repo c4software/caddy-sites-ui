@@ -5,7 +5,7 @@
 //!
 //! Without a session: the page sends to the login, the API answers 401.
 //! Open without one: the login itself, the page's own files (code, no
-//! data), /healthz, /mcp (its own token) and /api/status with STATUS_TOKEN or the MCP token.
+//! data), /healthz, /mcp (its own token) and /api/status with any token (see `crate::tokens`).
 //!
 //! A session ends at its end, at a logout (its id is kept as revoked until
 //! then, on disk), and when the login settings change (the user, its
@@ -17,7 +17,7 @@ pub mod session;
 
 use crate::app::App;
 use crate::config::Config;
-use crate::sync::{Locked, ReadWrite};
+use crate::sync::Locked;
 use axum::extract::{Form, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::Next;
@@ -26,7 +26,6 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -70,7 +69,6 @@ pub struct Auth {
     fingerprint: String,
     hours: u64,
     secure: bool,
-    status_token: Option<String>,
     /// Failed logins by client address
     failures: Mutex<HashMap<std::net::IpAddr, VecDeque<Instant>>>,
     /// Names the page may be asked by (against DNS rebinding), besides the sites' hosts
@@ -167,7 +165,6 @@ impl Auth {
             fingerprint,
             hours: a.session_hours,
             secure: !a.insecure_cookies,
-            status_token: a.status_token.clone(),
             failures: Mutex::new(HashMap::new()),
             hosts,
             proxies: trusted_proxies(&a.trusted_proxies)?,
@@ -227,10 +224,6 @@ impl Auth {
         r.headers_mut().append(header::SET_COOKIE, self.set_cookie("", &self.keys.seal(SESSION_KIND, &s), max_age));
         r.headers_mut().append(header::SET_COOKIE, self.set_cookie("-login", "", 0));
         r
-    }
-
-    fn status_token_ok(&self, headers: &HeaderMap) -> bool {
-        self.status_token.as_deref().is_some_and(|t| bearer_is(headers, t))
     }
 
     /// Too many failed logins lately from this address: refused without
@@ -311,20 +304,16 @@ impl Auth {
 }
 
 /// Whether the request carries `Authorization: Bearer <token>` (constant time)
-pub fn bearer_is(headers: &HeaderMap, token: &str) -> bool {
-    !token.is_empty() && bearer_matches(headers, &Sha256::digest(token.as_bytes()).into())
+/// The bearer token given, empty without one
+pub fn bearer(headers: &HeaderMap) -> &str {
+    headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("").trim()
 }
 
-/// The bearer token given, compared by its SHA-256
-pub fn bearer_matches(headers: &HeaderMap, digest: &[u8; 32]) -> bool {
-    use subtle::ConstantTimeEq;
-    let given = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("").trim();
-    !given.is_empty() && bool::from(Sha256::digest(given.as_bytes()).ct_eq(digest))
-}
-
-/// /api/status without a session: STATUS_TOKEN, or the MCP token (its status tool reads the same)
+/// /api/status without a session: any token (an MCP one reads the same through its status tool)
 pub fn status_bearer(app: &App, headers: &HeaderMap) -> bool {
-    app.auth.status_token_ok(headers) || app.mcp.reading().token.is_some_and(|d| bearer_matches(headers, &d))
+    let Some(g) = app.tokens.check(bearer(headers)) else { return false };
+    app.tokens.note_used(&g);
+    true
 }
 
 /// Paths open without a session
@@ -647,7 +636,7 @@ mod tests {
         assert!(!same_origin(&h));
         let mut b = HeaderMap::new();
         b.insert(header::AUTHORIZATION, "Bearer s3cret".parse().unwrap());
-        assert!(bearer_is(&b, "s3cret") && !bearer_is(&b, "s3cre") && !bearer_is(&HeaderMap::new(), "s3cret") && !bearer_is(&b, ""));
+        assert_eq!((bearer(&b), bearer(&HeaderMap::new())), ("s3cret", ""));
     }
 
     #[test]
