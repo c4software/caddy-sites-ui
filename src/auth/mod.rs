@@ -75,6 +75,8 @@ pub struct Auth {
     failures: Mutex<HashMap<std::net::IpAddr, VecDeque<Instant>>>,
     /// Names the page may be asked by (against DNS rebinding), besides the sites' hosts
     hosts: Vec<String>,
+    /// Proxies whose X-Forwarded-For gives the client's address
+    proxies: Vec<Range>,
     /// Hosts of the sites, read again every few seconds
     site_hosts: Mutex<(Option<Instant>, Vec<String>)>,
     /// Sessions ended by a logout: id → end (seconds), kept in `revoked_file`
@@ -168,6 +170,7 @@ impl Auth {
             status_token: a.status_token.clone(),
             failures: Mutex::new(HashMap::new()),
             hosts,
+            proxies: trusted_proxies(&a.trusted_proxies)?,
             site_hosts: Mutex::new((None, Vec::new())),
             revoked: Mutex::new(revoked),
             revoked_file,
@@ -317,7 +320,7 @@ pub fn bearer_is(headers: &HeaderMap, token: &str) -> bool {
 /// Paths open without a session
 fn open_path(path: &str) -> bool {
     let root_file = path.rfind('/') == Some(0) && path.contains('.') && path != "/index.html";
-    path.starts_with("/auth/") || path == "/mcp" || path == "/healthz" || ["/js/", "/css/", "/views/"].iter().any(|d| path.starts_with(d)) || root_file
+    path.starts_with("/auth/") || path == "/mcp" || path == "/healthz" || ["/js/", "/css/", "/views/", "/vendor/"].iter().any(|d| path.starts_with(d)) || root_file
 }
 
 /// A page of this site to go back to after the login, nothing else
@@ -439,14 +442,52 @@ struct LoginForm {
     next: Option<String>,
 }
 
-/// The address of the client: the connection's, or, from a proxy on a
-/// private network or this machine (Caddy), the last one it adds to X-Forwarded-For
-fn client_ip(peer: Option<std::net::SocketAddr>, headers: &HeaderMap) -> std::net::IpAddr {
+/// An address range `ip/bits` (an address alone: all its bits)
+#[derive(Clone, Copy, Debug)]
+struct Range(std::net::IpAddr, u8);
+
+impl Range {
+    fn parse(s: &str) -> Option<Range> {
+        let (ip, bits) = s.trim().split_once('/').map_or((s.trim(), None), |(i, b)| (i, Some(b)));
+        let ip: std::net::IpAddr = ip.parse().ok()?;
+        let max = if ip.is_ipv4() { 32 } else { 128 };
+        let bits = match bits {
+            Some(b) => b.parse().ok().filter(|b| *b <= max)?,
+            None => max,
+        };
+        Some(Range(ip, bits))
+    }
+
+    fn contains(&self, ip: std::net::IpAddr) -> bool {
+        let wide = |ip: std::net::IpAddr| match ip {
+            std::net::IpAddr::V4(v) => (u128::from(u32::from(v)), 32),
+            std::net::IpAddr::V6(v) => (u128::from(v), 128),
+        };
+        let ((a, la), (b, lb)) = (wide(self.0), wide(ip));
+        if la != lb {
+            return false;
+        }
+        let shift = la - u32::from(self.1);
+        self.1 == 0 || a >> shift == b >> shift
+    }
+}
+
+/// Proxies whose X-Forwarded-For is believed (TRUSTED_PROXIES): by default
+/// private networks and this machine, where Caddy is; `none` for none
+fn trusted_proxies(list: &[String]) -> anyhow::Result<Vec<Range>> {
+    if list.iter().any(|s| s == "none") {
+        return Ok(Vec::new());
+    }
+    let defaults = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "::1/128", "fc00::/7"];
+    let list: Vec<String> = if list.is_empty() { defaults.iter().map(|s| s.to_string()).collect() } else { list.to_vec() };
+    list.iter().map(|s| Range::parse(s).ok_or_else(|| anyhow::anyhow!("TRUSTED_PROXIES : {s:?} n'est pas une adresse ni une plage"))).collect()
+}
+
+/// The address of the client: the connection's, or, from a trusted proxy
+/// (Caddy), the last one it adds to X-Forwarded-For
+fn client_ip(proxies: &[Range], peer: Option<std::net::SocketAddr>, headers: &HeaderMap) -> std::net::IpAddr {
     let peer = peer.map(|p| crate::logs::unmapped(p.ip())).unwrap_or(std::net::IpAddr::from([0, 0, 0, 0]));
-    let proxy = match peer {
-        std::net::IpAddr::V4(v) => v.is_private() || v.is_loopback(),
-        std::net::IpAddr::V6(v) => v.is_loopback() || (v.segments()[0] & 0xfe00) == 0xfc00,
-    };
+    let proxy = proxies.iter().any(|r| r.contains(peer));
     let forwarded = headers
         .get_all("x-forwarded-for")
         .iter()
@@ -472,7 +513,7 @@ async fn login(
     headers: HeaderMap,
     Form(f): Form<LoginForm>,
 ) -> Response {
-    let ip = client_ip(peer.map(|p| p.0 .0), &headers);
+    let ip = client_ip(&app.auth.proxies, peer.map(|p| p.0 .0), &headers);
     let next = local_next(f.next.as_deref());
     let Mode::Password { user, .. } = &app.auth.mode else {
         return StatusCode::NOT_FOUND.into_response();
@@ -594,6 +635,21 @@ mod tests {
         let mut b = HeaderMap::new();
         b.insert(header::AUTHORIZATION, "Bearer s3cret".parse().unwrap());
         assert!(bearer_is(&b, "s3cret") && !bearer_is(&b, "s3cre") && !bearer_is(&HeaderMap::new(), "s3cret") && !bearer_is(&b, ""));
+    }
+
+    #[test]
+    fn proxies() {
+        let r = trusted_proxies(&[]).unwrap();
+        let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+        assert!(r.iter().any(|x| x.contains(ip("172.19.0.1"))) && !r.iter().any(|x| x.contains(ip("8.8.8.8"))));
+        let only = trusted_proxies(&["172.20.0.0/16".into()]).unwrap();
+        let mut h = HeaderMap::new();
+        h.insert("x-forwarded-for", "198.51.100.1, 203.0.113.9".parse().unwrap());
+        let from = |p: &str| client_ip(&only, Some(std::net::SocketAddr::new(ip(p), 1)), &h);
+        assert_eq!(from("172.20.1.2"), ip("203.0.113.9"));
+        assert_eq!(from("192.168.1.5"), ip("192.168.1.5"));
+        assert!(trusted_proxies(&["none".into()]).unwrap().is_empty() && trusted_proxies(&["x".into()]).is_err());
+        assert!(Range::parse("::/0").unwrap().contains(ip("2001:db8::1")) && !Range::parse("10.0.0.0/8").unwrap().contains(ip("::1")));
     }
 
     #[test]

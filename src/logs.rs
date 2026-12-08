@@ -326,6 +326,9 @@ pub struct Agg {
 
 pub struct Logs {
     pub agg: Mutex<Agg>,
+    /// Addresses of the sites (`*.` for a wildcard): their statistics are
+    /// never pushed out by hosts a client made up
+    known: Mutex<Arc<Vec<String>>>,
     pub tx: broadcast::Sender<Arc<String>>,
     pub loading: AtomicBool,
     cfg: Arc<Config>,
@@ -337,11 +340,21 @@ use crate::app::now;
 impl Logs {
     pub fn new(cfg: Arc<Config>, geo: Arc<Geo>) -> Logs {
         let (tx, _) = broadcast::channel(2048);
-        Logs { agg: Mutex::new(Agg::default()), tx, loading: AtomicBool::new(true), cfg, geo }
+        Logs { agg: Mutex::new(Agg::default()), known: Mutex::new(Arc::new(Vec::new())), tx, loading: AtomicBool::new(true), cfg, geo }
+    }
+
+    /// The sites' addresses, as their files give them
+    pub fn set_known(&self, addresses: Vec<String>) {
+        let mut names: Vec<String> = addresses.iter().map(|a| host_name(crate::certs::without_scheme(a).split('/').next().unwrap_or_default())).filter(|h| !h.is_empty()).collect();
+        names.sort();
+        names.dedup();
+        *self.known.locked() = Arc::new(names);
     }
 
     fn handle(&self, line: &str, live: bool) {
         let Some(Parsed { l, ip_text, ip, host, method, path, ua }) = parse_line(line) else { return };
+        let known = self.known.locked().clone();
+        let keep = |h: &str| known.iter().any(|s| crate::stats::covers(s, h));
         let kind = kind(&ip);
         // Place of a public address not located yet, looked up outside the lock
         let place = if kind == "public" && !self.agg.locked().ips.get(&ip_text).is_some_and(|s| s.lat.is_some()) {
@@ -393,25 +406,28 @@ impl Logs {
 
         if l.ts > now() - 86400.0 {
             if agg.hosts.len() >= MAX_HOSTS && !agg.hosts.contains_key(&host) {
-                // The host seen least recently makes room: made-up hosts of a
-                // scanner replace each other, the sites stay
-                if let Some(old) = agg.hosts.iter().min_by_key(|(_, m)| m.keys().next_back().copied()).map(|(k, _)| k.clone()) {
+                // The host seen least recently makes room, one that is no
+                // site's: made-up hosts of a scanner replace each other, the sites stay
+                let pick = |any: bool| agg.hosts.iter().filter(|(k, _)| any || !keep(k)).min_by_key(|(_, m)| m.keys().next_back().copied()).map(|(k, _)| k.clone());
+                if let Some(old) = pick(false).or_else(|| keep(&host).then(|| pick(true)).flatten()) {
                     agg.hosts.remove(&old);
                 }
             }
-            let minutes = agg.hosts.entry(host).or_default();
-            let b = minutes.entry((l.ts / 60.0) as i64).or_default();
-            b.total += 1;
-            match l.status {
-                0 | 403 | 429 => b.blocked += 1,
-                500.. => b.errors += 1,
-                _ => {}
+            if agg.hosts.len() < MAX_HOSTS || agg.hosts.contains_key(&host) || keep(&host) {
+                let minutes = agg.hosts.entry(host).or_default();
+                let b = minutes.entry((l.ts / 60.0) as i64).or_default();
+                b.total += 1;
+                match l.status {
+                    0 | 403 | 429 => b.blocked += 1,
+                    500.. => b.errors += 1,
+                    _ => {}
+                }
             }
         }
         if l.ts > now() - self.cfg.backlog_days as f64 * 86400.0 {
             let country = if kind == "public" { ev.cc.as_str() } else { kind };
             let r = crate::stats::Request { ts: l.ts, status: l.status, ms: ev.ms, bytes: l.size, path: &ev.path, ip: &ev.ip, country };
-            agg.detail.add(&ev.host, &r);
+            agg.detail.add(&ev.host, &r, &keep);
         }
         if agg.recent.len() >= RECENT {
             agg.recent.pop_front();

@@ -20,13 +20,12 @@ fn content_type(path: &str) -> &'static str {
     }
 }
 
-/// What the page may load: its own files, the pinned libraries of jsDelivr
-/// (those packages and versions only: not anything else jsDelivr serves;
-/// Alpine needs eval, Tailwind and Leaflet inline styles), the map tiles
+/// What the page may load: its own files only (Alpine needs eval, Leaflet
+/// inline styles), and the map tiles
 const CSP: &str = "default-src 'self'; \
-    script-src 'self' https://cdn.jsdelivr.net/npm/alpinejs@3.17.6/ https://cdn.jsdelivr.net/npm/pinecone-router@7.6.0/ https://cdn.jsdelivr.net/npm/leaflet@1.9.4/ https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5/ 'unsafe-eval'; \
-    style-src 'self' https://cdn.jsdelivr.net/npm/leaflet@1.9.4/ 'unsafe-inline'; \
-    img-src 'self' data: https://cdn.jsdelivr.net/npm/leaflet@1.9.4/ https://*.tile.openstreetmap.org https://server.arcgisonline.com https://*.tile.opentopomap.org; \
+    script-src 'self' 'unsafe-eval'; \
+    style-src 'self' 'unsafe-inline'; \
+    img-src 'self' data: https://*.tile.openstreetmap.org https://server.arcgisonline.com https://*.tile.opentopomap.org; \
     connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 fn file(path: &str, headers: &HeaderMap) -> Option<Response> {
@@ -39,7 +38,7 @@ fn file(path: &str, headers: &HeaderMap) -> Option<Response> {
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     h.insert(header::ETAG, HeaderValue::from_str(&etag).ok()?);
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
+    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
     if path.ends_with(".html") {
         h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
         h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));

@@ -3,7 +3,8 @@
 A small web UI for [Caddy](https://caddyserver.com) in the spirit of Nginx Proxy Manager, but
 lighter: each site is a plain Caddyfile that stays readable and editable by hand, and the UI
 watches the traffic live. Single Rust binary, page embedded in it (Alpine.js with Pinecone Router,
-Tailwind and Leaflet from CDNs). The interface is in French.
+Tailwind and Leaflet, all served by the binary: no CDN; Tailwind is compiled when the image
+is built, `scripts/css.sh` by hand). The interface is in French.
 
 ![Tour: dashboard, Ctrl+K, a site's page with its live requests, its feed and live map](docs/tour.gif)
 
@@ -281,8 +282,8 @@ Three ways, chosen by the environment:
 - **One user and password**, when OIDC is not set: `AUTH_USER` and `AUTH_PASSWORD_HASH`, an Argon2 hash made with
   `docker run --rm -i ghcr.io/c4software/caddy-sites-ui caddy-sites-ui hash-password` (type the password, then
   Enter). `AUTH_PASSWORD` takes the password in clear instead. After 10 failures in a minute from one address,
-  its logins are refused for a while (behind a proxy on a private network, the address is the last one of
-  `X-Forwarded-For`).
+  its logins are refused for a while (from a proxy of `TRUSTED_PROXIES`, private networks by default, the
+  address is the last one of `X-Forwarded-For`), and after 100 in a minute from all, every login.
 
 A login gives a session cookie (`HttpOnly`, `SameSite=Lax`, `Secure`, `__Host-` prefix) signed by the server,
 valid `SESSION_HOURS`. Its key is `SESSION_SECRET` (32 characters at least), or a key written at the first start
@@ -355,6 +356,8 @@ claude mcp add --transport http caddy https://caddy-ui.example.com/mcp --header 
 | `OIDC_SCOPES` | `openid profile email` | |
 | `OIDC_ALLOWED_USERS`, `OIDC_ALLOWED_GROUPS` | | who gets in, comma-separated (`sub:`, `email:`, `username:`); one required |
 | `OIDC_ALLOW_ANY` | `off` | with no list, let in everyone the provider knows |
+| `OIDC_ENDPOINT_HOSTS` | | hosts of the token and userinfo endpoints when not the issuer's |
+| `TRUSTED_PROXIES` | private networks | proxies whose `X-Forwarded-For` is believed (addresses, ranges, `none`) |
 | `OIDC_GROUPS_CLAIM` | `groups` | claim holding the groups (ID token, else userinfo) |
 | `OIDC_ALLOW_HTTP` | `off` | accept a provider in plain http (tests only) |
 | `AUTH_USER`, `AUTH_PASSWORD_HASH`, `AUTH_PASSWORD` | | one user and its password, when OIDC is not set |
@@ -369,7 +372,7 @@ claude mcp add --transport http caddy https://caddy-ui.example.com/mcp --header 
 
 Changes from the page require the header `x-requested-by: caddy-sites-ui`, which a cross-site form cannot send,
 and the API refuses any request a browser marks as coming from another site (`Sec-Fetch-Site`). The page is
-served with a Content-Security-Policy (its own files, the pinned libraries of jsDelivr, the map tiles),
+served with a Content-Security-Policy (its own files and the map tiles only),
 `X-Frame-Options: DENY` and `nosniff`. A settings change and the snippet it touches are one change: both are
 put back if Caddy refuses it. Files are written atomically and keep the owner of the directory they are in;
 the container runs as root for that `chown` and to reach Caddy's admin socket. On `docker stop`, a change

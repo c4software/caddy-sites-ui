@@ -1,0 +1,6 @@
+/* Tailwind, compiled when the image is built (scripts/css.sh by hand): the
+   classes of the page's views and scripts. theme(static) keeps every palette
+   variable, which the light theme (static/css/app.css) turns around. */
+@import "tailwindcss" theme(static);
+@source "../static";
+@source not "../static/vendor";

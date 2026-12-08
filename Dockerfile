@@ -2,12 +2,29 @@
 # take the same image as the Caddy server (same modules).
 ARG CADDY_IMAGE=ghcr.io/c4software/caddy-ovh-crowdsec:latest
 
+# The page's CSS: Tailwind's classes compiled once, no CDN at run time
+FROM alpine:3 AS css
+ARG TAILWIND=4.3.5
+ARG TARGETARCH
+RUN apk add --no-cache curl libstdc++ libgcc
+RUN case "$TARGETARCH" in \
+      arm64) arch=arm64; sum=564dad3028c029b0c69042c66a7a79873ed7289b73fcb7b37973fbf79cb9a32f ;; \
+      *) arch=x64; sum=bb050edd13f15006d872a9bb1772b908618a8df6806d30bf095cba26a09e640b ;; \
+    esac \
+    && curl -fsSL -o /usr/local/bin/tailwindcss "https://github.com/tailwindlabs/tailwindcss/releases/download/v${TAILWIND}/tailwindcss-linux-${arch}-musl" \
+    && echo "$sum  /usr/local/bin/tailwindcss" | sha256sum -c - \
+    && chmod +x /usr/local/bin/tailwindcss
+WORKDIR /src
+COPY static static
+COPY web web
+RUN tailwindcss -i web/tailwind.css -o static/css/tailwind.css --minify
+
 FROM rust:1-alpine AS build
 RUN apk add --no-cache musl-dev
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src src
-COPY static static
+COPY --from=css /src/static static
 RUN cargo build --release --locked
 
 FROM ${CADDY_IMAGE}

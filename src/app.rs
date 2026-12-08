@@ -136,6 +136,7 @@ impl App {
             return Ok((sn, list));
         }
         let list = sites::list(&self.cfg.sites_dir, &sn)?;
+        self.logs.set_known(list.iter().flat_map(|s| s.hosts.iter().cloned()).collect());
         if let Some(c) = self.conf.locked().as_mut().filter(|c| c.key == key && c.generation == generation) {
             c.sites = Some(list.clone());
         }

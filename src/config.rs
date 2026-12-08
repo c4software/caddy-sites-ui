@@ -102,6 +102,8 @@ pub struct AuthConfig {
     pub insecure_cookies: bool,
     /// Names the page may be asked by, besides PUBLIC_URL, UI_HOST, the sites' hosts and addresses
     pub allowed_hosts: Vec<String>,
+    /// Proxies whose X-Forwarded-For is believed, for the limit of failed logins
+    pub trusted_proxies: Vec<String>,
 }
 
 #[derive(Clone, Default)]
@@ -118,6 +120,8 @@ pub struct OidcConfig {
     pub allow_http: bool,
     /// Everyone the provider knows may log in (OIDC_ALLOW_ANY=on), when no list is set
     pub allow_any: bool,
+    /// Hosts of the token and userinfo endpoints besides the issuer's (OIDC_ENDPOINT_HOSTS)
+    pub endpoint_hosts: Vec<String>,
 }
 
 /// MCP server at /mcp: off without a token
@@ -174,6 +178,7 @@ impl Config {
             groups_claim: env("OIDC_GROUPS_CLAIM", "groups"),
             allow_http: on("OIDC_ALLOW_HTTP"),
             allow_any: on("OIDC_ALLOW_ANY"),
+            endpoint_hosts: list("OIDC_ENDPOINT_HOSTS").into_iter().map(|h| h.to_ascii_lowercase()).collect(),
         });
         let auth = AuthConfig {
             oidc,
@@ -185,6 +190,7 @@ impl Config {
             public_url: opt("PUBLIC_URL").map(|u| u.trim_end_matches('/').to_string()),
             status_token: opt("STATUS_TOKEN"),
             insecure_cookies: on("AUTH_INSECURE_COOKIES"),
+            trusted_proxies: list("TRUSTED_PROXIES"),
             allowed_hosts: list("ALLOWED_HOSTS").into_iter().map(|h| h.to_ascii_lowercase()).collect(),
         };
         let mcp_write = env("MCP_WRITE", "off");

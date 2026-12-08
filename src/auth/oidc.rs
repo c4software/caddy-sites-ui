@@ -75,6 +75,17 @@ impl Oidc {
     }
 
     /// An endpoint of the provider: https, unless OIDC_ALLOW_HTTP
+    fn endpoint_host_ok(&self, endpoint: &str) -> bool {
+        let issuer = url::Url::parse(&self.cfg.issuer).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase));
+        match url::Url::parse(endpoint) {
+            Ok(u) if u.username().is_empty() && u.password().is_none() => {
+                let host = u.host_str().unwrap_or_default().to_ascii_lowercase();
+                Some(&host) == issuer.as_ref() || self.cfg.endpoint_hosts.contains(&host)
+            }
+            _ => false,
+        }
+    }
+
     fn secure(&self, url: &str) -> bool {
         url.starts_with("https://") || (self.cfg.allow_http && url.starts_with("http://"))
     }
@@ -106,6 +117,12 @@ impl Oidc {
         let endpoints = [Some(&m.authorization_endpoint), Some(&m.token_endpoint), m.userinfo_endpoint.as_ref()];
         if let Some(bad) = endpoints.into_iter().flatten().find(|u| !self.secure(u)) {
             return Err(fail("provider", format!("endpoint not in https: {bad}")));
+        }
+        // The secret and the tokens go to the issuer's host only (or hosts
+        // named in OIDC_ENDPOINT_HOSTS): a changed discovery document cannot
+        // send them elsewhere, to a service of the local network say
+        if let Some(bad) = [Some(&m.token_endpoint), m.userinfo_endpoint.as_ref()].into_iter().flatten().find(|u| !self.endpoint_host_ok(u)) {
+            return Err(fail("provider", format!("endpoint on another host: {bad} (OIDC_ENDPOINT_HOSTS)")));
         }
         *cached = Some((Instant::now(), m.clone()));
         Ok(m)

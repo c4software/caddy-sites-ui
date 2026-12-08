@@ -140,11 +140,15 @@ pub fn covers(site: &str, host: &str) -> bool {
 }
 
 impl Detail {
-    pub fn add(&mut self, host: &str, r: &Request) {
+    /// `keep`: hosts of the sites, never pushed out by others
+    pub fn add(&mut self, host: &str, r: &Request, keep: &dyn Fn(&str) -> bool) {
         if self.hosts.len() >= MAX_HOSTS && !self.hosts.contains_key(host) {
-            // The least requested host makes room: scanners with made-up
-            // hosts replace each other, not the sites
-            if let Some(min) = self.totals.iter().min_by_key(|(_, n)| **n).map(|(k, _)| k.clone()) {
+            // The least requested host makes room, one that is no site's
+            // first: hosts made up by a client never push out a site
+            let pick = |any: bool| self.totals.iter().filter(|(k, _)| any || !keep(k)).min_by_key(|(_, n)| **n).map(|(k, _)| k.clone());
+            let victim = pick(false).or_else(|| if keep(host) { pick(true) } else { None });
+            let Some(min) = victim else { return };
+            {
                 self.hosts.remove(&min);
                 self.totals.remove(&min);
             }
@@ -265,10 +269,10 @@ mod tests {
     fn classes_and_hours() {
         let mut d = Detail::default();
         let t0 = 1_000_000 * 3600;
-        d.add("a", &req(t0 as f64 + 10.0, 200, 5.0, "/", "1.1.1.1"));
-        d.add("a", &req(t0 as f64 + 20.0, 403, 1.0, "/admin", "2.2.2.2"));
-        d.add("a", &req(t0 as f64 + 3700.0, 502, 900.0, "/", "1.1.1.1"));
-        d.add("b", &req(t0 as f64 + 30.0, 301, 3.0, "/", "3.3.3.3"));
+        d.add("a", &req(t0 as f64 + 10.0, 200, 5.0, "/", "1.1.1.1"), &|_| false);
+        d.add("a", &req(t0 as f64 + 20.0, 403, 1.0, "/admin", "2.2.2.2"), &|_| false);
+        d.add("a", &req(t0 as f64 + 3700.0, 502, 900.0, "/", "1.1.1.1"), &|_| false);
+        d.add("b", &req(t0 as f64 + 30.0, 301, 3.0, "/", "3.3.3.3"), &|_| false);
         let r = d.report(&["a".into()], t0, t0 + 7200);
         assert_eq!(r.total, 3);
         assert_eq!(r.bytes, 300);
@@ -290,10 +294,10 @@ mod tests {
         let mut d = Detail::default();
         let t0 = 1_000_000 * 3600;
         let r = |ip, country| Request { ts: t0 as f64 + 5.0, status: 200, ms: 1.0, bytes: 1, path: "/", ip, country };
-        d.add("a.example.com", &r("1.1.1.1", "?"));
-        d.add("a.example.com", &r("1.1.1.1", "?"));
-        d.add("b.example.com", &r("2.2.2.2", "?"));
-        d.add("x.b.example.com", &r("3.3.3.3", "FR"));
+        d.add("a.example.com", &r("1.1.1.1", "?"), &|_| false);
+        d.add("a.example.com", &r("1.1.1.1", "?"), &|_| false);
+        d.add("b.example.com", &r("2.2.2.2", "?"), &|_| false);
+        d.add("x.b.example.com", &r("3.3.3.3", "FR"), &|_| false);
         // One label below only
         assert_eq!(d.report(&["*.example.com".into()], t0, t0).total, 3);
         // Located later: the "?" of 1.1.1.1 move to its country, 2.2.2.2 stays unknown
@@ -324,10 +328,10 @@ mod tests {
         let mut d = Detail::default();
         // A frequent path, then a scan of many one-off paths
         for _ in 0..50 {
-            d.add("a", &req(3600.0, 200, 1.0, "/", "1.1.1.1"));
+            d.add("a", &req(3600.0, 200, 1.0, "/", "1.1.1.1"), &|_| false);
         }
         for i in 0..(TOP * 3) {
-            d.add("a", &req(3600.0, 404, 1.0, &format!("/scan/{i}"), "9.9.9.9"));
+            d.add("a", &req(3600.0, 404, 1.0, &format!("/scan/{i}"), "9.9.9.9"), &|_| false);
         }
         let h = &d.hosts["a"][&3600];
         assert_eq!(h.paths.len(), TOP);
@@ -343,21 +347,32 @@ mod tests {
     fn hosts_are_bounded() {
         let mut d = Detail::default();
         for _ in 0..10 {
-            d.add("site.example.com", &req(3600.0, 200, 1.0, "/", "1.1.1.1"));
+            d.add("site.example.com", &req(3600.0, 200, 1.0, "/", "1.1.1.1"), &|_| false);
         }
         for i in 0..(MAX_HOSTS * 2) {
-            d.add(&format!("junk{i}.test"), &req(3600.0, 404, 1.0, "/", "9.9.9.9"));
+            d.add(&format!("junk{i}.test"), &req(3600.0, 404, 1.0, "/", "9.9.9.9"), &|h| h == "site.example.com");
         }
         assert!(d.hosts.len() <= MAX_HOSTS);
         assert_eq!(d.report(&["site.example.com".into()], 3600, 3600).total, 10);
+        // A site with one request stays, however busy the made-up hosts are
+        let mut d = Detail::default();
+        let keep = |h: &str| h == "quiet.example.com";
+        d.add("quiet.example.com", &req(3600.0, 200, 1.0, "/", "1.1.1.1"), &keep);
+        for i in 0..(MAX_HOSTS * 2) {
+            for _ in 0..3 {
+                d.add(&format!("junk{i}.test"), &req(3600.0, 404, 1.0, "/", "9.9.9.9"), &keep);
+            }
+        }
+        assert!(d.hosts.len() <= MAX_HOSTS);
+        assert_eq!(d.report(&["quiet.example.com".into()], 3600, 3600).total, 1);
     }
 
     #[test]
     fn wildcards() {
         let mut d = Detail::default();
-        d.add("a.example.com", &req(3600.0, 200, 1.0, "/", "1.1.1.1"));
-        d.add("b.example.com", &req(3600.0, 200, 1.0, "/", "1.1.1.1"));
-        d.add("x.a.example.com", &req(3600.0, 200, 1.0, "/", "1.1.1.1"));
+        d.add("a.example.com", &req(3600.0, 200, 1.0, "/", "1.1.1.1"), &|_| false);
+        d.add("b.example.com", &req(3600.0, 200, 1.0, "/", "1.1.1.1"), &|_| false);
+        d.add("x.a.example.com", &req(3600.0, 200, 1.0, "/", "1.1.1.1"), &|_| false);
         assert_eq!(d.report(&["*.example.com".into()], 3600, 3600).total, 2);
         // Listed twice (a host and the wildcard covering it): counted once
         assert_eq!(d.report(&["*.example.com".into(), "a.example.com".into()], 3600, 3600).total, 2);
