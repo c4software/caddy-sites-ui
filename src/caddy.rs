@@ -83,6 +83,15 @@ fn clean(output: &str) -> String {
     errors.join("\n")
 }
 
+/// A file deleted when this is dropped
+struct Removed(PathBuf);
+
+impl Drop for Removed {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// User and group `nobody`
 const NOBODY: u32 = 65534;
 
@@ -107,6 +116,8 @@ impl Caddy {
         let json = self.exec(&["adapt", "--config", &caddyfile, "--adapter", "caddyfile"], user).await?;
         let file = std::env::temp_dir().join(format!("caddy-sites-ui-{}.json", crate::auth::session::token()));
         crate::auth::session::write_private(&file, &String::from_utf8_lossy(&json)).map_err(|e| format!("configuration adaptée non écrite : {e}"))?;
+        // Removed however this ends (it holds Caddy's expanded {$VAR})
+        let _gone = Removed(file.clone());
         let path = file.to_string_lossy().to_string();
         let mut full: Vec<&str> = args.to_vec();
         // JSON: no adapter
@@ -114,9 +125,7 @@ impl Caddy {
         if args[0] == "reload" {
             full.extend(["--address", &self.cfg.admin]);
         }
-        let done = self.exec(&full, None).await;
-        let _ = std::fs::remove_file(&file);
-        done.map(|_| ())
+        self.exec(&full, None).await.map(|_| ())
     }
 
     /// Runs caddy with these arguments; its standard output when it succeeds
