@@ -297,7 +297,9 @@ no data), `/healthz` for the container's healthcheck, `/mcp` (its own token) and
 In every mode, the page answers only to the names it knows: an IP address, `localhost`, a name without a dot
 (a container), `PUBLIC_URL`, `UI_HOST`, `ALLOWED_HOSTS` and the sites' own hosts; any other `Host` gets 421. A web
 page cannot then reach it through a name of its own pointed here (DNS rebinding). Site text typed in the editor
-may import snippets only, not files, and may not use `{file.…}`.
+may import snippets only, not files, and may not use `{file.…}`. Whatever its form, the text is read
+(imports, snippets, `{$VAR}`) by `caddy adapt` as the `nobody` user, which cannot read the session key or this
+program's environment; the configuration files must then be readable by all (the default).
 
 ## MCP server
 

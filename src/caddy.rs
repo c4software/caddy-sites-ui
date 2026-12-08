@@ -83,14 +83,36 @@ fn clean(output: &str) -> String {
     errors.join("\n")
 }
 
+/// User and group `nobody`
+const NOBODY: u32 = 65534;
+
+fn running_as_root() -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata("/proc/self").is_ok_and(|m| m.uid() == 0)
+}
+
 impl Caddy {
     pub fn new(cfg: Arc<Config>) -> Caddy {
         Caddy { history: History::new(&cfg.conf_dir, &cfg.caddyfile, &cfg.sites_dir), cfg, lock: Mutex::new(()) }
     }
 
     async fn run(&self, args: &[&str]) -> Result<(), String> {
+        // The text is read (imports, snippets, {$VAR}) by a user that cannot
+        // read this program's files and environment: an import of them fails
+        // without its content being quoted back. Caddy then checks it as root
+        // (log files, certificates).
+        if args[0] == "validate" && running_as_root() {
+            self.exec(&["adapt"], Some(NOBODY)).await?;
+        }
+        self.exec(args, None).await
+    }
+
+    async fn exec(&self, args: &[&str], user: Option<u32>) -> Result<(), String> {
         let caddyfile = self.cfg.caddyfile.to_string_lossy().to_string();
         let mut cmd = Command::new(&self.cfg.caddy_bin);
+        if let Some(id) = user {
+            cmd.uid(id).gid(id).env("HOME", "/nonexistent").env("XDG_CONFIG_HOME", "/nonexistent").env("XDG_DATA_HOME", "/nonexistent");
+        }
         cmd.args(args)
             .args(["--config", &caddyfile, "--adapter", "caddyfile"])
             .current_dir(&self.cfg.conf_dir)
@@ -106,6 +128,10 @@ impl Caddy {
         }
         // Bounded: a change holds the edit lock, a Caddy that hangs must not hold it long
         let limit = if args[0] == "reload" { 30 } else { 45 };
+        // adapt writes the whole configuration as JSON: not needed
+        if args[0] == "adapt" {
+            cmd.stdout(std::process::Stdio::null());
+        }
         let out = tokio::time::timeout(Duration::from_secs(limit), cmd.output())
             .await
             .map_err(|_| format!("caddy {} ne répond pas", args[0]))?
