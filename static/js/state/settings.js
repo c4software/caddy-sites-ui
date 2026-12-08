@@ -1,6 +1,7 @@
 // Settings view: snippet of each form option, access restrictions, snippets.
 
 import { ApiError, api } from '../lib/api.js';
+import { store, stored } from '../lib/format.js';
 
 export const ROLES = [
   { key: 'tls_no_hsts', title: 'Base', when: 'Dans chaque site', none: 'Les sites n’importent aucune base',
@@ -20,10 +21,42 @@ export const MCP_MODES = {
   raw: 'modifie aussi le texte Caddyfile des sites',
 };
 
+/** Tabs of the settings page: id, label */
+export const SETTINGS_TABS = [
+  ['form', 'Formulaire'],
+  ['acces', 'Accès'],
+  ['snippets', 'Snippets'],
+  ['mcp', 'MCP'],
+  ['supervision', 'Supervision'],
+  ['historique', 'Historique'],
+];
+const SET_TAB = 'settings-tab';
+const firstTab = () => {
+  const t = stored(SET_TAB);
+  return SETTINGS_TABS.some((x) => x[0] === t) ? t : 'form';
+};
+
 const lines = (t) => t.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
 
 export const settings = () => ({
   ROLES,
+  SETTINGS_TABS,
+  /** Tab shown, kept in the browser */
+  setTab: firstTab(),
+  openSetTab(id) {
+    this.setTab = id;
+    store(SET_TAB, id);
+  },
+  /** On a phone the tabs scroll in their track: the open one is brought into view */
+  centerTab(track) {
+    requestAnimationFrame(() => {
+      const on = track.querySelector('[aria-pressed="true"]');
+      if (!on) return;
+      const box = track.getBoundingClientRect();
+      const b = on.getBoundingClientRect();
+      track.scrollLeft += b.left - box.left - (box.width - b.width) / 2;
+    });
+  },
   /** As read from the server */
   settings: null,
   /** MCP server as read, the mode chosen, and a new token (shown once) */

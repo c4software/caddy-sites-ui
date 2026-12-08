@@ -1,14 +1,19 @@
 <section class="flex flex-col flex-1 min-h-0">
   <header class="min-h-14 shrink-0 px-4 lg:px-6 py-2 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-neutral-800">
     <h1 class="hidden lg:block text-lg font-semibold">Réglages</h1>
-    <span class="text-sm text-neutral-500" x-text="settings && 'enregistrés dans ' + settings.file"></span>
+    <div class="range" role="group" aria-label="Partie" x-init="centerTab($el)">
+      <template x-for="[id, label] in SETTINGS_TABS" :key="id">
+        <button type="button" :aria-pressed="setTab === id ? 'true' : 'false'" @click="openSetTab(id)" x-text="label"></button>
+      </template>
+    </div>
+    <span x-show="setTab === 'form' || setTab === 'acces'" class="text-sm text-neutral-500" x-text="settings && 'enregistrés dans ' + settings.file"></span>
   </header>
   <div class="flex-1 min-h-0 overflow-y-auto px-4 lg:px-6 py-6 space-y-8 max-w-5xl" x-show="settings">
-    <div x-show="settings && !settings.snippets_file" class="rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200">
+    <div x-show="settings && !settings.snippets_file && (setTab === 'form' || setTab === 'acces' || setTab === 'snippets')" class="rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200">
       Aucun fichier de snippets à côté du Caddyfile : créez par exemple <code>snippets.caddy</code> et ajoutez <code>import snippets.caddy</code> au Caddyfile pour pouvoir en ajouter depuis cette page.
     </div>
 
-    <section>
+    <section x-show="setTab === 'form'">
       <h2 class="text-sm font-semibold text-neutral-200">Ce que le formulaire ajoute aux sites</h2>
       <p class="text-xs text-neutral-400 mt-1 max-w-3xl">Un site créé avec le formulaire est un fichier qui importe vos snippets. Choisissez ici quel snippet correspond à chaque option. Avec « (aucun) », l'option n'apparaît pas dans le formulaire.</p>
       <div class="mt-3 grid gap-6 xl:grid-cols-[1fr_24rem]">
@@ -46,7 +51,7 @@
       <div class="mt-3 flex justify-end"><button @click="saveRoles()" class="btn-ok">Enregistrer</button></div>
     </section>
 
-    <section>
+    <section x-show="setTab === 'acces'">
       <h2 class="text-sm font-semibold text-neutral-200">Qui peut accéder au site</h2>
       <p class="text-xs text-neutral-500 mt-1">Les choix proposés dans le formulaire, en plus d'« Internet ». Chacun est un snippet qui ferme la connexion des adresses non autorisées.</p>
       <div class="mt-3 space-y-3">
@@ -63,7 +68,7 @@
             </div>
             <label x-show="a.editable" class="block"><span class="text-xs text-neutral-400">Adresses autorisées, une par ligne <span class="text-neutral-600">(IP, plage CIDR ou private_ranges ; les autres voient la connexion fermée)</span></span>
               <textarea x-model="a.ranges" class="mt-1 w-full h-24 inp font-mono text-[12px]"></textarea></label>
-            <p x-show="!a.editable" class="text-xs text-neutral-500">Ce snippet ne contient pas qu'une liste d'adresses : modifiez-le dans la section Snippets ci-dessous. Seul le libellé est modifiable ici.</p>
+            <p x-show="!a.editable" class="text-xs text-neutral-500">Ce snippet ne contient pas qu'une liste d'adresses : modifiez-le dans l'onglet Snippets. Seul le libellé est modifiable ici.</p>
           </div>
         </template>
       </div>
@@ -79,7 +84,7 @@
       </div>
     </section>
 
-    <section>
+    <section x-show="setTab === 'snippets'">
       <h2 class="text-sm font-semibold text-neutral-200">Snippets</h2>
       <p class="text-xs text-neutral-500 mt-1">Les blocs <code>(nom) { … }</code> du Caddyfile et des fichiers <code>*.caddy</code> voisins. Chaque modification est validée par Caddy puis appliquée, ou annulée.</p>
       <div class="mt-3 space-y-2">
@@ -107,7 +112,7 @@
       </details>
     </section>
 
-    <section>
+    <section x-show="setTab === 'mcp'">
       <h2 class="text-sm font-semibold text-neutral-200">Serveur MCP</h2>
       <p class="text-xs text-neutral-500 mt-1 max-w-4xl">Un agent (Claude ou tout client MCP) lit les sites, le trafic, les certificats et les blocages sur <code class="font-mono">/mcp</code>, avec un jeton. Le trafic vient d'Internet : un chemin ou un user agent peut contenir du texte destiné à l'agent. N'ouvrez les modifications qu'à un agent dont vous relisez les changements.</p>
       <div x-show="mcp" class="mt-3 rounded-lg border border-neutral-800 p-4 space-y-4">
@@ -147,12 +152,12 @@
       </div>
     </section>
 
-    <section>
+    <section x-show="setTab === 'supervision'">
       <h2 class="text-sm font-semibold text-neutral-200">Supervision</h2>
       <p class="text-xs text-neutral-500 mt-1">Cette interface n'envoie pas d'alertes. Son état est lisible en JSON sur <a href="/api/status" target="_blank" class="text-emerald-400 hover:underline font-mono">/api/status</a> : cibles injoignables, erreurs serveur et requêtes refusées sur 5 minutes, certificats qui expirent. Un outil de supervision (Home Assistant, Uptime Kuma, Gatus…) l'interroge et décide quand prévenir ; exemple dans le README.</p>
     </section>
 
-    <section>
+    <section x-show="setTab === 'historique'">
       <h2 class="text-sm font-semibold text-neutral-200">Historique des modifications</h2>
       <p class="text-xs text-neutral-500 mt-1">Les fichiers modifiés depuis cette page, du plus récent au plus ancien. Chacun garde ses 50 dernières versions, y compris après une suppression.</p>
       <p x-show="!histFiles.length" class="mt-3 text-sm text-neutral-500">Aucune modification enregistrée pour l'instant.</p>
