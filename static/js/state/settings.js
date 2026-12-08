@@ -46,13 +46,26 @@ export const settings = () => ({
   openSetTab(id) {
     this.setTab = id;
     store(SET_TAB, id);
+    if (this.$refs.setBody) this.$refs.setBody.scrollTop = 0;
+    this.$nextTick(() => this.centerTab(this.$refs.setTabs));
+  },
+  /** Arrows, Home and End move between the tabs */
+  tabKey(e) {
+    const n = SETTINGS_TABS.length;
+    const i = SETTINGS_TABS.findIndex((x) => x[0] === this.setTab);
+    const next = { ArrowRight: (i + 1) % n, ArrowLeft: (i - 1 + n) % n, Home: 0, End: n - 1 }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    this.openSetTab(SETTINGS_TABS[next][0]);
+    this.$nextTick(() => this.$refs.setTabs?.querySelector('[aria-selected="true"]')?.focus());
   },
   /** On a phone the tabs scroll in their track: the open one is brought into view */
   centerTab(track) {
     requestAnimationFrame(() => {
-      const on = track.querySelector('[aria-pressed="true"]');
+      const on = track?.querySelector('[aria-selected="true"]');
       if (!on) return;
       const box = track.getBoundingClientRect();
+      if (!box.width) return; // view still hidden
       const b = on.getBoundingClientRect();
       track.scrollLeft += b.left - box.left - (box.width - b.width) / 2;
     });
