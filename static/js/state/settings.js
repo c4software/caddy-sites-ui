@@ -28,13 +28,14 @@ export const SETTINGS_TABS = [
   ['form', 'Formulaire'],
   ['acces', 'Accès'],
   ['snippets', 'Snippets'],
+  ['mcp', 'MCP'],
   ['jetons', 'Jetons'],
   ['supervision', 'Supervision'],
   ['historique', 'Historique'],
 ];
 const SET_TAB = 'settings-tab';
 const firstTab = () => {
-  const t = stored(SET_TAB) === 'mcp' ? 'jetons' : stored(SET_TAB);
+  const t = stored(SET_TAB);
   return SETTINGS_TABS.some((x) => x[0] === t) ? t : 'form';
 };
 
@@ -48,6 +49,7 @@ export const settings = () => ({
   openSetTab(id) {
     this.setTab = id;
     store(SET_TAB, id);
+    if (id === 'mcp') this.refreshMcp();
     if (this.$refs.setBody) this.$refs.setBody.scrollTop = 0;
     this.$nextTick(() => this.centerTab(this.$refs.setTabs));
   },
@@ -77,6 +79,11 @@ export const settings = () => ({
   SCOPES,
   /** Tokens as read, the one being made, and the one shown */
   tok: null,
+  /** MCP server (tools and the rights they need) and its journal */
+  mcpInfo: null,
+  mcpLog: [],
+  mcpWritesOnly: false,
+  mcpSeq: 0,
   newTok: { name: '', scope: 'status' },
   shownTok: null,
   /** Being edited */
@@ -105,6 +112,7 @@ export const settings = () => ({
     this.loadSettings().catch((e) => this.toast('Réglages illisibles', e));
     this.shownTok = null;
     this.loadTokens().catch((e) => this.toast('Jetons illisibles', e));
+    this.loadMcp().catch((e) => this.toast('Serveur MCP illisible', e));
     this.loadHistoryFiles();
   },
 
@@ -214,6 +222,37 @@ export const settings = () => ({
       action: () => this.settingsRun(() => api('DELETE', `/api/snippets/${encodeURIComponent(x.name)}`), `${x.name} supprimé · Caddy rechargé`),
     };
   },
+
+  async loadMcp() {
+    const seq = ++this.mcpSeq;
+    const [info, log] = await Promise.all([api('GET', '/api/mcp'), api('GET', `/api/mcp/log?limit=1000&writes=${this.mcpWritesOnly}`)]);
+    // An older answer arriving late is dropped
+    if (seq !== this.mcpSeq) return;
+    this.mcpInfo = info;
+    this.mcpLog = log.entries;
+  },
+  refreshMcp() { this.loadMcp().catch((e) => this.toast('Journal MCP illisible', e)); },
+  toggleMcpWrites() {
+    this.mcpWritesOnly = !this.mcpWritesOnly;
+    this.refreshMcp();
+  },
+  /** Names of the tokens that open /mcp */
+  mcpTokenNames() {
+    if (!this.tok || this.tok.broken) return [];
+    return [...this.tok.tokens.filter((t) => t.scope !== 'status').map((t) => t.name), ...this.tok.env.filter((e) => !e.off && e.scope !== 'status').map((e) => e.var)];
+  },
+  /** From the token list when read (kept fresh by the Jetons tab), else from the server */
+  mcpOn() { return this.tok ? this.mcpTokenNames().length > 0 : !!(this.mcpInfo && this.mcpInfo.on); },
+  mcpState() {
+    if (!this.mcpInfo && !this.tok) return '';
+    if (!this.mcpOn()) return 'Désactivé : aucun jeton n’ouvre /mcp';
+    const n = this.mcpTokenNames();
+    return `Actif · ${n.length} jeton${n.length > 1 ? 's' : ''} : ${n.join(', ')}`;
+  },
+  mcpUrl() { return `${location.origin}/mcp`; },
+  mcpTools(need) { return this.mcpInfo ? this.mcpInfo.tools.filter((t) => t.need === need) : []; },
+  mcpRawTools() { return this.mcpInfo ? this.mcpInfo.tools.filter((t) => t.raw_text).map((t) => t.name).join(', ') : ''; },
+  mcpResult(e) { return e.ok ? 'ok' : (e.error || 'erreur'); },
 
   async loadTokens() {
     this.tok = await api('GET', '/api/tokens');

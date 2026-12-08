@@ -335,6 +335,10 @@ Read tools: `status`, `overview`, `list_sites`, `get_site` (with its Caddyfile t
 form's fields (`spec`), and with `raw` also as Caddyfile text. Each tool is a request to the API, with
 its checks: a site Caddy refuses is put back and the tool says why. Changes are logged with `mcp:<token name>` as their author.
 
+The settings page (tab *MCP*) shows whether the server is on and through which tokens, the tools each right
+opens, and a journal of the tools called: when, with which token, the arguments (long text by its size only),
+the result and the time taken. The last 1000 calls are kept in `mcp-log.jsonl` of `STATE_DIR`.
+
 Traffic is written by anyone on the Internet: a path or a user agent can hold text meant for the agent (prompt
 injection). The tools hand it under `untrusted_request_data` and tell the agent not to act on it, which lowers
 the risk but does not remove it. Give `write` only to an agent whose changes are reviewed, and never give

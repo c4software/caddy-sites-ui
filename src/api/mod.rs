@@ -102,6 +102,8 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
         .route("/api/settings", get(settings::get).put(settings::put_roles))
         .route("/api/access/{name}", put(settings::put_access).delete(settings::delete_access))
         .route("/api/snippets/{name}", put(settings::put_snippet).delete(settings::delete_snippet))
+        .route("/api/mcp", get(tokens::mcp))
+        .route("/api/mcp/log", get(tokens::mcp_log))
         .route("/api/tokens", get(tokens::list).post(tokens::create))
         .route("/api/tokens/{id}", axum::routing::put(tokens::edit).delete(tokens::revoke))
         .route("/api/tokens/{id}/secret", get(tokens::secret))
@@ -211,6 +213,18 @@ mod tests {
         assert_eq!(send(&r, "POST", "/mcp", &[("authorization", &auth(&kuma))]).await, StatusCode::UNAUTHORIZED);
         assert_eq!(send(&r, "POST", "/mcp", &[("authorization", &auth(&agent))]).await, StatusCode::BAD_REQUEST);
         assert!(crate::auth::status_bearer(&state, &bearer(&agent)));
+        // A tool called is in the journal, with the token's name; the page only reads it
+        let req = HttpRequest::builder().method("POST").uri("/mcp").header("content-type", "application/json").header("authorization", auth(&agent));
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete_site","arguments":{"name":"x"}}}"#;
+        assert_eq!(r.clone().oneshot(req.body(Body::from(body)).unwrap()).await.unwrap().status(), StatusCode::OK);
+        let (s, v) = call("GET", "/api/mcp/log", "", false).await;
+        assert_eq!(s, StatusCode::OK);
+        let e = &v["entries"][0];
+        assert_eq!((e["token"].as_str(), e["tool"].as_str(), e["write"].as_bool(), e["ok"].as_bool()), (Some("Claude"), Some("delete_site"), Some(true), Some(false)));
+        assert_eq!(call("GET", "/api/mcp/log", "", true).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call("GET", "/api/mcp", "", true).await.0, StatusCode::FORBIDDEN);
+        let (_, v) = call("GET", "/api/mcp", "", false).await;
+        assert!(v["on"] == true && v["tools"].as_array().unwrap().iter().any(|t| t["name"] == "update_site" && t["need"] == "write" && t["raw_text"] == true));
         // Bad input; an agent changes no token
         assert_eq!(call("POST", "/api/tokens", r#"{"name":"  ","scope":"read"}"#, false).await.0, StatusCode::BAD_REQUEST);
         assert_eq!(call("POST", "/api/tokens", r#"{"name":"x","scope":"all"}"#, false).await.0, StatusCode::BAD_REQUEST);

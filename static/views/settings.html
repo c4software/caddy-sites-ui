@@ -112,6 +112,64 @@
       </details>
     </section>
 
+    <section role="tabpanel" id="panel-mcp" aria-labelledby="tab-mcp" x-show="setTab === 'mcp'">
+      <h2 class="text-sm font-semibold text-neutral-200">Serveur MCP</h2>
+      <p class="text-xs text-neutral-500 mt-1 max-w-4xl">Un agent (Claude ou tout client MCP) lit les sites, le trafic, les certificats et les blocages sur <code class="font-mono">/mcp</code>, et les modifie si son jeton le permet. Le trafic vient d'Internet : un chemin ou un user agent peut contenir du texte destiné à l'agent. Ne donnez les droits de modification qu'à un agent dont vous relisez les changements.</p>
+
+      <div class="mt-3 rounded-lg border border-neutral-800 p-4 space-y-3">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+          <span class="w-2 h-2 rounded-full" :class="mcpOn() ? 'bg-emerald-500' : 'bg-neutral-600'"></span>
+          <span class="text-neutral-100 min-w-0" x-text="mcpState()"></span>
+          <button type="button" @click="openSetTab('jetons')" class="btn ml-auto">Gérer les jetons</button>
+        </div>
+        <div class="space-y-1">
+          <div class="text-xs text-neutral-400">Pour Claude Code (le jeton s'affiche dans l'onglet Jetons)</div>
+          <div class="flex items-start gap-2">
+            <code class="flex-1 min-w-0 break-all rounded-md border border-neutral-800 bg-neutral-900 px-3 py-2 text-[12px] text-neutral-200" x-text="mcpCommand()"></code>
+            <button @click="copyText(mcpCommand())" class="btn shrink-0">Copier</button>
+          </div>
+        </div>
+      </div>
+
+      <h3 class="mt-6 text-sm font-semibold text-neutral-200">Outils</h3>
+      <div class="mt-2 grid gap-3 md:grid-cols-2">
+        <div class="rounded-lg border border-neutral-800 p-3">
+          <div class="text-xs text-neutral-400">Tout jeton MCP (lecture)</div>
+          <div class="mt-2 flex flex-wrap gap-1.5">
+            <template x-for="t in mcpTools('read')" :key="t.name"><code class="rounded bg-neutral-800/70 px-1.5 py-0.5 text-[12px] text-neutral-200" :title="t.description" x-text="t.name"></code></template>
+          </div>
+        </div>
+        <div class="rounded-lg border border-neutral-800 p-3">
+          <div class="text-xs text-neutral-400">Avec « modification »</div>
+          <div class="mt-2 flex flex-wrap gap-1.5">
+            <template x-for="t in mcpTools('write')" :key="t.name"><code class="rounded bg-amber-950/50 px-1.5 py-0.5 text-[12px] text-amber-200" :title="t.description" x-text="t.name"></code></template>
+          </div>
+          <p class="mt-2 text-[11px] text-neutral-500">Avec « texte Caddyfile », <span x-text="mcpRawTools()"></span> acceptent aussi le texte du site.</p>
+        </div>
+      </div>
+
+      <div class="mt-6 flex flex-wrap items-center gap-3">
+        <h3 class="text-sm font-semibold text-neutral-200">Journal</h3>
+        <label class="flex items-center gap-2 text-xs text-neutral-400"><input type="checkbox" :checked="mcpWritesOnly" @change="toggleMcpWrites()"> modifications seulement</label>
+        <button type="button" @click="refreshMcp()" class="btn ml-auto">Actualiser</button>
+      </div>
+      <p class="text-xs text-neutral-500 mt-1">Chaque outil appelé, avec le jeton utilisé ; les 1000 derniers sont gardés. Les textes longs sont réduits à leur taille et ce qui ressemble à un secret est masqué.</p>
+      <p x-show="!mcpLog.length" class="mt-3 text-sm text-neutral-500">Aucun appel pour l'instant.</p>
+      <div x-show="mcpLog.length" class="mt-3 divide-y divide-neutral-800 border-y border-neutral-800">
+        <template x-for="(e, i) in mcpLog" :key="i + '-' + e.t + e.tool">
+          <div class="py-2 flex flex-wrap sm:grid sm:grid-cols-[10rem_8rem_10rem_1fr] gap-x-3 gap-y-0.5 text-[12px]">
+            <span class="text-neutral-500 tabular-nums" x-text="dateTime(e.t)"></span>
+            <span class="text-neutral-300 truncate" :title="e.token" x-text="e.token"></span>
+            <code class="font-mono" :class="e.write ? 'text-amber-300' : 'text-neutral-200'" x-text="e.tool"></code>
+            <div class="min-w-0 w-full sm:w-auto">
+              <code class="block font-mono text-neutral-400 break-all" x-text="e.args"></code>
+              <span class="text-[11px]" :class="e.ok ? 'text-emerald-400' : 'text-rose-400'" x-text="mcpResult(e) + ' · ' + e.ms + ' ms'"></span>
+            </div>
+          </div>
+        </template>
+      </div>
+    </section>
+
     <section role="tabpanel" id="panel-jetons" aria-labelledby="tab-jetons" x-show="setTab === 'jetons'">
       <h2 class="text-sm font-semibold text-neutral-200">Jetons d'accès</h2>
       <p class="text-xs text-neutral-500 mt-1 max-w-4xl">Pour ce qui appelle cette interface sans session : un outil de supervision sur <code class="font-mono">/api/status</code>, ou un agent (Claude ou tout client MCP) sur <code class="font-mono">/mcp</code>. Un jeton par usage, pour pouvoir en révoquer un sans toucher aux autres. Les jetons sont gardés dans <code class="font-mono">tokens.json</code> du dossier d'état et restent affichables ici. Le trafic qu'un agent lit vient d'Internet et peut contenir du texte qui lui est destiné : ne donnez les droits de modification qu'à un agent dont vous relisez les changements.</p>

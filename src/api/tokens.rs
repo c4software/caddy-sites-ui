@@ -138,3 +138,22 @@ pub async fn secret(State(app): Shared, agent: Option<Extension<FromMcp>>, Path(
     eprintln!("tokens: {} shown on the settings page", crate::app::loggable(&k.name));
     Ok(Json(json!({ "token": token })))
 }
+
+/// The MCP server for the page: on or off, and every tool with the right it needs
+pub async fn mcp(State(app): Shared, agent: Option<Extension<FromMcp>>) -> ApiResult {
+    not_agent(&agent)?;
+    Ok(Json(json!({ "on": app.tokens.mcp_on(), "tools": crate::mcp::catalog() })))
+}
+
+#[derive(Deserialize)]
+pub struct LogQuery {
+    limit: Option<usize>,
+    writes: Option<bool>,
+}
+
+/// Tools called, newest first
+pub async fn mcp_log(State(app): Shared, agent: Option<Extension<FromMcp>>, axum::extract::Query(q): axum::extract::Query<LogQuery>) -> ApiResult {
+    not_agent(&agent)?;
+    let limit = q.limit.unwrap_or(200).clamp(1, 1000);
+    Ok(Json(json!({ "entries": app.mcp_log.recent(limit, q.writes.unwrap_or(false)) })))
+}

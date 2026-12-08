@@ -25,6 +25,7 @@ mod health;
 mod history;
 mod logs;
 mod mcp;
+mod mcplog;
 mod search;
 mod settings;
 mod sites;

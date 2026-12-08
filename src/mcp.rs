@@ -23,6 +23,23 @@ use tower::ServiceExt;
 #[derive(Clone)]
 pub struct FromMcp;
 
+/// Tools that change something
+const CHANGES: [&str; 6] = ["create_site", "update_site", "set_site_enabled", "delete_site", "block_ip", "unblock_ip"];
+
+/// Every tool, with the right it needs, for the settings page
+pub fn catalog() -> Vec<Value> {
+    let read: Vec<Value> = tools(false, false).iter().map(|t| t["name"].clone()).collect();
+    let form: Vec<Value> = tools(true, false).iter().map(|t| t["name"].clone()).collect();
+    tools(true, true)
+        .into_iter()
+        .map(|t| {
+            let need = if read.contains(&t["name"]) { "read" } else { "write" };
+            let raw_extra = form.contains(&t["name"]) && need == "write" && t["inputSchema"]["properties"].get("content").is_some();
+            json!({ "name": t["name"], "need": need, "raw_text": raw_extra, "description": t["description"] })
+        })
+        .collect()
+}
+
 /// Protocol versions understood, newest first
 const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 /// Requests returned by recent_requests and search_logs, at most
@@ -120,7 +137,25 @@ pub async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response
         "tools/call" => {
             let tool = params["name"].as_str().unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            match call(&app, &grant, tool, &args).await {
+            let start = std::time::Instant::now();
+            let res = call(&app, &grant, tool, &args).await;
+            let entry = crate::mcplog::Entry {
+                t: crate::tokens::now(),
+                token: grant.name.clone(),
+                tool: tool.to_string(),
+                args: crate::mcplog::summary(&args),
+                write: CHANGES.contains(&tool),
+                ok: res.is_ok(),
+                error: match &res {
+                    Err(Fail::Params(m) | Fail::Tool(m)) => Some(m.clone()),
+                    Ok(_) => None,
+                },
+                ms: start.elapsed().as_millis() as u64,
+            };
+            // The disk off the async workers
+            let log = app.clone();
+            let _ = tokio::task::spawn_blocking(move || log.mcp_log.add(entry)).await;
+            match res {
                 Ok(v) => ok(id, json!({ "content": [{ "type": "text", "text": v.to_string() }], "isError": false })),
                 Err(Fail::Params(m)) => error(id, -32602, &m),
                 Err(Fail::Tool(m)) => ok(id, json!({ "content": [{ "type": "text", "text": m }], "isError": true })),
@@ -267,12 +302,11 @@ async fn call(app: &Arc<App>, grant: &Grant, tool: &str, args: &Value) -> Result
     let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(50).clamp(1, MAX_EVENTS) as usize;
     let host = arg_str(args, "host").unwrap_or("");
     let write = grant.scope.write();
-    let changes = ["create_site", "update_site", "set_site_enabled", "delete_site", "block_ip", "unblock_ip"];
-    if changes.contains(&tool) && !write {
+    if CHANGES.contains(&tool) && !write {
         return Err(Fail::Params(format!("outil inconnu : {tool} (ce jeton ne modifie rien : droits à changer dans Réglages › Jetons, ou MCP_WRITE)")));
     }
-    if changes.contains(&tool) {
-        eprintln!("mcp: {tool} {}", crate::app::loggable(args.get("name").or(args.get("ip")).and_then(Value::as_str).unwrap_or("")));
+    if CHANGES.contains(&tool) {
+        eprintln!("mcp: {tool} {} by {}", crate::app::loggable(args.get("name").or(args.get("ip")).and_then(Value::as_str).unwrap_or("")), crate::app::loggable(&grant.name));
     }
     match tool {
         "status" => api(app, grant, Method::GET, "/api/status", None).await,
@@ -391,6 +425,15 @@ async fn api(app: &Arc<App>, grant: &Grant, method: Method, uri: &str, body: Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changes_are_the_write_tools() {
+        let mut writes: Vec<String> = catalog().iter().filter(|t| t["need"] == "write").filter_map(|t| t["name"].as_str().map(str::to_string)).collect();
+        let mut changes: Vec<String> = CHANGES.iter().map(|s| s.to_string()).collect();
+        writes.sort();
+        changes.sort();
+        assert_eq!(writes, changes);
+    }
 
     #[test]
     fn tool_list() {
