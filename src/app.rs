@@ -313,6 +313,12 @@ pub fn upstreams_of(list: &[sites::SiteInfo]) -> Vec<String> {
     list.iter().filter(|s| s.enabled).flat_map(|s| s.features.upstreams.iter().cloned()).collect()
 }
 
+/// Text from outside (a request, a provider) as one line of the server's
+/// log: control characters replaced, length bounded
+pub fn loggable(s: &str) -> String {
+    s.chars().take(200).map(|c| if c.is_control() { '?' } else { c }).collect()
+}
+
 pub fn internal(msg: &str, e: impl std::fmt::Display) -> ApiError {
     ApiError(StatusCode::INTERNAL_SERVER_ERROR, msg.into(), e.to_string())
 }

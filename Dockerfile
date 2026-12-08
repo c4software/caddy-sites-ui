@@ -12,7 +12,9 @@ RUN cargo build --release --locked
 
 FROM ${CADDY_IMAGE}
 COPY --from=build /src/target/release/caddy-sites-ui /usr/local/bin/caddy-sites-ui
-ENV CONF_DIR=/etc/caddy LOG_DIR=/logs GEO_DIR=/geo LISTEN=0.0.0.0:8080
+# STATE_DIR: session key and logouts, out of the Caddy configuration
+RUN mkdir -p /state && chmod 700 /state
+ENV CONF_DIR=/etc/caddy STATE_DIR=/state LOG_DIR=/logs GEO_DIR=/geo LISTEN=0.0.0.0:8080
 EXPOSE 8080
 ENTRYPOINT []
 CMD ["caddy-sites-ui"]

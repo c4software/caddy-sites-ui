@@ -68,6 +68,15 @@ impl Keys {
         mac
     }
 
+    /// Keyed digest of `data`, base64url (16 characters): says whether
+    /// settings changed without giving anything to guess them from
+    pub fn digest(&self, data: &[u8]) -> String {
+        let mut mac = HmacSha256::new_from_slice(&self.key).expect("any key length");
+        mac.update(b"fingerprint.");
+        mac.update(data);
+        b64(&mac.finalize().into_bytes())[..16].to_string()
+    }
+
     /// `value` signed as a cookie of this kind
     pub fn seal<T: Serialize>(&self, kind: &str, value: &T) -> String {
         let payload = b64(serde_json::to_string(value).unwrap_or_default().as_bytes());

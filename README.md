@@ -270,37 +270,51 @@ Three ways, chosen by the environment:
 - **OpenID Connect**: set `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `PUBLIC_URL` (the address
   of the page as the browser sees it); register `<PUBLIC_URL>/auth/callback` as the redirect URI at the provider.
   The code flow with PKCE is used; the ID token is read from the provider's token endpoint over TLS, and its
-  issuer, audience, expiry and nonce are checked. `OIDC_ALLOWED_USERS` (subject, username or e-mail) and
-  `OIDC_ALLOWED_GROUPS` (the `OIDC_GROUPS_CLAIM` claim, `groups` by default; add the scope that gives it to
-  `OIDC_SCOPES`) say who gets in; both empty, everyone the provider knows does. The groups claim is read flat
-  (Keycloak: a *Group Membership* mapper, its names start with `/`); an e-mail the provider marks as not verified
-  does not count. *Déconnexion* ends the session of this page only, not the one at the provider: the next login
+  issuer, audience, expiry and nonce are checked. `OIDC_ALLOWED_USERS` and `OIDC_ALLOWED_GROUPS` (the
+  `OIDC_GROUPS_CLAIM` claim, `groups` by default; add the scope that gives it to `OIDC_SCOPES`) say who gets in;
+  one of them is required, unless `OIDC_ALLOW_ANY=on` lets in everyone the provider knows. A user entry is
+  `sub:<subject>` (exact), `email:<address>` or a bare address (an e-mail the provider says it verified), or
+  `username:<name>` (`preferred_username`: only where users cannot change it themselves). The groups claim is
+  read flat (Keycloak: a *Group Membership* mapper, its names start with `/`). *Déconnexion* ends the session of this page only, not the one at the provider: the next login
   may go through without a password.
 - **One user and password**, when OIDC is not set: `AUTH_USER` and `AUTH_PASSWORD_HASH`, an Argon2 hash made with
   `docker run --rm -i ghcr.io/c4software/caddy-sites-ui caddy-sites-ui hash-password` (type the password, then
-  Enter). `AUTH_PASSWORD` takes the password in clear instead. After 10 failures in a minute, logins are refused
-  for a while.
+  Enter). `AUTH_PASSWORD` takes the password in clear instead. After 10 failures in a minute from one address,
+  its logins are refused for a while (behind a proxy on a private network, the address is the last one of
+  `X-Forwarded-For`).
 
 A login gives a session cookie (`HttpOnly`, `SameSite=Lax`, `Secure`, `__Host-` prefix) signed by the server,
 valid `SESSION_HOURS`. Its key is `SESSION_SECRET` (32 characters at least), or a key written at the first start
-in `.caddy-sites-ui/session.key` of the configuration directory; deleting it ends every session. A session also
-ends at a logout (kept in `.caddy-sites-ui/logouts.json` until its end), and when the login settings change
+in `session.key` of `STATE_DIR` (`/state` in the image: give it a volume of its own, never one Caddy reads);
+deleting it ends every session. A session also ends at a logout (kept in `logouts.json` of `STATE_DIR` until its
+end), and when the login settings change
 (user, password, provider, who gets in). The live stream of a page ends with its session. Without a session,
 the pages lead to the login and the API answers 401. Open without one: the login, the page's own files (code,
 no data), `/healthz` for the container's healthcheck, `/mcp` (its own token) and `/api/status` with
 `STATUS_TOKEN`. Each change is logged with its author (`change: PUT /api/sites/app by alice: 200`).
 
+In every mode, the page answers only to the names it knows: an IP address, `localhost`, a name without a dot
+(a container), `PUBLIC_URL`, `UI_HOST`, `ALLOWED_HOSTS` and the sites' own hosts; any other `Host` gets 421. A web
+page cannot then reach it through a name of its own pointed here (DNS rebinding). Site text typed in the editor
+may import snippets only, not files, and may not use `{file.…}`.
+
 ## MCP server
 
 With `MCP_TOKEN` set, an agent (Claude, or any MCP client) reaches the server at `<address>/mcp`
-(Streamable HTTP, JSON answers), with the header `Authorization: Bearer <MCP_TOKEN>`. Without the token, or
-with another, the answer is 401; without `MCP_TOKEN`, `/mcp` does not exist.
+(Streamable HTTP, JSON answers), with the header `Authorization: Bearer <MCP_TOKEN>` (32 characters at least,
+`openssl rand -hex 32`). Without the token, or with another, the answer is 401; without `MCP_TOKEN`, `/mcp` does
+not exist.
 
 Read tools: `status`, `overview`, `list_sites`, `get_site` (with its Caddyfile text), `site_stats`,
 `recent_requests`, `search_logs`, `list_certificates`, `list_blocks`, `history`. With `MCP_WRITE=on`, also:
-`create_site`, `update_site`, `set_site_enabled`, `delete_site`, `block_ip`, `unblock_ip`. Each tool is a request to
-the API, with its checks: a site Caddy refuses is put back and the tool says why. Changes are logged with
-`mcp` as their author.
+`create_site`, `update_site`, `set_site_enabled`, `delete_site`, `block_ip`, `unblock_ip`; sites are given with the
+form's fields (`spec`), and with `MCP_WRITE=raw` also as Caddyfile text. Each tool is a request to the API, with
+its checks: a site Caddy refuses is put back and the tool says why. Changes are logged with `mcp` as their author.
+
+Traffic is written by anyone on the Internet: a path or a user agent can hold text meant for the agent (prompt
+injection). The tools hand it under `untrusted_request_data` and tell the agent not to act on it, which lowers
+the risk but does not remove it. Keep `MCP_WRITE` off unless the agent's changes are reviewed, and never give
+`raw` to an agent that reads logs unattended.
 
 For Claude Code:
 
@@ -335,16 +349,19 @@ claude mcp add --transport http caddy https://caddy-ui.example.com/mcp --header 
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | | OpenID Connect login (see *Login*) |
 | `PUBLIC_URL` | | address of the page as the browser sees it, for the OIDC callback |
 | `OIDC_SCOPES` | `openid profile email` | |
-| `OIDC_ALLOWED_USERS`, `OIDC_ALLOWED_GROUPS` | | who gets in, comma-separated; both empty: everyone |
+| `OIDC_ALLOWED_USERS`, `OIDC_ALLOWED_GROUPS` | | who gets in, comma-separated (`sub:`, `email:`, `username:`); one required |
+| `OIDC_ALLOW_ANY` | `off` | with no list, let in everyone the provider knows |
 | `OIDC_GROUPS_CLAIM` | `groups` | claim holding the groups (ID token, else userinfo) |
 | `OIDC_ALLOW_HTTP` | `off` | accept a provider in plain http (tests only) |
 | `AUTH_USER`, `AUTH_PASSWORD_HASH`, `AUTH_PASSWORD` | | one user and its password, when OIDC is not set |
-| `SESSION_SECRET` | | key of the session cookies; none: a key kept in the configuration directory |
+| `SESSION_SECRET` | | key of the session cookies; none: a key kept in `STATE_DIR` |
+| `STATE_DIR` | `/state` (image), `CONF_DIR/.caddy-sites-ui` | session key and logouts; not a folder Caddy reads |
+| `ALLOWED_HOSTS` | | other names the page answers to, comma-separated |
 | `SESSION_HOURS` | `168` | how long a login lasts |
 | `AUTH_INSECURE_COOKIES` | `off` | cookies without `Secure` (plain http, tests only) |
-| `STATUS_TOKEN` | | bearer token that reads `/api/status` without a session |
-| `MCP_TOKEN` | | turns the MCP server on, bearer token of `/mcp` |
-| `MCP_WRITE` | `off` | MCP tools that change sites and blocks |
+| `STATUS_TOKEN` | | bearer token that reads `/api/status` without a session (32 characters at least) |
+| `MCP_TOKEN` | | turns the MCP server on, bearer token of `/mcp` (32 characters at least) |
+| `MCP_WRITE` | `off` | MCP tools that change sites and blocks: `on` (form fields), `raw` (also Caddyfile text) |
 
 Changes from the page require the header `x-requested-by: caddy-sites-ui`, which a cross-site form cannot send,
 and the API refuses any request a browser marks as coming from another site (`Sec-Fetch-Site`). The page is

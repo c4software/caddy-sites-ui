@@ -43,6 +43,8 @@ pub struct Config {
     pub listen: String,
     /// Directory holding the Caddyfile
     pub conf_dir: PathBuf,
+    /// Session key and logouts: out of CONF_DIR, which Caddy reads (STATE_DIR)
+    pub state_dir: PathBuf,
     /// Site files directory (`import sites/*.caddy` in the Caddyfile)
     pub sites_dir: PathBuf,
     pub sites_subdir: String,
@@ -98,6 +100,8 @@ pub struct AuthConfig {
     pub status_token: Option<String>,
     /// Cookies without the Secure flag (plain http, tests only)
     pub insecure_cookies: bool,
+    /// Names the page may be asked by, besides PUBLIC_URL, UI_HOST, the sites' hosts and addresses
+    pub allowed_hosts: Vec<String>,
 }
 
 #[derive(Clone, Default)]
@@ -112,14 +116,24 @@ pub struct OidcConfig {
     pub groups_claim: String,
     /// A provider in plain http (tests only)
     pub allow_http: bool,
+    /// Everyone the provider knows may log in (OIDC_ALLOW_ANY=on), when no list is set
+    pub allow_any: bool,
 }
 
 /// MCP server at /mcp: off without a token
 #[derive(Clone, Default)]
 pub struct McpConfig {
     pub token: Option<String>,
-    /// Tools that change sites and blocks (MCP_WRITE=on)
+    /// Tools that change sites and blocks (MCP_WRITE=on): with the form's fields
     pub write: bool,
+    /// MCP_WRITE=raw: also with a site's Caddyfile text (as much power as the admin)
+    pub raw: bool,
+}
+
+/// Variables of this program's own secrets: never passed to `caddy` (a
+/// Caddyfile could read them with {$VAR})
+pub fn own_secret(name: &str) -> bool {
+    ["AUTH_", "OIDC_", "SESSION_", "MCP_"].iter().any(|p| name.starts_with(p)) || name == "STATUS_TOKEN"
 }
 
 impl Config {
@@ -131,6 +145,7 @@ impl Config {
     pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Config {
         let env = |name: &str, default: &str| var(name).filter(|v| !v.trim().is_empty()).unwrap_or_else(|| default.to_string());
         let conf_dir = PathBuf::from(env("CONF_DIR", "/etc/caddy"));
+        let state_dir = std::env::var("STATE_DIR").ok().filter(|s| !s.trim().is_empty()).map(PathBuf::from).unwrap_or_else(|| conf_dir.join(".caddy-sites-ui"));
         let sites_subdir = env("SITES_SUBDIR", "sites");
         let sites_dir = conf_dir.join(&sites_subdir);
         let caddyfile = conf_dir.join(env("CADDYFILE", "Caddyfile"));
@@ -158,6 +173,7 @@ impl Config {
             groups: list("OIDC_ALLOWED_GROUPS"),
             groups_claim: env("OIDC_GROUPS_CLAIM", "groups"),
             allow_http: on("OIDC_ALLOW_HTTP"),
+            allow_any: on("OIDC_ALLOW_ANY"),
         });
         let auth = AuthConfig {
             oidc,
@@ -169,11 +185,14 @@ impl Config {
             public_url: opt("PUBLIC_URL").map(|u| u.trim_end_matches('/').to_string()),
             status_token: opt("STATUS_TOKEN"),
             insecure_cookies: on("AUTH_INSECURE_COOKIES"),
+            allowed_hosts: list("ALLOWED_HOSTS").into_iter().map(|h| h.to_ascii_lowercase()).collect(),
         };
-        let mcp = McpConfig { token: opt("MCP_TOKEN"), write: on("MCP_WRITE") };
+        let mcp_write = env("MCP_WRITE", "off");
+        let mcp = McpConfig { token: opt("MCP_TOKEN"), write: matches!(mcp_write.trim(), "on" | "raw"), raw: mcp_write.trim() == "raw" };
         Config {
             listen: env("LISTEN", "0.0.0.0:8080"),
             conf_dir,
+            state_dir,
             sites_dir,
             sites_subdir,
             bootstrap: env("BOOTSTRAP", "on") != "off",
@@ -238,6 +257,6 @@ impl std::fmt::Debug for OidcConfig {
 
 impl std::fmt::Debug for McpConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("McpConfig").field("token", &self.token.is_some()).field("write", &self.write).finish()
+        f.debug_struct("McpConfig").field("token", &self.token.is_some()).field("write", &self.write).field("raw", &self.raw).finish()
     }
 }

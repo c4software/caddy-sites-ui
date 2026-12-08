@@ -78,7 +78,7 @@ async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Respons
     tokio::spawn(async move {
         let _one = app.edit.lock().await;
         let res = next.run(req).await;
-        eprintln!("change: {what} by {who}: {}", res.status().as_u16());
+        eprintln!("change: {} by {}: {}", crate::app::loggable(&what), crate::app::loggable(&who), res.status().as_u16());
         if res.status().is_success() {
             app.notify_sites();
             app.health.now.notify_one();
@@ -116,6 +116,11 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
         .route("/api/recent", get(traffic::recent))
         .route("/api/search", get(traffic::search))
         .layer(middleware::from_fn_with_state(app, guard))
+        // Configuration and logs are not kept by a cache (the browser's, a proxy's)
+        .layer(middleware::map_response(|mut r: Response| async move {
+            r.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+            r
+        }))
 }
 
 #[cfg(test)]

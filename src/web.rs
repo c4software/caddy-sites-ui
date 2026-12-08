@@ -21,11 +21,12 @@ fn content_type(path: &str) -> &'static str {
 }
 
 /// What the page may load: its own files, the pinned libraries of jsDelivr
-/// (Alpine needs eval, Tailwind and Leaflet inline styles), the map tiles
+/// (those packages and versions only: not anything else jsDelivr serves;
+/// Alpine needs eval, Tailwind and Leaflet inline styles), the map tiles
 const CSP: &str = "default-src 'self'; \
-    script-src 'self' https://cdn.jsdelivr.net 'unsafe-eval'; \
-    style-src 'self' https://cdn.jsdelivr.net 'unsafe-inline'; \
-    img-src 'self' data: https://cdn.jsdelivr.net https://*.tile.openstreetmap.org https://server.arcgisonline.com https://*.tile.opentopomap.org; \
+    script-src 'self' https://cdn.jsdelivr.net/npm/alpinejs@3.17.6/ https://cdn.jsdelivr.net/npm/pinecone-router@7.6.0/ https://cdn.jsdelivr.net/npm/leaflet@1.9.4/ https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5/ 'unsafe-eval'; \
+    style-src 'self' https://cdn.jsdelivr.net/npm/leaflet@1.9.4/ 'unsafe-inline'; \
+    img-src 'self' data: https://cdn.jsdelivr.net/npm/leaflet@1.9.4/ https://*.tile.openstreetmap.org https://server.arcgisonline.com https://*.tile.opentopomap.org; \
     connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 fn file(path: &str, headers: &HeaderMap) -> Option<Response> {

@@ -95,6 +95,12 @@ impl Caddy {
             .args(["--config", &caddyfile, "--adapter", "caddyfile"])
             .current_dir(&self.cfg.conf_dir)
             .kill_on_drop(true);
+        // Caddy's own variables stay ({$VAR} in the Caddyfile), not this program's secrets
+        for (name, _) in std::env::vars_os() {
+            if name.to_str().is_some_and(crate::config::own_secret) {
+                cmd.env_remove(&name);
+            }
+        }
         if args[0] == "reload" {
             cmd.args(["--address", &self.cfg.admin]);
         }

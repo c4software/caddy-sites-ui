@@ -75,7 +75,9 @@ async fn main() -> anyhow::Result<()> {
         .with_state(app.clone());
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
     eprintln!("caddy-sites-ui listening on {}", cfg.listen);
-    axum::serve(listener, router).with_graceful_shutdown(stopped(app.clone())).await?;
+    // With the client's address, for the limit of failed logins
+    let service = router.into_make_service_with_connect_info::<std::net::SocketAddr>();
+    axum::serve(listener, service).with_graceful_shutdown(stopped(app.clone())).await?;
     // A change whose page went away, or an expiry of blocks, runs outside
     // any request: it ends before the process does
     let _edit = app.edit.lock().await;

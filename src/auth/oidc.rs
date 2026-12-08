@@ -64,7 +64,11 @@ impl Oidc {
         anyhow::ensure!(cfg.issuer.starts_with("https://") || cfg.allow_http, "OIDC_ISSUER doit être en https (OIDC_ALLOW_HTTP=on pour un essai)");
         anyhow::ensure!(public.starts_with("https://") || public.starts_with("http://"), "PUBLIC_URL doit commencer par https://");
         if cfg.users.is_empty() && cfg.groups.is_empty() {
-            eprintln!("auth: every user of the OIDC provider is let in (OIDC_ALLOWED_USERS and OIDC_ALLOWED_GROUPS empty)");
+            anyhow::ensure!(cfg.allow_any, "OIDC_ALLOWED_USERS ou OIDC_ALLOWED_GROUPS attendu (OIDC_ALLOW_ANY=on pour laisser entrer tout compte du fournisseur)");
+            eprintln!("auth: every user of the OIDC provider is let in (OIDC_ALLOW_ANY=on)");
+        }
+        for u in &cfg.users {
+            anyhow::ensure!(Allowed::parse(u).is_some(), "OIDC_ALLOWED_USERS : {u:?} n'est ni sub:…, ni email:…, ni username:…, ni une adresse e-mail");
         }
         let agent = ureq::AgentBuilder::new().redirects(0).timeout(HTTP_TIMEOUT).build();
         Ok(Oidc { redirect_uri: format!("{public}/auth/callback"), cfg, agent, meta: tokio::sync::Mutex::new(None) })
@@ -157,15 +161,17 @@ impl Oidc {
         .map_err(|e| fail("provider", format!("token: {e}")))?;
         let id = tokens["id_token"].as_str().ok_or_else(|| fail("provider", "no id_token"))?;
         let mut claims = self.check_id_token(id, &m.issuer, &p.nonce).map_err(|e| fail("token", e))?;
-        // What the ID token lacks (groups, name, e-mail): from the userinfo endpoint, for the same subject
-        let lacks_groups = !self.cfg.groups.is_empty() && claims.get(&self.cfg.groups_claim).is_none();
-        // The e-mail too when users are let in by it
-        let lacks_name = (claims.get("preferred_username").is_none() || !self.cfg.users.is_empty()) && claims.get("email").is_none();
-        if let (true, Some(url), Some(access)) = (lacks_groups || lacks_name, m.userinfo_endpoint.clone(), tokens["access_token"].as_str()) {
+        // What the ID token lacks (groups, name, a verified e-mail): from the
+        // userinfo endpoint, for the same subject
+        let missing = |c: &Value, k: &str| c.get(k).is_none_or(Value::is_null);
+        let lacks_groups = !self.cfg.groups.is_empty() && missing(&claims, &self.cfg.groups_claim);
+        let lacks_email = !self.cfg.users.is_empty() && (missing(&claims, "email") || missing(&claims, "email_verified"));
+        let lacks_name = missing(&claims, "preferred_username") && missing(&claims, "email");
+        if let (true, Some(url), Some(access)) = (lacks_groups || lacks_email || lacks_name, m.userinfo_endpoint.clone(), tokens["access_token"].as_str()) {
             match self.get_json(url, Some(access.to_string())).await {
                 Ok(info) if info["sub"].as_str().is_some_and(|s| Some(s) == claims["sub"].as_str()) => {
                     for k in ["preferred_username", "email", "email_verified", self.cfg.groups_claim.as_str()] {
-                        if claims.get(k).is_none() && info.get(k).is_some() {
+                        if missing(&claims, k) && !missing(&info, k) {
                             claims[k] = info[k].clone();
                         }
                     }
@@ -176,10 +182,14 @@ impl Oidc {
         }
         let groups = strings(&claims[&self.cfg.groups_claim]);
         let name = ["preferred_username", "email", "sub"].iter().find_map(|k| claims[*k].as_str().filter(|s| !s.is_empty())).unwrap_or_default().to_string();
-        // An e-mail the provider says it has not verified names nobody
-        let verified = claims["email_verified"] != Value::Bool(false);
-        let ids: Vec<&str> = ["sub", "preferred_username"].iter().chain(verified.then_some(&"email")).filter_map(|k| claims[*k].as_str()).collect();
-        if !self.allowed(&ids, &groups) {
+        // An e-mail counts only when the provider says it verified it
+        let verified = claims["email_verified"] == Value::Bool(true);
+        let who = Who {
+            sub: claims["sub"].as_str().unwrap_or_default(),
+            email: claims["email"].as_str().filter(|_| verified),
+            username: claims["preferred_username"].as_str(),
+        };
+        if !self.allowed(&who, &groups) {
             return Err(fail("denied", format!("{name} not allowed")));
         }
         Ok((name, p.next))
@@ -211,10 +221,50 @@ impl Oidc {
         Ok(c)
     }
 
-    fn allowed(&self, ids: &[&str], groups: &[String]) -> bool {
-        (self.cfg.users.is_empty() && self.cfg.groups.is_empty())
-            || self.cfg.users.iter().any(|u| ids.iter().any(|i| i.eq_ignore_ascii_case(u)))
+    fn allowed(&self, who: &Who, groups: &[String]) -> bool {
+        (self.cfg.users.is_empty() && self.cfg.groups.is_empty() && self.cfg.allow_any)
+            || self.cfg.users.iter().filter_map(|u| Allowed::parse(u)).any(|a| a.matches(who))
             || self.cfg.groups.iter().any(|g| groups.iter().any(|x| x == g))
+    }
+}
+
+/// The user as the provider names it; `email` only when verified
+struct Who<'a> {
+    sub: &'a str,
+    email: Option<&'a str>,
+    username: Option<&'a str>,
+}
+
+/// An entry of OIDC_ALLOWED_USERS: `sub:…` (exact), `email:…` or a bare
+/// address with @ (verified e-mail, any case), `username:…` (only safe when
+/// users cannot change their name at the provider)
+enum Allowed<'a> {
+    Sub(&'a str),
+    Email(&'a str),
+    Username(&'a str),
+}
+
+impl<'a> Allowed<'a> {
+    fn parse(entry: &'a str) -> Option<Allowed<'a>> {
+        let e = entry.trim();
+        let typed = |p: &str| e.strip_prefix(p).map(str::trim).filter(|v| !v.is_empty());
+        if let Some(v) = typed("sub:") {
+            Some(Allowed::Sub(v))
+        } else if let Some(v) = typed("email:") {
+            Some(Allowed::Email(v))
+        } else if let Some(v) = typed("username:") {
+            Some(Allowed::Username(v))
+        } else {
+            e.contains('@').then_some(Allowed::Email(e))
+        }
+    }
+
+    fn matches(&self, who: &Who) -> bool {
+        match self {
+            Allowed::Sub(s) => who.sub == *s,
+            Allowed::Email(m) => who.email.is_some_and(|e| e.eq_ignore_ascii_case(m)),
+            Allowed::Username(u) => who.username == Some(*u),
+        }
     }
 }
 
@@ -266,6 +316,7 @@ mod tests {
             users: users.iter().map(|s| s.to_string()).collect(),
             groups: groups.iter().map(|s| s.to_string()).collect(),
             groups_claim: "groups".into(),
+            allow_any: users.is_empty() && groups.is_empty(),
             ..Default::default()
         };
         Oidc::new(cfg, Some("https://ui.example.com")).unwrap()
@@ -296,14 +347,27 @@ mod tests {
 
     #[test]
     fn who_is_let_in() {
-        assert!(oidc(&[], &[]).allowed(&["1"], &[]));
-        let o = oidc(&["Me@Example.com"], &["admins"]);
-        assert!(o.allowed(&["1", "me", "me@example.com"], &[]));
-        assert!(o.allowed(&["2"], &["admins".into()]));
-        assert!(!o.allowed(&["2", "you"], &["users".into()]));
-        // Group names are compared exactly
-        assert!(!o.allowed(&["2"], &["Admins".into()]));
-        let mut cfg = OidcConfig { issuer: "http://id".into(), client_id: "c".into(), client_secret: "s".into(), ..Default::default() };
+        let mut cfg = OidcConfig { issuer: "https://id".into(), client_id: "c".into(), client_secret: "s".into(), ..Default::default() };
+        // No list: refused unless asked for
+        assert!(Oidc::new(cfg.clone(), Some("https://ui")).is_err());
+        cfg.allow_any = true;
+        assert!(Oidc::new(cfg.clone(), Some("https://ui")).unwrap().allowed(&Who { sub: "1", email: None, username: None }, &[]));
+        let o = oidc(&["Me@Example.com", "sub:42", "username:carol"], &["admins"]);
+        let who = |sub, email, username| Who { sub, email, username };
+        assert!(o.allowed(&who("1", Some("me@example.com"), None), &[]));
+        assert!(o.allowed(&who("42", None, None), &[]));
+        assert!(o.allowed(&who("7", None, Some("carol")), &[]));
+        assert!(o.allowed(&who("2", None, None), &["admins".into()]));
+        // An unverified e-mail is passed as none; names do not stand for e-mails or subjects
+        assert!(!o.allowed(&who("2", None, Some("me@example.com")), &[]));
+        assert!(!o.allowed(&who("2", None, Some("42")), &[]));
+        assert!(!o.allowed(&who("2", None, Some("Carol")), &["Admins".into()]));
+        cfg.users = vec!["bob".into()];
+        cfg.allow_any = false;
+        assert!(Oidc::new(cfg.clone(), Some("https://ui")).is_err());
+        cfg.users = vec![];
+        cfg.issuer = "http://id".into();
+        cfg.allow_any = true;
         assert!(Oidc::new(cfg.clone(), Some("https://ui")).is_err());
         cfg.allow_http = true;
         assert!(Oidc::new(cfg.clone(), Some("https://ui")).is_ok());

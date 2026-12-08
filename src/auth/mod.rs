@@ -32,8 +32,16 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Failed logins in a minute before the next ones are refused outright
+/// Failed logins in a minute from one address before its next ones are refused outright
 const MAX_FAILURES: usize = 10;
+/// Addresses whose failures are counted, at most
+const MAX_FAILING: usize = 1000;
+/// Failed logins in a minute from all addresses together before every
+/// login is refused for a while: X-Forwarded-For can be forged by a client
+/// that reaches the port directly, this bounds what it gains
+const MAX_FAILURES_ALL: usize = 100;
+/// Shortest STATUS_TOKEN and MCP_TOKEN accepted
+const MIN_TOKEN: usize = 32;
 /// Kind of the session cookie (signed with it)
 const SESSION_KIND: &str = "session";
 /// Passwords checked at the same time (Argon2 takes memory and time on purpose)
@@ -63,7 +71,12 @@ pub struct Auth {
     hours: u64,
     secure: bool,
     status_token: Option<String>,
-    failures: Mutex<VecDeque<Instant>>,
+    /// Failed logins by client address
+    failures: Mutex<HashMap<std::net::IpAddr, VecDeque<Instant>>>,
+    /// Names the page may be asked by (against DNS rebinding), besides the sites' hosts
+    hosts: Vec<String>,
+    /// Hosts of the sites, read again every few seconds
+    site_hosts: Mutex<(Option<Instant>, Vec<String>)>,
     /// Sessions ended by a logout: id → end (seconds), kept in `revoked_file`
     revoked: Mutex<HashMap<String, u64>>,
     revoked_file: PathBuf,
@@ -102,22 +115,28 @@ impl Auth {
     /// From the configuration; refuses one that is incomplete
     pub fn new(cfg: &Config) -> anyhow::Result<Auth> {
         let a = &cfg.auth;
-        let mut print = Sha256::new();
+        let mut print: Vec<u8> = Vec::new();
+        let mut add = |part: &[u8]| {
+            print.extend_from_slice(part);
+            print.push(0);
+        };
+        for (name, token) in [("STATUS_TOKEN", &a.status_token), ("MCP_TOKEN", &cfg.mcp.token)] {
+            anyhow::ensure!(token.as_ref().is_none_or(|t| t.len() >= MIN_TOKEN), "{name} : au moins {MIN_TOKEN} caractères (par ex. openssl rand -hex 32)");
+        }
         let mode = match (&a.oidc, &a.user) {
             (Some(o), _) => {
                 if a.user.is_some() {
                     eprintln!("auth: OIDC is set, AUTH_USER is ignored");
                 }
                 for part in [&o.issuer, &o.client_id, &o.users.join(","), &o.groups.join(","), &o.groups_claim] {
-                    print.update(part.as_bytes());
-                    print.update([0]);
+                    add(part.as_bytes());
                 }
+                add(if o.allow_any { b"any" } else { b"lists" });
                 Mode::Oidc(Box::new(oidc::Oidc::new(o.clone(), a.public_url.as_deref())?))
             }
             (None, Some(user)) => {
                 for part in [Some(user), a.password_hash.as_ref(), a.password.as_ref()] {
-                    print.update(part.map(String::as_bytes).unwrap_or_default());
-                    print.update([0]);
+                    add(part.map(String::as_bytes).unwrap_or_default());
                 }
                 Mode::Password { user: user.clone(), password: password::Stored::new(a.password_hash.as_deref(), a.password.as_deref())? }
             }
@@ -126,9 +145,18 @@ impl Auth {
         if matches!(mode, Mode::Off) {
             eprintln!("auth: no login (set OIDC_ISSUER or AUTH_USER): protect the page in front of it");
         }
-        let dir = cfg.conf_dir.join(".caddy-sites-ui");
+        let dir = cfg.state_dir.clone();
+        if !matches!(mode, Mode::Off) && a.session_secret.is_none() && dir.starts_with(&cfg.conf_dir) {
+            eprintln!("auth: session key kept under CONF_DIR, which Caddy reads: set STATE_DIR or SESSION_SECRET");
+        }
         let keys = session::Keys::load(a.session_secret.as_deref(), &dir)?;
-        let fingerprint = format!("{}-{}", mode.name(), &session::b64(&print.finalize())[..16]);
+        let fingerprint = format!("{}-{}", mode.name(), keys.digest(&print));
+        let mut hosts: Vec<String> = a.allowed_hosts.clone();
+        for h in [a.public_url.as_deref().and_then(|u| url::Url::parse(u).ok()).and_then(|u| u.host_str().map(str::to_string)), Some(cfg.ui_host.clone())].into_iter().flatten() {
+            if !h.is_empty() {
+                hosts.push(h.to_ascii_lowercase());
+            }
+        }
         let revoked_file = dir.join("logouts.json");
         let revoked = std::fs::read_to_string(&revoked_file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         Ok(Auth {
@@ -138,7 +166,9 @@ impl Auth {
             hours: a.session_hours,
             secure: !a.insecure_cookies,
             status_token: a.status_token.clone(),
-            failures: Mutex::new(VecDeque::new()),
+            failures: Mutex::new(HashMap::new()),
+            hosts,
+            site_hosts: Mutex::new((None, Vec::new())),
             revoked: Mutex::new(revoked),
             revoked_file,
             logouts: tokio::sync::watch::Sender::new(0),
@@ -200,22 +230,58 @@ impl Auth {
         self.status_token.as_deref().is_some_and(|t| bearer_is(headers, t))
     }
 
-    /// Too many failed logins lately: refused without checking
-    fn throttled(&self) -> bool {
-        let mut f = self.failures.locked();
+    /// Too many failed logins lately from this address: refused without
+    /// checking (others still get in: one address cannot lock the admin out)
+    fn throttled(&self, ip: std::net::IpAddr) -> bool {
+        let mut all = self.failures.locked();
+        let recent = |t: &Instant| t.elapsed() <= Duration::from_secs(60);
+        if all.values().map(|f| f.iter().filter(|t| recent(t)).count()).sum::<usize>() >= MAX_FAILURES_ALL {
+            return true;
+        }
+        let Some(f) = all.get_mut(&ip) else { return false };
         while f.front().is_some_and(|t| t.elapsed() > Duration::from_secs(60)) {
             f.pop_front();
         }
         f.len() >= MAX_FAILURES
     }
 
-    fn failed(&self) {
-        let mut f = self.failures.locked();
+    fn failed(&self, ip: std::net::IpAddr) {
+        let mut all = self.failures.locked();
+        if all.len() >= MAX_FAILING && !all.contains_key(&ip) {
+            all.retain(|_, f| f.back().is_some_and(|t| t.elapsed() < Duration::from_secs(60)));
+            if all.len() >= MAX_FAILING {
+                return;
+            }
+        }
+        let f = all.entry(ip).or_default();
         f.push_back(Instant::now());
         // Never more than the window needs
         while f.len() > MAX_FAILURES {
             f.pop_front();
         }
+    }
+
+    /// Whether the page may answer to this Host: an address, localhost, a
+    /// name without a dot (a container), a name set (PUBLIC_URL, UI_HOST,
+    /// ALLOWED_HOSTS) or the host of a site. Not any other name, which a
+    /// page of another site could make point here (DNS rebinding).
+    fn host_allowed(&self, app: &App, host: &str) -> bool {
+        let name = crate::logs::host_name(host);
+        let name = name.trim_end_matches('.');
+        let name = name.to_string();
+        if name.is_empty() {
+            return false;
+        }
+        if name.parse::<std::net::IpAddr>().is_ok() || name == "localhost" || name.ends_with(".localhost") || !name.contains('.') || self.hosts.contains(&name) {
+            return true;
+        }
+        let mut cache = self.site_hosts.locked();
+        if cache.0.is_none_or(|at| at.elapsed() > Duration::from_secs(10)) {
+            let list = app.site_list().unwrap_or_default();
+            cache.1 = list.iter().flat_map(|s| s.hosts.iter()).map(|a| crate::logs::host_name(crate::certs::without_scheme(a).split('/').next().unwrap_or_default())).collect();
+            cache.0 = Some(Instant::now());
+        }
+        cache.1.iter().any(|h| *h == name || h.strip_prefix("*.").is_some_and(|base| name.strip_suffix(base).is_some_and(|sub| sub.ends_with('.') && !sub[..sub.len() - 1].contains('.'))))
     }
 
     /// Resolves when the session of `user` ends: its end, or a logout
@@ -281,6 +347,12 @@ pub fn same_origin(headers: &HeaderMap) -> bool {
 pub async fn gate(State(app): State<Arc<App>>, mut req: Request, next: Next) -> Response {
     let auth = &app.auth;
     let path = req.uri().path();
+    // Asked by a name that is not this page's: refused in every mode (HTTP/2 gives it in the URI)
+    let host = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()).or(req.uri().host()).unwrap_or("");
+    if path != "/healthz" && !auth.host_allowed(&app, host) {
+        eprintln!("auth: refused, unknown host {}", crate::app::loggable(host));
+        return (StatusCode::MISDIRECTED_REQUEST, "Nom d'hôte inconnu : ajoutez-le à ALLOWED_HOSTS\n").into_response();
+    }
     if auth.off() || open_path(path) {
         return next.run(req).await;
     }
@@ -345,7 +417,7 @@ async fn login_page(State(app): State<Arc<App>>, Query(q): Query<LoginQuery>, he
                     r
                 }
                 Err(e) => {
-                    eprintln!("auth: OIDC: {}", e.detail);
+                    eprintln!("auth: OIDC: {}", crate::app::loggable(&e.detail));
                     error_redirect(e.code, &next)
                 }
             };
@@ -367,7 +439,25 @@ struct LoginForm {
     next: Option<String>,
 }
 
-async fn login(State(app): State<Arc<App>>, headers: HeaderMap, Form(f): Form<LoginForm>) -> Response {
+/// The address of the client: the connection's, or, from a proxy on a
+/// private network or this machine (Caddy), the last one it adds to X-Forwarded-For
+fn client_ip(peer: Option<std::net::SocketAddr>, headers: &HeaderMap) -> std::net::IpAddr {
+    let peer = peer.map(|p| crate::logs::unmapped(p.ip())).unwrap_or(std::net::IpAddr::from([0, 0, 0, 0]));
+    let proxy = match peer {
+        std::net::IpAddr::V4(v) => v.is_private() || v.is_loopback(),
+        std::net::IpAddr::V6(v) => v.is_loopback() || (v.segments()[0] & 0xfe00) == 0xfc00,
+    };
+    let forwarded = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.rsplit(',').next()).and_then(|v| v.trim().parse().ok());
+    if proxy { forwarded.unwrap_or(peer) } else { peer }
+}
+
+async fn login(
+    State(app): State<Arc<App>>,
+    peer: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
+    headers: HeaderMap,
+    Form(f): Form<LoginForm>,
+) -> Response {
+    let ip = client_ip(peer.map(|p| p.0 .0), &headers);
     let next = local_next(f.next.as_deref());
     let Mode::Password { user, .. } = &app.auth.mode else {
         return StatusCode::NOT_FOUND.into_response();
@@ -379,7 +469,7 @@ async fn login(State(app): State<Arc<App>>, headers: HeaderMap, Form(f): Form<Lo
     let ok = {
         // A few at a time, the failures counted before the next one is checked
         let Ok(_permit) = CHECKING.acquire().await else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
-        if app.auth.throttled() {
+        if app.auth.throttled(ip) {
             return error_redirect("throttled", &next);
         }
         let a = app.clone();
@@ -393,16 +483,16 @@ async fn login(State(app): State<Arc<App>>, headers: HeaderMap, Form(f): Form<Lo
         .await
         .unwrap_or(false);
         if !ok {
-            app.auth.failed();
+            app.auth.failed(ip);
         }
         ok
     };
     if !ok {
-        eprintln!("auth: failed login");
+        eprintln!("auth: failed login from {ip}");
         tokio::time::sleep(Duration::from_secs(1)).await;
         return error_redirect("password", &next);
     }
-    eprintln!("auth: {user} logged in");
+    eprintln!("auth: {} logged in", crate::app::loggable(&user));
     app.auth.login_response(&user, &next)
 }
 
@@ -419,7 +509,7 @@ async fn callback(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Que
         return StatusCode::NOT_FOUND.into_response();
     };
     if let Some(e) = q.error {
-        eprintln!("auth: OIDC provider refused: {}", e.chars().take(100).collect::<String>());
+        eprintln!("auth: OIDC provider refused: {}", crate::app::loggable(&e));
         return error_redirect("refused", "/");
     }
     let (Some(code), Some(state)) = (q.code, q.state) else {
@@ -428,23 +518,25 @@ async fn callback(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Que
     let pending = session::cookie(&headers, &auth.cookie_name("-login"));
     match o.finish(&auth.keys, pending, &code, &state).await {
         Ok((user, next)) => {
-            eprintln!("auth: {user} logged in");
+            eprintln!("auth: {} logged in", crate::app::loggable(&user));
             auth.login_response(&user, &local_next(Some(&next)))
         }
         Err(e) => {
-            eprintln!("auth: OIDC login refused: {}", e.detail);
+            eprintln!("auth: OIDC login refused: {}", crate::app::loggable(&e.detail));
             error_redirect(e.code, "/")
         }
     }
 }
 
 async fn logout(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if !same_origin(&headers) {
+    // From this page only: not a form of a sibling site (same-site, cookie sent)
+    let from_page = headers.get("sec-fetch-site").is_some_and(|v| v == "same-origin") || headers.get("x-requested-by").is_some_and(|v| v == "caddy-sites-ui");
+    if !same_origin(&headers) || !from_page {
         return StatusCode::FORBIDDEN.into_response();
     }
     if let Some(u) = app.auth.user(&headers) {
         app.auth.revoke(&u);
-        eprintln!("auth: {} logged out", u.name);
+        eprintln!("auth: {} logged out", crate::app::loggable(&u.name));
     }
     let mut r = Redirect::to("/auth/login?out=1").into_response();
     r.headers_mut().append(header::SET_COOKIE, app.auth.set_cookie("", "", 0));
@@ -490,10 +582,29 @@ mod tests {
     }
 
     #[test]
+    fn failures_by_address() {
+        let mut cfg = crate::config::Config::from_vars(|_| None);
+        cfg.state_dir = std::env::temp_dir().join(format!("csu-fail-{}", std::process::id()));
+        cfg.auth.user = Some("a".into());
+        cfg.auth.password = Some("p".into());
+        let auth = Auth::new(&cfg).unwrap();
+        let (a, b): (std::net::IpAddr, std::net::IpAddr) = ("192.0.2.1".parse().unwrap(), "192.0.2.2".parse().unwrap());
+        for _ in 0..MAX_FAILURES {
+            auth.failed(a);
+        }
+        assert!(auth.throttled(a) && !auth.throttled(b));
+        for i in 0..MAX_FAILURES_ALL {
+            auth.failed(std::net::IpAddr::from([10, 0, (i / 256) as u8, i as u8]));
+        }
+        assert!(auth.throttled(b));
+    }
+
+    #[test]
     fn sessions() {
         let d = std::env::temp_dir().join(format!("csu-auth-{}", std::process::id()));
         let mut cfg = crate::config::Config::from_vars(|_| None);
         cfg.conf_dir = d.clone();
+        cfg.state_dir = d.join(".caddy-sites-ui");
         cfg.auth.user = Some("admin".into());
         cfg.auth.password = Some("pw".into());
         cfg.auth.insecure_cookies = true;

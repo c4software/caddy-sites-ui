@@ -41,6 +41,7 @@ fn content(app: &App, body: &SiteBody) -> Result<String, ApiError> {
             Ok(spec.render(&sn))
         }
         (None, Some(raw)) if !raw.trim().is_empty() => {
+            sites::check_raw(raw).map_err(bad)?;
             let mut raw = raw.replace("\r\n", "\n");
             if !raw.ends_with('\n') {
                 raw.push('\n');
