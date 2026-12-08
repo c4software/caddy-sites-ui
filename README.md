@@ -6,28 +6,27 @@ watches the traffic live. Single Rust binary, page embedded in it (Alpine.js wit
 Tailwind and Leaflet, all served by the binary: no CDN; Tailwind is compiled when the image
 is built, `scripts/css.sh` by hand). The interface is in French.
 
-![Tour: dashboard, Ctrl+K, a site's page with its live requests, its feed and live map](docs/tour.gif)
+![Tour: dashboard, Ctrl+K, a site's page with its live requests, its feed and live map, then a site's form and its tabs](docs/tour.gif)
 
 ![Sites](docs/sites.png)
 
 - **Sites**: list or grid, with a search box and filters, access, protections and 24 h traffic
   for each site. You can create, edit, enable/disable and delete sites, and open a site's requests in one click.
-  Simple sites are edited with a form, with a live preview of the generated file. The form covers:
-  - what the site does: forward to an application (target picked among the running containers when
-    the Docker API is reachable), redirect to another address (path kept or not, 301 or 302), or serve
-    the files of a folder;
-  - domains and target;
-  - who may reach the site;
-  - login;
-  - Internet protection;
-  - HSTS;
-  - streaming;
-  - self-signed target;
-  - upload size;
-  - specific paths (like Nginx Proxy Manager's custom locations), for an application: a path prefix such as
-    `/api` sent to another target, and/or with its own access (another access profile, the Internet, login,
-    protection). Each path becomes a `handle` block with its own imports, the site's own access going in a
-    last `handle`: for example `/mcp` reachable from the Internet while the rest of the site stays local.
+  Simple sites are edited with a form, with a live preview of the generated file. The form has tabs, only
+  those the kind of site uses:
+  - **Site**: domains; what the site does: forward to an application (target picked among the running
+    containers when the Docker API is reachable), redirect to another address (path kept or not, 301 or
+    302), or serve the files of a folder; description;
+  - **Accès**: who may reach the site, login, Internet protection (rate and zone), HSTS;
+  - **Chemins** (applications): specific paths, like Nginx Proxy Manager's custom locations. A path such
+    as `/api` (it covers `/api` and `/api/…`, not `/apiv2`) is sent to another target, and/or has its own
+    access (another access profile, the Internet, login, protection). Each path becomes a `handle` block
+    with its own imports, longest first, the site's own access going in a last `handle`: for example
+    `/mcp` reachable from the Internet while the rest of the site stays local;
+  - **Options**: streaming, self-signed target, upload size.
+
+  A refusal marks the tab of the field at fault and opens it on save; the warning about a site or a
+  path reachable from the Internet without protection stays in view. On a phone the preview is a tab too.
 
   Other files are edited as text.
 - **Safe changes**: every change is checked with `caddy validate`, then applied with
@@ -193,6 +192,9 @@ docker build --build-arg CADDY_IMAGE=your/caddy-with-plugins:latest -t caddy-sit
 Also give the UI the same environment as Caddy, for placeholders such as `{$DNS_API_TOKEN}`.
 
 ## Settings page
+
+In tabs: the form's bricks (below), access restrictions, snippets, MCP server, access tokens,
+monitoring and history.
 
 | Brick | Imported | Typical content |
 |---|---|---|
