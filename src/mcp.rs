@@ -40,8 +40,14 @@ pub fn catalog() -> Vec<Value> {
         .collect()
 }
 
+/// A protocol version: a date, YYYY-MM-DD
+fn version_like(v: &str) -> bool {
+    let b = v.as_bytes();
+    b.len() == 10 && b[4] == b'-' && b[7] == b'-' && b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+}
+
 /// Protocol versions understood, newest first
-const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 /// Requests returned by recent_requests and search_logs, at most
 const MAX_EVENTS: u64 = 500;
 
@@ -84,10 +90,11 @@ pub async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response
         // No stream opened by the server
         return (StatusCode::METHOD_NOT_ALLOWED, [(header::ALLOW, "POST")]).into_response();
     }
-    // After initialize the client names the version agreed on: one not understood is refused
+    // The version agreed on, named by the client: a newer one than those listed is
+    // served as the newest here (the messages used have not changed), a malformed one refused
     if let Some(v) = headers.get("mcp-protocol-version") {
-        if !v.to_str().is_ok_and(|v| VERSIONS.contains(&v)) {
-            return (StatusCode::BAD_REQUEST, Json(error(Value::Null, -32600, "MCP-Protocol-Version non prise en charge"))).into_response();
+        if !v.to_str().is_ok_and(version_like) {
+            return (StatusCode::BAD_REQUEST, Json(error(Value::Null, -32600, "MCP-Protocol-Version illisible"))).into_response();
         }
     }
     let body = match tokio::time::timeout(std::time::Duration::from_secs(15), axum::body::to_bytes(req.into_body(), MAX_MESSAGE)).await {
@@ -425,6 +432,12 @@ async fn api(app: &Arc<App>, grant: &Grant, method: Method, uri: &str, body: Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn versions() {
+        assert!(version_like("2025-11-25") && version_like("2026-03-01"));
+        assert!(!version_like("2025-11") && !version_like("latest") && !version_like("2025/11/25"));
+    }
 
     #[test]
     fn changes_are_the_write_tools() {
