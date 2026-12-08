@@ -84,7 +84,7 @@ export const settings = () => ({
   mcpLog: [],
   mcpWritesOnly: false,
   mcpSeq: 0,
-  newTok: { name: '', scope: 'status' },
+  newTok: { name: '', scope: 'read' },
   shownTok: null,
   /** Being edited */
   set: { roles: {}, access: [], snippets: [], newAccess: { name: '', label: '', ranges: '' }, newSnip: { name: '', text: '', auto: true } },
@@ -250,6 +250,12 @@ export const settings = () => ({
     return `Actif · ${n.length} jeton${n.length > 1 ? 's' : ''} : ${n.join(', ')}`;
   },
   mcpUrl() { return `${location.origin}/mcp`; },
+  /** To the Jetons tab, the form set for an agent */
+  newAgentToken() {
+    this.newTok.scope = 'read';
+    this.openSetTab('jetons');
+    this.$nextTick(() => document.getElementById('tok-name')?.focus());
+  },
   mcpTools(need) { return this.mcpInfo ? this.mcpInfo.tools.filter((t) => t.need === need) : []; },
   mcpRawTools() { return this.mcpInfo ? this.mcpInfo.tools.filter((t) => t.raw_text).map((t) => t.name).join(', ') : ''; },
   mcpResult(e) { return e.ok ? 'ok' : (e.error || 'erreur'); },

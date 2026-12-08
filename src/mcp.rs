@@ -65,6 +65,11 @@ fn untrusted(v: Value) -> Value {
     })
 }
 
+/// 401 with the reason, for the client's log (the token itself is never echoed)
+fn unauthorized(why: &str) -> Response {
+    (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Bearer")], Json(error(Value::Null, -32001, why))).into_response()
+}
+
 /// Largest message read
 const MAX_MESSAGE: usize = 1 << 20;
 
@@ -83,8 +88,11 @@ pub async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response
         }
     }
     let given = crate::auth::bearer(headers).to_string();
-    if !app.tokens.check(&given).is_some_and(|g| g.scope.mcp()) {
-        return (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Bearer")]).into_response();
+    match app.tokens.check(&given) {
+        Some(g) if g.scope.mcp() => {}
+        Some(_) => return unauthorized("ce jeton n'ouvre que /api/status : donnez-lui des droits MCP dans Réglages › Jetons"),
+        None if given.is_empty() => return unauthorized("jeton manquant : en-tête Authorization: Bearer <jeton>"),
+        None => return unauthorized("jeton inconnu ou révoqué"),
     }
     if req.method() != Method::POST {
         // No stream opened by the server
@@ -125,7 +133,7 @@ pub async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response
     // Read again once the body is in: a token turned off or renewed meanwhile
     // no longer works, and one view of the rights serves the whole call
     let Some(grant) = app.tokens.check(&given).filter(|g| g.scope.mcp()) else {
-        return (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Bearer")]).into_response();
+        return unauthorized("jeton révoqué ou droits changés pendant la requête");
     };
     app.tokens.note_used(&grant);
     let answer = match name {
@@ -140,6 +148,10 @@ pub async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response
             }))
         }
         "ping" => ok(id, json!({})),
+        // Not offered, but asked by some clients anyway: empty rather than an error
+        "resources/list" => ok(id, json!({ "resources": [] })),
+        "resources/templates/list" => ok(id, json!({ "resourceTemplates": [] })),
+        "prompts/list" => ok(id, json!({ "prompts": [] })),
         "tools/list" => ok(id, json!({ "tools": tools(grant.scope.write(), grant.scope.raw()) })),
         "tools/call" => {
             let tool = params["name"].as_str().unwrap_or("");

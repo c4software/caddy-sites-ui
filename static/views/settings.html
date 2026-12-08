@@ -120,10 +120,13 @@
         <div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
           <span class="w-2 h-2 rounded-full" :class="mcpOn() ? 'bg-emerald-500' : 'bg-neutral-600'"></span>
           <span class="text-neutral-100 min-w-0" x-text="mcpState()"></span>
-          <button type="button" @click="openSetTab('jetons')" class="btn ml-auto">Gérer les jetons</button>
+          <div class="ml-auto flex gap-2">
+            <button type="button" @click="newAgentToken()" class="btn-ok">Nouveau jeton d'agent</button>
+            <button type="button" @click="openSetTab('jetons')" class="btn">Gérer les jetons</button>
+          </div>
         </div>
         <div class="space-y-1">
-          <div class="text-xs text-neutral-400">Pour Claude Code (le jeton s'affiche dans l'onglet Jetons)</div>
+          <div class="text-xs text-neutral-400">Adresse à donner à l'agent, avec l'en-tête <code class="font-mono">Authorization: Bearer &lt;jeton&gt;</code>. Pour Claude Code :</div>
           <div class="flex items-start gap-2">
             <code class="flex-1 min-w-0 break-all rounded-md border border-neutral-800 bg-neutral-900 px-3 py-2 text-[12px] text-neutral-200" x-text="mcpCommand()"></code>
             <button @click="copyText(mcpCommand())" class="btn shrink-0">Copier</button>
@@ -180,7 +183,7 @@
         <div class="text-sm text-neutral-200">Nouveau jeton</div>
         <div class="flex flex-wrap items-end gap-3">
           <label class="block flex-1 min-w-48"><span class="block text-xs text-neutral-400">Nom</span>
-            <input x-model="newTok.name" @keydown.enter="createToken()" maxlength="60" class="inp w-full mt-1" placeholder="Uptime Kuma, Claude Code…">
+            <input id="tok-name" x-model="newTok.name" @keydown.enter="createToken()" maxlength="60" class="inp w-full mt-1" placeholder="Uptime Kuma, Claude Code…">
           </label>
           <label class="block w-full sm:w-auto max-w-full min-w-0"><span class="block text-xs text-neutral-400">Droits</span>
             <select x-model="newTok.scope" class="inp w-full sm:w-auto max-w-full min-w-0 mt-1">

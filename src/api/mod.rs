@@ -248,4 +248,53 @@ mod tests {
         assert_eq!(call("PUT", "/api/tokens/env/MCP_TOKEN", r#"{"off":true}"#, false).await.0, StatusCode::NOT_FOUND);
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// What a client such as claude.ai sends, in order
+    #[tokio::test]
+    async fn mcp_client_flow() {
+        let (dir, r, state) = app_state("mcpflow");
+        let (_, agent) = state.tokens.create("claude.ai".into(), crate::tokens::Scope::Read).unwrap();
+        let (_, kuma) = state.tokens.create("Kuma".into(), crate::tokens::Scope::Status).unwrap();
+        let rpc = |token: String, version: Option<&'static str>, body: &'static str| {
+            let r = r.clone();
+            async move {
+                let mut req = HttpRequest::builder()
+                    .method("POST")
+                    .uri("/mcp")
+                    .header("content-type", "application/json")
+                    .header("accept", "application/json, text/event-stream")
+                    .header("authorization", format!("Bearer {token}"));
+                if let Some(v) = version {
+                    req = req.header("mcp-protocol-version", v);
+                }
+                let res = r.oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
+                let status = res.status();
+                let b = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+                (status, serde_json::from_slice::<serde_json::Value>(&b).unwrap_or_default())
+            }
+        };
+        let (s, v) = rpc(agent.clone(), Some("2025-11-25"), r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#).await;
+        assert_eq!((s, v["result"]["protocolVersion"].as_str()), (StatusCode::OK, Some("2025-11-25")));
+        // A version newer than those known is served; a malformed one refused
+        let (s, v) = rpc(agent.clone(), Some("2099-01-01"), r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2099-01-01"}}"#).await;
+        assert_eq!((s, v["result"]["protocolVersion"].as_str()), (StatusCode::OK, Some("2025-11-25")));
+        assert_eq!(rpc(agent.clone(), Some("latest"), r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(rpc(agent.clone(), Some("2025-11-25"), r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).await.0, StatusCode::ACCEPTED);
+        let (s, v) = rpc(agent.clone(), Some("2025-11-25"), r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).await;
+        assert!(s == StatusCode::OK && v["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "list_sites"));
+        let (s, v) = rpc(agent.clone(), Some("2025-11-25"), r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_sites","arguments":{}}}"#).await;
+        assert_eq!((s, v["result"]["isError"].as_bool()), (StatusCode::OK, Some(false)));
+        let (_, v) = rpc(agent.clone(), Some("2025-11-25"), r#"{"jsonrpc":"2.0","id":4,"method":"prompts/list"}"#).await;
+        assert!(v["result"]["prompts"].as_array().unwrap().is_empty());
+        let (_, v) = rpc(agent.clone(), Some("2025-11-25"), r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"delete_site","arguments":{"name":"x"}}}"#).await;
+        assert_eq!(v["error"]["code"], -32602);
+        // Refusals say why
+        let (s, v) = rpc(kuma, None, r#"{"jsonrpc":"2.0","id":6,"method":"ping"}"#).await;
+        assert!(s == StatusCode::UNAUTHORIZED && v["error"]["message"].as_str().unwrap().contains("/api/status"));
+        let (s, v) = rpc(String::new(), None, r#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#).await;
+        assert!(s == StatusCode::UNAUTHORIZED && v["error"]["message"].as_str().unwrap().contains("manquant"));
+        let req = HttpRequest::builder().method("GET").uri("/mcp").header("authorization", format!("Bearer {agent}")).body(Body::empty()).unwrap();
+        assert_eq!(r.clone().oneshot(req).await.unwrap().status(), StatusCode::METHOD_NOT_ALLOWED);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
