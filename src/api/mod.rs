@@ -133,12 +133,17 @@ mod tests {
     use tower::ServiceExt;
 
     fn app(tag: &str) -> (std::path::PathBuf, Router) {
+        let (dir, r, _) = app_state(tag);
+        (dir, r)
+    }
+
+    fn app_state(tag: &str) -> (std::path::PathBuf, Router, Arc<App>) {
         let (dir, cfg) = crate::caddy::tests::fake(tag);
         let geo = Arc::new(crate::geo::Geo::new(None));
         let logs = Arc::new(crate::logs::Logs::new(cfg.clone(), geo.clone()));
         let auth = crate::auth::Auth::new(&cfg).unwrap();
         let app = Arc::new(App::new(cfg, logs, geo, auth));
-        (dir, router(app.clone()).route("/mcp", axum::routing::any(crate::mcp::handle)).with_state(app))
+        (dir, router(app.clone()).route("/mcp", axum::routing::any(crate::mcp::handle)).with_state(app.clone()), app)
     }
 
     async fn send(r: &Router, method: &str, path: &str, headers: &[(&str, &str)]) -> StatusCode {
@@ -167,7 +172,12 @@ mod tests {
 
     #[tokio::test]
     async fn mcp_settings() {
-        let (dir, r) = app("mcpset");
+        let (dir, r, state) = app_state("mcpset");
+        let bearer = |t: &str| {
+            let mut h = axum::http::HeaderMap::new();
+            h.insert(axum::http::header::AUTHORIZATION, format!("Bearer {t}").parse().unwrap());
+            h
+        };
         let ours = ("x-requested-by", "caddy-sites-ui");
         let call = |method: &str, path: &str, body: &str, agent: bool| {
             let mut req = HttpRequest::builder().method(method).uri(path).header("content-type", "application/json").header(ours.0, ours.1).body(Body::from(body.to_string())).unwrap();
@@ -190,6 +200,8 @@ mod tests {
         assert!(token.len() >= 40);
         assert_eq!(send(&r, "POST", "/mcp", &[("authorization", "Bearer nope")]).await, StatusCode::UNAUTHORIZED);
         assert_eq!(send(&r, "POST", "/mcp", &[("authorization", &format!("Bearer {token}"))]).await, StatusCode::BAD_REQUEST);
+        // The same token reads /api/status without a session
+        assert!(crate::auth::status_bearer(&state, &bearer(&token)) && !crate::auth::status_bearer(&state, &bearer("nope")));
         // An agent cannot change its own rights
         assert_eq!(call("PUT", "/api/mcp", r#"{"write":"raw"}"#, true).await.0, StatusCode::FORBIDDEN);
         assert_eq!(call("PUT", "/api/mcp", r#"{"write":"raw"}"#, false).await.0, StatusCode::OK);
@@ -197,6 +209,7 @@ mod tests {
         assert_eq!((v["on"].as_bool(), v["write"].as_str(), v["from_page"].as_bool()), (Some(true), Some("raw"), Some(true)));
         assert_eq!(call("DELETE", "/api/mcp/token", "", false).await.0, StatusCode::OK);
         assert_eq!(send(&r, "POST", "/mcp", &[("authorization", &format!("Bearer {token}"))]).await, StatusCode::NOT_FOUND);
+        assert!(!crate::auth::status_bearer(&state, &bearer(&token)));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

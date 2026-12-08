@@ -114,7 +114,7 @@
 
     <section role="tabpanel" id="panel-mcp" aria-labelledby="tab-mcp" x-show="setTab === 'mcp'">
       <h2 class="text-sm font-semibold text-neutral-200">Serveur MCP</h2>
-      <p class="text-xs text-neutral-500 mt-1 max-w-4xl">Un agent (Claude ou tout client MCP) lit les sites, le trafic, les certificats et les blocages sur <code class="font-mono">/mcp</code>, avec un jeton. Le trafic vient d'Internet : un chemin ou un user agent peut contenir du texte destiné à l'agent. N'ouvrez les modifications qu'à un agent dont vous relisez les changements.</p>
+      <p class="text-xs text-neutral-500 mt-1 max-w-4xl">Un agent (Claude ou tout client MCP) lit les sites, le trafic, les certificats et les blocages sur <code class="font-mono">/mcp</code>, avec un jeton. Le trafic vient d'Internet : un chemin ou un user agent peut contenir du texte destiné à l'agent. N'ouvrez les modifications qu'à un agent dont vous relisez les changements. Le même jeton lit aussi <code>/api/status</code> (onglet Supervision).</p>
       <div x-show="mcp" class="mt-3 rounded-lg border border-neutral-800 p-4 space-y-4">
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
           <span class="w-2 h-2 rounded-full" :class="(mcp && mcp.on) ? 'bg-emerald-500' : 'bg-neutral-600'"></span>
@@ -155,6 +155,15 @@
     <section role="tabpanel" id="panel-supervision" aria-labelledby="tab-supervision" x-show="setTab === 'supervision'">
       <h2 class="text-sm font-semibold text-neutral-200">Supervision</h2>
       <p class="text-xs text-neutral-500 mt-1">Cette interface n'envoie pas d'alertes. Son état est lisible en JSON sur <a href="/api/status" target="_blank" class="text-emerald-400 hover:underline font-mono">/api/status</a> : cibles injoignables, erreurs serveur et requêtes refusées sur 5 minutes, certificats qui expirent. Un outil de supervision (Home Assistant, Uptime Kuma, Gatus…) l'interroge et décide quand prévenir ; exemple dans le README.</p>
+      <p class="text-xs text-neutral-500 mt-2">Avec la connexion active, l'outil lit cette adresse sans session avec le jeton de l'onglet MCP, ou avec <code>STATUS_TOKEN</code> s'il est défini.</p>
+      <div class="mt-3 space-y-1">
+        <div class="text-xs text-neutral-400">Test depuis un terminal</div>
+        <div class="flex items-start gap-2">
+          <code class="flex-1 min-w-0 break-all rounded-md border border-neutral-800 bg-neutral-900 px-3 py-2 text-[12px] text-neutral-200" x-text="statusCommand()"></code>
+          <button @click="copyText(statusCommand())" class="btn shrink-0">Copier</button>
+        </div>
+        <p x-show="mcp && !mcp.on" class="text-xs text-amber-400">Aucun jeton MCP : créez-en un dans l'onglet MCP.</p>
+      </div>
     </section>
 
     <section role="tabpanel" id="panel-historique" aria-labelledby="tab-historique" x-show="setTab === 'historique'">

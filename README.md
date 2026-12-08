@@ -234,8 +234,9 @@ already run. It gives that tool what it sees, at `GET /api/status`:
 - `certs`: certificates in use, `state` `expiring` or `expired`, `not_after` in seconds.
 
 Without a login of its own (see *Login*), poll it from inside (the Docker network, or a port published on
-`127.0.0.1`), not through the public site. With one, set `STATUS_TOKEN` and send
-`Authorization: Bearer <token>`.
+`127.0.0.1`), not through the public site. With one, send `Authorization: Bearer <token>` with the
+MCP token made on the settings page (it reads the same through its `status` tool), or with
+`STATUS_TOKEN`, a token that opens `/api/status` only.
 
 Home Assistant, with a REST sensor (`configuration.yaml`, or a package):
 

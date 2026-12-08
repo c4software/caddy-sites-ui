@@ -5,7 +5,7 @@
 //!
 //! Without a session: the page sends to the login, the API answers 401.
 //! Open without one: the login itself, the page's own files (code, no
-//! data), /healthz, /mcp (its own token) and /api/status with STATUS_TOKEN.
+//! data), /healthz, /mcp (its own token) and /api/status with STATUS_TOKEN or the MCP token.
 //!
 //! A session ends at its end, at a logout (its id is kept as revoked until
 //! then, on disk), and when the login settings change (the user, its
@@ -17,7 +17,7 @@ pub mod session;
 
 use crate::app::App;
 use crate::config::Config;
-use crate::sync::Locked;
+use crate::sync::{Locked, ReadWrite};
 use axum::extract::{Form, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::Next;
@@ -322,6 +322,11 @@ pub fn bearer_matches(headers: &HeaderMap, digest: &[u8; 32]) -> bool {
     !given.is_empty() && bool::from(Sha256::digest(given.as_bytes()).ct_eq(digest))
 }
 
+/// /api/status without a session: STATUS_TOKEN, or the MCP token (its status tool reads the same)
+pub fn status_bearer(app: &App, headers: &HeaderMap) -> bool {
+    app.auth.status_token_ok(headers) || app.mcp.reading().token.is_some_and(|d| bearer_matches(headers, &d))
+}
+
 /// Paths open without a session
 fn open_path(path: &str) -> bool {
     let root_file = path.rfind('/') == Some(0) && path.contains('.') && path != "/index.html";
@@ -364,7 +369,7 @@ pub async fn gate(State(app): State<Arc<App>>, mut req: Request, next: Next) -> 
     if auth.off() || open_path(path) {
         return next.run(req).await;
     }
-    if path == "/api/status" && auth.status_token_ok(req.headers()) {
+    if path == "/api/status" && status_bearer(&app, req.headers()) {
         return next.run(req).await;
     }
     match auth.user(req.headers()) {

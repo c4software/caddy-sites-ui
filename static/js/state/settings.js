@@ -233,6 +233,10 @@ export const settings = () => ({
     return `claude mcp add --transport http caddy ${location.origin}/mcp --header "Authorization: Bearer ${this.mcpToken || '<jeton>'}"`;
   },
 
+  statusCommand() {
+    return `curl -H "Authorization: Bearer ${this.mcpToken || '<jeton>'}" ${location.origin}/api/status`;
+  },
+
   async mcpRun(fn, msg) {
     await fn();
     await this.loadMcp();
