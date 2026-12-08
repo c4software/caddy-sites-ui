@@ -149,6 +149,47 @@ pub struct Protect {
     pub rate: u32,
 }
 
+/// A path of a proxy site with its own target or access (Nginx Proxy
+/// Manager's custom locations): `/api` is /api and what is under it (/api/…), not /apiv2
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Location {
+    pub path: String,
+    /// Empty: the site's target
+    #[serde(default)]
+    pub upstream: String,
+    /// None: the site's access
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<PathAccess>,
+}
+
+/// Who reaches a path: as the site's fields of the same names
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PathAccess {
+    /// Access snippet, empty for the Internet
+    #[serde(default)]
+    pub access: String,
+    #[serde(default)]
+    pub sso: bool,
+    #[serde(default)]
+    pub protect: Option<Protect>,
+}
+
+/// Path of a location: absolute, plain characters, not the whole site, no
+/// trailing / (it covers what is under it), no . or .. segment (Caddy cleans
+/// them from requests: such a path would never match)
+fn ok_path(p: &str) -> bool {
+    p.starts_with('/')
+        && p.len() > 1
+        && p.len() <= 200
+        && !p.ends_with('/')
+        && !p.contains("//")
+        && !p.split('/').any(|s| s == "." || s == "..")
+        && p.chars().all(|c| c.is_ascii_alphanumeric() || "/._-~".contains(c))
+}
+
+/// Most paths a site has
+const MAX_LOCATIONS: usize = 32;
+
 /// What a form site does
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -207,6 +248,9 @@ pub struct SiteSpec {
     /// Largest request body, e.g. 10MB
     #[serde(default)]
     pub max_body: String,
+    /// Proxy: paths with their own target and/or access, the site's options
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locations: Vec<Location>,
 }
 
 fn yes() -> bool {
@@ -346,6 +390,41 @@ fn ok_size(s: &str) -> bool {
     well_formed && num.parse::<f64>().is_ok_and(|n| n > 0.0) && ["", "B", "KB", "MB", "GB", "KiB", "MiB", "GiB"].contains(&unit.trim_start_matches(' '))
 }
 
+/// Access snippet, connection and protection of a site or a path
+fn check_access(access: &str, sso: bool, protect: &Option<Protect>, sn: &Snippets) -> Result<(), String> {
+    if !access.is_empty() && !sn.access.iter().any(|a| a.snippet == access) {
+        return Err(format!("accès inconnu : {access}"));
+    }
+    if sso && sn.sso.is_empty() {
+        return Err("aucun snippet de connexion configuré (SNIPPET_SSO)".into());
+    }
+    if protect.is_some() && sn.public.is_empty() {
+        return Err("aucun snippet de protection configuré (SNIPPET_PUBLIC)".into());
+    }
+    if let Some(p) = protect {
+        if p.zone.is_empty() || p.zone.len() > 64 || !p.zone.chars().all(|c| c.is_ascii_alphanumeric() || "_-".contains(c)) {
+            return Err(format!("nom de zone invalide : {}", p.zone));
+        }
+        if p.rate == 0 || p.rate > 1_000_000 {
+            return Err("la limite doit être entre 1 et 1000000 requêtes par minute".into());
+        }
+    }
+    Ok(())
+}
+
+/// Import lines of an access, a connection and a protection
+fn access_lines(out: &mut String, indent: &str, access: &str, sso: bool, protect: &Option<Protect>, sn: &Snippets) {
+    if !access.is_empty() {
+        *out += &format!("{indent}import {access}\n");
+    }
+    if sso {
+        *out += &format!("{indent}import {}\n", sn.sso);
+    }
+    if let Some(p) = protect {
+        *out += &format!("{indent}import {} {} {}\n", sn.public, p.zone, p.rate);
+    }
+}
+
 pub fn ok_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
@@ -374,26 +453,42 @@ impl SiteSpec {
             Kind::Static if !ok_root(&self.root) => return Err(format!("dossier invalide (chemin absolu attendu) : {}", self.root)),
             _ => {}
         }
+        if !self.locations.is_empty() && self.kind != Kind::Proxy {
+            return Err("les chemins particuliers ne concernent que les sites relayés".into());
+        }
+        if self.locations.len() > MAX_LOCATIONS {
+            return Err(format!("{MAX_LOCATIONS} chemins au plus"));
+        }
+        let site_access = PathAccess { access: self.access.clone(), sso: self.sso, protect: self.protect.clone() };
+        let mut zones: Vec<&str> = self.protect.iter().map(|p| p.zone.as_str()).collect();
+        for (i, l) in self.locations.iter().enumerate() {
+            if !ok_path(&l.path) {
+                return Err(format!("chemin invalide (/api, /static/img ; sans / final) : {}", l.path));
+            }
+            if let Some(p) = l.access.as_ref().and_then(|a| a.protect.as_ref()) {
+                if zones.contains(&p.zone.as_str()) {
+                    return Err(format!("{} : la zone de limite {} est déjà utilisée par ce site", l.path, p.zone));
+                }
+                zones.push(&p.zone);
+            }
+            if !l.upstream.is_empty() && !ok_upstream(&l.upstream) {
+                return Err(format!("cible invalide pour {} : {}", l.path, l.upstream));
+            }
+            // Written as it is read back: the site's target or access given again is the site's
+            if (l.upstream.is_empty() || l.upstream == self.upstream) && l.access.as_ref().is_none_or(|a| *a == site_access) {
+                return Err(format!("{} : indiquez une cible ou un accès différent de celui du site", l.path));
+            }
+            if let Some(a) = &l.access {
+                check_access(&a.access, a.sso, &a.protect, sn).map_err(|e| format!("{} : {e}", l.path))?;
+            }
+            if self.locations[..i].iter().any(|o| o.path.eq_ignore_ascii_case(&l.path)) {
+                return Err(format!("chemin en double : {}", l.path));
+            }
+        }
         if self.kind != Kind::Proxy && (self.streaming || self.insecure_tls) {
             return Err("streaming et cible HTTPS non vérifiée ne concernent que les sites relayés".into());
         }
-        if !self.access.is_empty() && !sn.access.iter().any(|a| a.snippet == self.access) {
-            return Err(format!("accès inconnu : {}", self.access));
-        }
-        if self.sso && sn.sso.is_empty() {
-            return Err("aucun snippet de connexion configuré (SNIPPET_SSO)".into());
-        }
-        if self.protect.is_some() && sn.public.is_empty() {
-            return Err("aucun snippet de protection configuré (SNIPPET_PUBLIC)".into());
-        }
-        if let Some(p) = &self.protect {
-            if p.zone.is_empty() || !p.zone.chars().all(|c| c.is_ascii_alphanumeric() || "_-".contains(c)) {
-                return Err(format!("nom de zone invalide : {}", p.zone));
-            }
-            if p.rate == 0 || p.rate > 1_000_000 {
-                return Err("la limite doit être entre 1 et 1000000 requêtes par minute".into());
-            }
-        }
+        check_access(&self.access, self.sso, &self.protect, sn)?;
         if !self.max_body.is_empty() && !ok_size(&self.max_body) {
             return Err(format!("taille invalide : {}", self.max_body));
         }
@@ -417,14 +512,10 @@ impl SiteSpec {
         if header {
             out += &format!("\theader Strict-Transport-Security {HSTS_VALUE}\n");
         }
-        if !self.access.is_empty() {
-            out += &format!("\timport {}\n", self.access);
-        }
-        if self.sso {
-            out += &format!("\timport {}\n", sn.sso);
-        }
-        if let Some(p) = &self.protect {
-            out += &format!("\timport {} {} {}\n", sn.public, p.zone, p.rate);
+        // With paths, the site's access goes in its handle, after theirs
+        let paths = self.kind == Kind::Proxy && !self.locations.is_empty();
+        if !paths {
+            access_lines(&mut out, "\t", &self.access, self.sso, &self.protect, sn);
         }
         if !self.max_body.is_empty() {
             out += &format!("\trequest_body {{\n\t\tmax_size {}\n\t}}\n", self.max_body.replace(' ', ""));
@@ -437,7 +528,27 @@ impl SiteSpec {
             Kind::Static => {
                 out += &format!("\troot * {}\n\tfile_server{}\n", self.root, if self.browse { " browse" } else { "" });
             }
-            Kind::Proxy => self.render_proxy(&mut out),
+            Kind::Proxy if paths => {
+                // One handle runs per request, the first that matches: the longest
+                // path first (Caddy keeps the order of handles with named matchers), the site last
+                let mut locations: Vec<&Location> = self.locations.iter().collect();
+                locations.sort_by(|a, b| b.path.len().cmp(&a.path.len()).then(a.path.cmp(&b.path)));
+                for (i, l) in locations.into_iter().enumerate() {
+                    // `;`: a parameter some servers (Java) take off the path, /admin;x/y served as /admin/y
+                    out += &format!("\t@path{} path {p} {p}/* {p};*\n\thandle @path{} {{\n", i + 1, i + 1, p = l.path);
+                    match &l.access {
+                        Some(a) => access_lines(&mut out, "\t\t", &a.access, a.sso, &a.protect, sn),
+                        None => access_lines(&mut out, "\t\t", &self.access, self.sso, &self.protect, sn),
+                    }
+                    self.render_proxy(&mut out, "\t\t", if l.upstream.is_empty() { &self.upstream } else { &l.upstream });
+                    out += "\t}\n";
+                }
+                out += "\thandle {\n";
+                access_lines(&mut out, "\t\t", &self.access, self.sso, &self.protect, sn);
+                self.render_proxy(&mut out, "\t\t", &self.upstream);
+                out += "\t}\n";
+            }
+            Kind::Proxy => self.render_proxy(&mut out, "\t", &self.upstream),
         }
         out += "}\n";
         out
@@ -453,18 +564,18 @@ impl SiteSpec {
         if self.keep_path { u.trim_end_matches('/').to_string() } else { u }
     }
 
-    fn render_proxy(&self, out: &mut String) {
+    fn render_proxy(&self, out: &mut String, i: &str, upstream: &str) {
         if self.streaming || self.insecure_tls {
-            *out += &format!("\treverse_proxy {} {{\n", self.upstream);
+            *out += &format!("{i}reverse_proxy {upstream} {{\n");
             if self.streaming {
-                *out += "\t\tflush_interval -1\n";
+                *out += &format!("{i}\tflush_interval -1\n");
             }
             if self.insecure_tls {
-                *out += "\t\ttransport http {\n\t\t\ttls_insecure_skip_verify\n\t\t}\n";
+                *out += &format!("{i}\ttransport http {{\n{i}\t\ttls_insecure_skip_verify\n{i}\t}}\n");
             }
-            *out += "\t}\n";
+            *out += &format!("{i}}}\n");
         } else {
-            *out += &format!("\treverse_proxy {}\n", self.upstream);
+            *out += &format!("{i}reverse_proxy {upstream}\n");
         }
     }
 
@@ -490,6 +601,11 @@ impl SiteSpec {
             ..Default::default()
         };
         let (mut tls, mut plain, mut header, mut proxy) = (false, false, false, false);
+        // Options of each reverse_proxy (streaming, insecure): the same on all
+        let mut options: Vec<(bool, bool)> = Vec::new();
+        // Paths: (prefix, or None for the site's own handle, last), access, target
+        let mut handles: Vec<(Option<String>, PathAccess, String)> = Vec::new();
+        let mut matcher: Option<(String, String)> = None;
         // What the site does: proxy, redirection, or root + file_server
         let (mut redirect, mut root, mut files) = (false, false, false);
         for n in body {
@@ -534,20 +650,55 @@ impl SiteSpec {
                 (["reverse_proxy", up], c) if !proxy => {
                     proxy = true;
                     spec.upstream = up.to_string();
-                    for o in c.iter().flatten() {
-                        if o.is(&["flush_interval", "-1"]) && o.children.is_none() && !spec.streaming {
-                            spec.streaming = true;
-                        } else if o.is(&["transport", "http"])
-                            && matches!(o.children.as_deref(), Some([t]) if t.is(&["tls_insecure_skip_verify"]) && t.children.is_none())
-                            && !spec.insecure_tls
-                        {
-                            spec.insecure_tls = true;
-                        } else {
-                            return None;
-                        }
-                    }
+                    options.push(proxy_options(c.as_deref())?);
+                }
+                // A path's matcher, just before its handle: @pathN path /p /p/* /p;*
+                ([m, "path", p, under, param], None) if m.starts_with("@path") && matcher.is_none() && *under == format!("{p}/*") && *param == format!("{p};*") => {
+                    matcher = Some((m.to_string(), p.to_string()));
+                }
+                (["handle", rest @ ..], Some(c)) if rest.len() <= 1 => {
+                    let path = match rest {
+                        [m] => match matcher.take() {
+                            Some((name, p)) if name == *m && *m == format!("@path{}", handles.len() + 1) => Some(p),
+                            _ => return None,
+                        },
+                        _ if matcher.is_none() => None,
+                        _ => return None,
+                    };
+                    let (a, up, o) = read_handle(c, sn)?;
+                    options.push(o);
+                    handles.push((path, a, up));
                 }
                 _ => return None,
+            }
+        }
+        // Locations without the site's own target, or with other options: text mode
+        if let Some(&(streaming, insecure)) = options.first() {
+            if options.iter().any(|o| *o != (streaming, insecure)) {
+                return None;
+            }
+            (spec.streaming, spec.insecure_tls) = (streaming, insecure);
+        }
+        if matcher.is_some() {
+            return None;
+        }
+        if !handles.is_empty() {
+            // The site's access is in its own handle, the last one: none outside
+            let (None, site, up) = handles.pop()? else { return None };
+            if proxy || redirect || root || files || !spec.access.is_empty() || spec.sso || spec.protect.is_some() || handles.is_empty() {
+                return None;
+            }
+            (proxy, spec.upstream, spec.access, spec.sso, spec.protect) = (true, up, site.access.clone(), site.sso, site.protect.clone());
+            for (path, a, up) in handles {
+                spec.locations.push(Location {
+                    path: path?,
+                    upstream: if up == spec.upstream { String::new() } else { up },
+                    access: (a != site).then_some(a),
+                });
+            }
+            // In the order render writes (Caddy follows the file's): else text mode
+            if spec.locations.windows(2).any(|w| (w[1].path.len(), &w[0].path) > (w[0].path.len(), &w[1].path)) {
+                return None;
             }
         }
         // The base lines must be exactly the ones `render` writes
@@ -561,6 +712,44 @@ impl SiteSpec {
         };
         (ok_base && one && spec.check(sn).is_ok()).then_some(spec)
     }
+}
+
+/// Options of a reverse_proxy block: (streaming, insecure TLS)
+fn proxy_options(c: Option<&[Node]>) -> Option<(bool, bool)> {
+    let (mut streaming, mut insecure) = (false, false);
+    for o in c.into_iter().flatten() {
+        if o.is(&["flush_interval", "-1"]) && o.children.is_none() && !streaming {
+            streaming = true;
+        } else if o.is(&["transport", "http"])
+            && matches!(o.children.as_deref(), Some([t]) if t.is(&["tls_insecure_skip_verify"]) && t.children.is_none())
+            && !insecure
+        {
+            insecure = true;
+        } else {
+            return None;
+        }
+    }
+    Some((streaming, insecure))
+}
+
+/// A handle written by `render`: access imports, then one reverse_proxy
+fn read_handle(body: &[Node], sn: &Snippets) -> Option<(PathAccess, String, (bool, bool))> {
+    let mut a = PathAccess::default();
+    let [imports @ .., proxy] = body else { return None };
+    for n in imports {
+        let t: Vec<&str> = n.tokens.iter().map(String::as_str).collect();
+        match (t.as_slice(), &n.children) {
+            (["import", s], None) if !sn.sso.is_empty() && *s == sn.sso && !a.sso => a.sso = true,
+            (["import", s], None) if a.access.is_empty() && sn.access.iter().any(|x| x.snippet == *s) => a.access = s.to_string(),
+            (["import", s, zone, rate], None) if *s == sn.public && a.protect.is_none() => a.protect = Some(Protect { zone: zone.to_string(), rate: rate.parse().ok()? }),
+            _ => return None,
+        }
+    }
+    let [kw, up] = proxy.tokens.as_slice() else { return None };
+    if kw != "reverse_proxy" {
+        return None;
+    }
+    Some((a, up.clone(), proxy_options(proxy.children.as_deref())?))
 }
 
 /// Snippets imported anywhere in parsed directives
@@ -694,11 +883,23 @@ pub fn describe(name: &str, enabled: bool, raw: String, sn: &Snippets) -> SiteIn
         }
         Err(e) => Some(e),
     };
+    let spec = SiteSpec::from_text(&raw, sn);
+    // With paths, what the whole file holds says little: the site's own access
+    // is read without them (each path's is in spec.locations)
+    if let Some(sp) = spec.as_ref().filter(|sp| !sp.locations.is_empty()) {
+        let own = SiteSpec { locations: Vec::new(), ..sp.clone() };
+        if let Ok(nodes) = parse(&own.render(sn)) {
+            let upstreams = std::mem::take(&mut features.upstreams);
+            features = Features::default();
+            scan(&nodes, sn, &mut features);
+            features.upstreams = upstreams;
+        }
+    }
     SiteInfo {
         name: name.to_string(),
         enabled,
         description: leading_comment(&raw),
-        spec: SiteSpec::from_text(&raw, sn),
+        spec,
         hosts,
         features,
         raw,
@@ -762,6 +963,65 @@ mod tests {
     const HASS: &str = "hass.example.com {\n\timport base_hsts\n\timport public hass 600\n\trequest_body {\n\t\tmax_size 10MB\n\t}\n\treverse_proxy 192.168.1.10:8123 {\n\t\tflush_interval -1\n\t}\n}\n";
     const BOOKS: &str = "books.example.com {\n\timport base\n\timport lan\n\treverse_proxy books:8080\n}\n\nhttp://books.example.com {\n\timport http\n\timport lan\n\treverse_proxy books:8080\n}\n";
     const API: &str = "api.example.com {\n\timport base_hsts\n\tcrowdsec\n\trate_limit {\n\t\tzone api {\n\t\t\tkey {remote_host}\n\t\t\tevents 1200\n\t\t\twindow 1m\n\t\t}\n\t}\n\thandle /api/* {\n\t\treverse_proxy api:80\n\t}\n\thandle {\n\t\tabort\n\t}\n}\n";
+
+    const LOC: &str = "app.example.com {\n\timport base_hsts\n\t@path1 path /api/admin /api/admin/* /api/admin;*\n\thandle @path1 {\n\t\timport office\n\t\treverse_proxy admin:9000 {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n\t@path2 path /api /api/* /api;*\n\thandle @path2 {\n\t\timport lan\n\t\timport sso\n\t\treverse_proxy api:9000 {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n\t@path3 path /mcp /mcp/* /mcp;*\n\thandle @path3 {\n\t\timport public app_mcp 120\n\t\treverse_proxy app:8080 {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n\thandle {\n\t\timport lan\n\t\timport sso\n\t\treverse_proxy app:8080 {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n}\n";
+
+    #[test]
+    fn locations() {
+        let spec = SiteSpec::from_text(LOC, &sn()).expect("locations read");
+        let mcp = PathAccess { access: String::new(), sso: false, protect: Some(Protect { zone: "app_mcp".into(), rate: 120 }) };
+        let office = PathAccess { access: "office".into(), sso: false, protect: None };
+        assert_eq!(
+            spec.locations,
+            vec![
+                Location { path: "/api/admin".into(), upstream: "admin:9000".into(), access: Some(office) },
+                Location { path: "/api".into(), upstream: "api:9000".into(), access: None },
+                Location { path: "/mcp".into(), upstream: String::new(), access: Some(mcp) },
+            ]
+        );
+        assert!(spec.streaming && spec.sso && spec.access == "lan");
+        assert_eq!(spec.render(&sn()), LOC);
+        // Written longest first whatever the order given
+        let mut shuffled = spec.clone();
+        shuffled.locations.reverse();
+        assert_eq!(shuffled.render(&sn()), LOC);
+        // The list shows the site's own access, not a path's
+        let info = describe("app", true, LOC.into(), &sn());
+        assert!(info.features.access == "lan" && info.features.sso && !info.features.crowdsec);
+        assert_eq!(info.features.upstreams.len(), 3);
+        // Options differing between handles, a matcher other than this one, paths out of
+        // order, no site handle, access outside the handles, anything else in a handle: text mode
+        assert!(SiteSpec::from_text(&LOC.replacen("\t\t\tflush_interval -1\n", "", 1).replacen("reverse_proxy admin:9000 {\n\t\t}", "reverse_proxy admin:9000", 1), &sn()).is_none());
+        assert!(SiteSpec::from_text(&LOC.replace("path /api /api/* /api;*", "path /api /api/*"), &sn()).is_none());
+        assert!(SiteSpec::from_text(&LOC.replace("handle @path2", "handle @path1"), &sn()).is_none());
+        assert!(SiteSpec::from_text(&LOC.replace("/api/admin", "/zz").replace("path /api /api/* /api;*", "path /apiv /apiv/* /apiv;*"), &sn()).is_none());
+        assert!(SiteSpec::from_text(&LOC.replace("\thandle {\n\t\timport lan\n\t\timport sso\n\t\treverse_proxy app:8080 {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n", ""), &sn()).is_none());
+        assert!(SiteSpec::from_text(&LOC.replace("\timport base_hsts\n", "\timport base_hsts\n\timport office\n"), &sn()).is_none());
+        assert!(SiteSpec::from_text(&LOC.replace("\t\timport public app_mcp 120\n", "\t\tabort\n"), &sn()).is_none());
+        let mut bad = spec.clone();
+        for p in ["/", "api", "/a b", "/a{x}", "/../x", "/a/./b", "/a*", "/api/", "/a//b"] {
+            bad.locations[0].path = p.into();
+            assert!(bad.check(&sn()).is_err(), "{p}");
+        }
+        bad.locations[0].path = "/MCP".into();
+        assert!(bad.check(&sn()).unwrap_err().contains("double"));
+        // A path like the site: target and access given again are the site's
+        let mut same = spec.clone();
+        same.locations[1].upstream = "app:8080".into();
+        assert!(same.check(&sn()).is_err());
+        same.locations[1].upstream = String::new();
+        same.locations[1].access = Some(PathAccess { access: "lan".into(), sso: true, protect: None });
+        assert!(same.check(&sn()).is_err());
+        // One rate limit zone per path
+        let mut zone = spec.clone();
+        zone.protect = Some(Protect { zone: "app_mcp".into(), rate: 600 });
+        assert!(zone.check(&sn()).unwrap_err().contains("zone"));
+        let mut redirect = spec.clone();
+        redirect.kind = Kind::Redirect;
+        redirect.redirect_to = "https://x.example.com".into();
+        (redirect.streaming, redirect.insecure_tls) = (false, false);
+        assert!(redirect.check(&sn()).is_err());
+    }
 
     #[test]
     fn simple_sites_round_trip() {

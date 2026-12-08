@@ -18,6 +18,9 @@ export const TOGGLES = [
   { key: 'insecure_tls', label: 'Cible HTTPS non vérifiée', help: "L'application répond en HTTPS avec un certificat auto-signé" },
 ];
 
+/** Keys of the path rows */
+let locSeq = 0;
+
 // Preview request: not shown, kept out of Alpine's reactivity
 let previewTimer = 0;
 let previewAbort = null;
@@ -34,7 +37,9 @@ export const editor = () => ({
     const sn = this.info.snippets;
     const spec = site?.spec
       ? JSON.parse(JSON.stringify(site.spec))
-      : { kind: 'proxy', hosts: [], description: '', upstream: '', redirect_to: '', keep_path: true, temporary: false, root: '', browse: false, hsts: true, access: sn.access[0]?.snippet || '', sso: false, protect: null, streaming: false, insecure_tls: false, max_body: '' };
+      : { kind: 'proxy', hosts: [], description: '', upstream: '', redirect_to: '', keep_path: true, temporary: false, root: '', browse: false, hsts: true, access: sn.access[0]?.snippet || '', sso: false, protect: null, streaming: false, insecure_tls: false, max_body: '', locations: [] };
+    // Each row keyed for x-for; the key is not sent
+    spec.locations = (spec.locations || []).map((l) => ({ path: l.path, upstream: l.upstream || '', access: l.access || null, _id: ++locSeq }));
     this.ed = {
       site: site || null,
       mode: site && !site.spec ? 'text' : 'form',
@@ -96,6 +101,56 @@ export const editor = () => ({
     this.previewSoon();
   },
 
+  addLocation() {
+    this.ed.spec.locations.push({ path: '', upstream: '', access: null, _id: ++locSeq });
+  },
+  /** Value of a path's access select: @site, @internet or a snippet */
+  locMode(l) {
+    if (!l.access) return '@site';
+    return l.access.access || '@internet';
+  },
+  setLocAccess(l, v) {
+    if (v === '@site') l.access = null;
+    else l.access = { access: v === '@internet' ? '' : v, sso: l.access ? l.access.sso : false, protect: l.access ? l.access.protect : null };
+    this.previewSoon();
+  },
+  setLocSso(l, on) {
+    if (!l.access) return;
+    l.access.sso = on;
+    this.previewSoon();
+  },
+  /** Zone left empty: named from the site and the path when sent */
+  toggleLocProtect(l, on) {
+    if (!l.access) return;
+    l.access.protect = on ? { zone: '', rate: 120 } : null;
+    this.previewSoon();
+  },
+  locRate(l) { return l.access && l.access.protect ? l.access.protect.rate : ''; },
+  /** A whole number; anything else left to the server's check */
+  setLocRate(l, v) {
+    if (!l.access || !l.access.protect) return;
+    const n = Number(v);
+    l.access.protect.rate = Number.isInteger(n) && n > 0 ? n : 0;
+    this.previewSoon();
+  },
+  /** Rate limit zone of a path: the site's, then the path */
+  locZone(l) {
+    return `${this.defaultZone()}_${l.path.replace(/[^a-z0-9]+/gi, '_').replace(/^_+|_+$/g, '').toLowerCase() || 'path'}`.slice(0, 64);
+  },
+  /** Paths reachable from the Internet with neither protection nor login */
+  openPaths() {
+    const e = this.ed;
+    if (!e || e.spec.kind !== 'proxy') return [];
+    const sn = this.info.snippets;
+    return e.spec.locations
+      .filter((l) => l.path.trim() && l.access && !l.access.access && !(sn.sso && l.access.sso) && !(sn.public && l.access.protect))
+      .map((l) => l.path.trim());
+  },
+  removeLocation(i) {
+    this.ed.spec.locations.splice(i, 1);
+    this.previewSoon();
+  },
+
   setKind(k) {
     this.ed.spec.kind = k;
     this.previewSoon();
@@ -125,6 +180,21 @@ export const editor = () => ({
       streaming: e.spec.kind === 'proxy' && e.spec.streaming,
       insecure_tls: e.spec.kind === 'proxy' && e.spec.insecure_tls,
       max_body: e.spec.kind === 'redirect' ? '' : e.spec.max_body.trim(),
+      // Rows left blank are not paths
+      locations: e.spec.kind === 'proxy'
+        ? e.spec.locations
+          .filter((l) => l.path.trim() || l.upstream.trim() || l.access)
+          .map((l) => ({
+            // /api/ and /api cover the same
+            path: l.path.trim().replace(/(.)\/+$/, '$1'),
+            upstream: l.upstream.trim(),
+            ...(l.access ? { access: {
+              access: l.access.access,
+              sso: !!(this.info.snippets.sso && l.access.sso),
+              protect: this.info.snippets.public && l.access.protect ? { zone: l.access.protect.zone || this.locZone(l), rate: l.access.protect.rate } : null,
+            } } : {}),
+          }))
+        : [],
       sso: !!(this.info.snippets.sso && e.spec.sso),
       protect: this.info.snippets.public && e.protectOn ? { zone: e.zone.trim() || this.defaultZone(), rate: +e.rate || 600 } : null,
     };

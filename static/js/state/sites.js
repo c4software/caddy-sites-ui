@@ -120,7 +120,7 @@ export const sites = () => ({
     switch (f) {
       case 'sso': return x.sso;
       case 'local': return !!x.access;
-      case 'public': return !x.access && !x.http_only;
+      case 'public': return (!x.access && !x.http_only) || this.internetPaths(s).length > 0;
       case 'unprotected': return this.exposed(s);
       case 'advanced': return !s.spec;
       case 'down': return this.siteDown(s);
@@ -167,7 +167,11 @@ export const sites = () => ({
 
   exposed(s) {
     const f = s.features;
-    return !f.access && !f.http_only && !f.crowdsec && !f.sso;
+    return (!f.access && !f.http_only && !f.crowdsec && !f.sso) || this.internetPaths(s).some((l) => !l.access.sso && !l.access.protect);
+  },
+  /** Paths of a form site opened to the Internet (their own access, no access snippet) */
+  internetPaths(s) {
+    return ((s.spec && s.spec.locations) || []).filter((l) => l.access && !l.access.access);
   },
   badges(s) {
     const f = s.features;
@@ -184,6 +188,9 @@ export const sites = () => ({
     if (f.hsts) b.push(['bg-neutral-900 text-neutral-400 border-neutral-800', 'HSTS']);
     if (s.spec?.kind === 'redirect') b.push(['bg-neutral-900 text-neutral-300 border-neutral-700', 'Redirection']);
     if (s.spec?.kind === 'static') b.push(['bg-neutral-900 text-neutral-300 border-neutral-700', 'Fichiers']);
+    const paths = (s.spec && s.spec.locations) || [];
+    if (paths.length) b.push(['bg-neutral-900 text-neutral-300 border-neutral-700', paths.length === 1 ? '1 chemin' : `${paths.length} chemins`]);
+    if (this.internetPaths(s).length) b.push(['bg-amber-950 text-amber-300 border-amber-800', `Internet : ${this.internetPaths(s).map((l) => l.path).join(', ')}`]);
     if (s.spec?.streaming) b.push(['bg-neutral-900 text-neutral-400 border-neutral-800', 'Flux']);
     if (!s.spec) b.push(['bg-violet-950 text-violet-300 border-violet-900', 'Texte']);
     return b;

@@ -70,6 +70,11 @@ fn unauthorized(why: &str) -> Response {
     (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Bearer")], Json(error(Value::Null, -32001, why))).into_response()
 }
 
+/// Schema of a site's paths (its own json!: the site's would pass the macro's depth)
+fn location_schema() -> Value {
+    json!({ "type": "array", "description": "proxy: paths with their own target and/or access (e.g. one path reachable from the Internet), the site's options; path /api covers /api and /api/…, not /apiv2; no trailing /", "items": { "type": "object", "properties": { "path": { "type": "string" }, "upstream": { "type": "string", "description": "empty: the site's target" }, "access": { "type": ["object", "null"], "description": "absent or null: the site's access; else access (snippet, empty for the Internet), sso, protect", "properties": { "access": { "type": "string" }, "sso": { "type": "boolean" }, "protect": { "type": ["object", "null"], "properties": { "zone": { "type": "string" }, "rate": { "type": "integer" } }, "required": ["zone", "rate"] } } } }, "required": ["path"] } })
+}
+
 /// Largest message read
 const MAX_MESSAGE: usize = 1 << 20;
 
@@ -261,6 +266,7 @@ fn tools(write: bool, raw: bool) -> Vec<Value> {
                 "sso": { "type": "boolean" },
                 "protect": { "type": "object", "properties": { "zone": { "type": "string" }, "rate": { "type": "integer" } } },
                 "streaming": { "type": "boolean" }, "insecure_tls": { "type": "boolean" }, "max_body": { "type": "string" },
+                "locations": location_schema(),
             },
             "required": ["kind", "hosts"],
         });

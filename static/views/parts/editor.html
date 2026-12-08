@@ -23,7 +23,7 @@
           <template x-if="ed.mode === 'text'">
             <div class="space-y-4">
               <div x-show="ed.site && !ed.site.spec" class="rounded-md border border-violet-900 bg-violet-950/40 px-4 py-3 text-sm text-violet-200">
-                Ce site utilise des directives que le formulaire ne gère pas (plusieurs blocs, <code>handle</code>, règles propres…) : il se modifie en texte.
+                Ce site utilise des directives que le formulaire ne gère pas (plusieurs blocs, <code>handle</code> écrits à la main, règles propres…) : il se modifie en texte.
                 <span x-show="bricks().length">Briques disponibles : <template x-for="b in bricks()" :key="b"><code class="mr-1" x-text="'import ' + b"></code></template></span>
               </div>
               <textarea x-model="ed.raw" @keydown.tab.prevent="insertTab($event)" spellcheck="false" class="code w-full h-[28rem] rounded-md border border-neutral-700 bg-neutral-950 p-4 font-mono text-[13px] leading-relaxed focus:outline-none focus:border-neutral-500"></textarea>
@@ -63,6 +63,38 @@
                   <p class="mt-1 text-[11px] text-neutral-600">Caddy doit partager un réseau Docker avec le conteneur pour joindre son nom.</p>
                 </div>
                 <p x-show="!ed.site && dockers && !dockers.available" class="mt-1 text-[11px] text-neutral-600" x-text="'Suggestions de conteneurs indisponibles : ' + ((dockers && dockers.error) || '')"></p>
+                <!-- Paths with their own target or access (custom locations) -->
+                <div class="mt-3">
+                  <div class="text-xs text-neutral-400">Chemins particuliers <span class="text-neutral-600">(autre cible ou autre accès)</span></div>
+                  <template x-for="(l, i) in ed.spec.locations" :key="l._id">
+                    <div class="mt-1.5 rounded-md border border-neutral-800 p-2 space-y-1.5">
+                      <div class="flex items-center gap-2">
+                        <input x-model="l.path" class="w-1/3 min-w-0 inp py-1.5 font-mono text-sm" placeholder="/api" autocomplete="off" aria-label="Chemin">
+                        <span class="text-neutral-600" aria-hidden="true">→</span>
+                        <input x-model="l.upstream" class="flex-1 min-w-0 inp py-1.5 font-mono text-sm" placeholder="cible du site" autocomplete="off" aria-label="Cible du chemin (vide : celle du site)">
+                        <button type="button" @click="removeLocation(i)" class="btn px-2" title="Retirer ce chemin" aria-label="Retirer ce chemin">✕</button>
+                      </div>
+                      <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                        <select @change="setLocAccess(l, $el.value)" x-effect="syncValue($el, locMode(l))" class="inp py-1 text-sm" aria-label="Accès du chemin">
+                          <option value="@site">Accès du site</option>
+                          <template x-for="a in info.snippets.access" :key="a.snippet"><option :value="a.snippet" x-text="a.label"></option></template>
+                          <option value="@internet">Internet</option>
+                        </select>
+                        <template x-if="!!l.access">
+                          <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                            <label x-show="info.snippets.sso" class="flex items-center gap-1.5 text-xs text-neutral-300"><input type="checkbox" :checked="!!(l.access && l.access.sso)" @change="setLocSso(l, $el.checked)"> Connexion (SSO)</label>
+                            <label x-show="info.snippets.public" class="flex items-center gap-1.5 text-xs text-neutral-300"><input type="checkbox" :checked="!!(l.access && l.access.protect)" @change="toggleLocProtect(l, $el.checked)"> Protection</label>
+                            <template x-if="!!(l.access && l.access.protect)">
+                              <label class="flex items-center gap-1.5 text-xs text-neutral-400"><input :value="locRate(l)" @input="setLocRate(l, $el.value)" type="number" min="1" class="w-20 inp py-0.5 text-sm"> req/min</label>
+                            </template>
+                          </div>
+                        </template>
+                      </div>
+                    </div>
+                  </template>
+                  <button type="button" @click="addLocation()" class="btn mt-1.5 text-xs">+ Ajouter un chemin</button>
+                  <p x-show="ed.spec.locations.length" class="mt-1 text-[11px] text-neutral-600">/api couvre /api et ce qui est dessous (/api/…), pas /apiv2 ; le chemin le plus long l'emporte. Protection : CrowdSec, AppSec et limite de requêtes.</p>
+                </div>
               </div>
               <!-- Redirection -->
               <div x-show="ed.spec.kind === 'redirect'" class="space-y-2">
@@ -126,6 +158,7 @@
                 <input x-model="ed.spec.max_body" class="w-28 inp font-mono" placeholder="illimitée">
                 <span class="text-xs text-neutral-500">ex. 10MB, 64KB</span></label>
               <div x-show="!(ed.spec.access || ed.protectOn || ed.spec.sso)" class="rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200">⚠ Ce site sera joignable depuis Internet sans aucune protection. Activez au moins la protection Internet ou la connexion obligatoire.</div>
+              <div x-show="openPaths().length" class="rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200" x-text="'⚠ Joignable depuis Internet sans aucune protection : ' + openPaths().join(', ') + '. Cochez la protection ou la connexion de ce chemin.'"></div>
             </div>
           </template>
         </div>

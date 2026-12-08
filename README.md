@@ -23,7 +23,11 @@ is built, `scripts/css.sh` by hand). The interface is in French.
   - HSTS;
   - streaming;
   - self-signed target;
-  - upload size.
+  - upload size;
+  - specific paths (like Nginx Proxy Manager's custom locations), for an application: a path prefix such as
+    `/api` sent to another target, and/or with its own access (another access profile, the Internet, login,
+    protection). Each path becomes a `handle` block with its own imports, the site's own access going in a
+    last `handle`: for example `/mcp` reachable from the Internet while the rest of the site stays local.
 
   Other files are edited as text.
 - **Safe changes**: every change is checked with `caddy validate`, then applied with
