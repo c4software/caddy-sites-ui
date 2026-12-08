@@ -98,6 +98,7 @@ pub async fn put_snippet(State(app): Shared, Path(name): Path<String>, Json(body
     let mut text = body.text.replace("\r\n", "\n").trim().to_string();
     text.push('\n');
     settings::check_snippet_text(&name, &text).map_err(bad)?;
+    crate::sites::check_raw(&text).map_err(bad)?;
     let path = app.snippet_path(&name, &discover(&app))?;
     let new = settings::replace_snippet(&read_conf(&path)?, &name, Some(&text)).map_err(bad)?;
     app.caddy.apply(vec![Op::Write(path, new)]).await?;

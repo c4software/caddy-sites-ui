@@ -145,7 +145,7 @@ impl Config {
     pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Config {
         let env = |name: &str, default: &str| var(name).filter(|v| !v.trim().is_empty()).unwrap_or_else(|| default.to_string());
         let conf_dir = PathBuf::from(env("CONF_DIR", "/etc/caddy"));
-        let state_dir = std::env::var("STATE_DIR").ok().filter(|s| !s.trim().is_empty()).map(PathBuf::from).unwrap_or_else(|| conf_dir.join(".caddy-sites-ui"));
+        let state_dir = var("STATE_DIR").filter(|s| !s.trim().is_empty()).map(PathBuf::from).unwrap_or_else(|| conf_dir.join(".caddy-sites-ui"));
         let sites_subdir = env("SITES_SUBDIR", "sites");
         let sites_dir = conf_dir.join(&sites_subdir);
         let caddyfile = conf_dir.join(env("CADDYFILE", "Caddyfile"));

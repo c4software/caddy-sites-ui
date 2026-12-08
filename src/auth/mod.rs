@@ -153,10 +153,10 @@ impl Auth {
         let fingerprint = format!("{}-{}", mode.name(), keys.digest(&print));
         let mut hosts: Vec<String> = a.allowed_hosts.clone();
         for h in [a.public_url.as_deref().and_then(|u| url::Url::parse(u).ok()).and_then(|u| u.host_str().map(str::to_string)), Some(cfg.ui_host.clone())].into_iter().flatten() {
-            if !h.is_empty() {
-                hosts.push(h.to_ascii_lowercase());
-            }
+            hosts.push(h);
         }
+        let mut hosts: Vec<String> = hosts.iter().map(|h| crate::logs::host_name(h).trim_end_matches('.').to_string()).filter(|h| !h.is_empty()).collect();
+        hosts.dedup();
         let revoked_file = dir.join("logouts.json");
         let revoked = std::fs::read_to_string(&revoked_file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         Ok(Auth {
@@ -281,7 +281,7 @@ impl Auth {
             cache.1 = list.iter().flat_map(|s| s.hosts.iter()).map(|a| crate::logs::host_name(crate::certs::without_scheme(a).split('/').next().unwrap_or_default())).collect();
             cache.0 = Some(Instant::now());
         }
-        cache.1.iter().any(|h| *h == name || h.strip_prefix("*.").is_some_and(|base| name.strip_suffix(base).is_some_and(|sub| sub.ends_with('.') && !sub[..sub.len() - 1].contains('.'))))
+        cache.1.iter().any(|h| *h == name || h.strip_prefix("*.").is_some_and(|base| name.strip_suffix(base).is_some_and(|sub| sub.len() > 1 && sub.ends_with('.') && !sub[..sub.len() - 1].contains('.'))))
     }
 
     /// Resolves when the session of `user` ends: its end, or a logout
@@ -447,8 +447,23 @@ fn client_ip(peer: Option<std::net::SocketAddr>, headers: &HeaderMap) -> std::ne
         std::net::IpAddr::V4(v) => v.is_private() || v.is_loopback(),
         std::net::IpAddr::V6(v) => v.is_loopback() || (v.segments()[0] & 0xfe00) == 0xfc00,
     };
-    let forwarded = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.rsplit(',').next()).and_then(|v| v.trim().parse().ok());
-    if proxy { forwarded.unwrap_or(peer) } else { peer }
+    let forwarded = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .next_back()
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.rsplit(',').next())
+        .and_then(|v| v.trim().parse().ok())
+        .map(crate::logs::unmapped);
+    let ip = if proxy { forwarded.unwrap_or(peer) } else { peer };
+    // IPv6: one counter per /64, which one client usually holds whole
+    match ip {
+        std::net::IpAddr::V6(v) => {
+            let s = v.segments();
+            std::net::IpAddr::from([s[0], s[1], s[2], s[3], 0, 0, 0, 0])
+        }
+        v4 => v4,
+    }
 }
 
 async fn login(

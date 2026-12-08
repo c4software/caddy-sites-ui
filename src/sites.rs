@@ -255,7 +255,7 @@ fn ok_upstream(u: &str) -> bool {
         Some((scheme, rest)) => ["http", "https", "h2c"].contains(&scheme) && !rest.is_empty() && !rest.contains('/'),
         None => !lower.contains('/'),
     };
-    !u.is_empty() && form_ok && !lower.starts_with("unix") && !lower.starts_with("srv+") && u.chars().all(|c| c.is_ascii_alphanumeric() || ".-_:/[]".contains(c))
+    !u.is_empty() && form_ok && !lower.starts_with("unix/") && !lower.starts_with("unix:") && !lower.starts_with("srv+") && u.chars().all(|c| c.is_ascii_alphanumeric() || ".-_:/[]".contains(c))
 }
 
 /// Text of a site from the editor: imports name snippets only (not files,
@@ -266,11 +266,16 @@ pub fn check_raw(text: &str) -> Result<(), String> {
         return Err("Le marqueur {file.…} n'est pas permis dans un site".into());
     }
     for line in text.lines() {
-        let Some(tokens) = tokenize(line) else { continue };
-        if tokens.first().is_some_and(|t| t == "import") {
-            let arg = tokens.get(1).map(String::as_str).unwrap_or("");
-            if arg.is_empty() || !arg.chars().all(|c| c.is_ascii_alphanumeric() || "_-".contains(c)) {
-                return Err(format!("import {arg} : seul un snippet peut être importé dans un site, pas un fichier"));
+        // A line this parser cannot read (a quote left open, glued to a
+        // word) is split on spaces: whatever Caddy makes of it, an import is seen
+        let words = tokenize(line).unwrap_or_else(|| line.split_whitespace().map(str::to_string).collect());
+        let plain = |w: &str| w.chars().filter(|c| !"\"`\\".contains(*c)).collect::<String>();
+        for (i, w) in words.iter().enumerate() {
+            if plain(w) == "import" {
+                let arg = words.get(i + 1).map(String::as_str).unwrap_or("");
+                if arg.is_empty() || !arg.chars().all(|c| c.is_ascii_alphanumeric() || "_-".contains(c)) {
+                    return Err(format!("import {arg} : seul un snippet peut être importé, pas un fichier"));
+                }
             }
         }
     }
@@ -312,8 +317,10 @@ fn ok_url(u: &str) -> bool {
 fn ok_root(p: &str) -> bool {
     // Not the whole disk, nor a folder of the system or of Caddy (its
     // configuration, certificates, admin socket)
-    const SYSTEM: [&str; 16] = ["etc", "config", "data", "proc", "sys", "dev", "root", "run", "var", "usr", "bin", "sbin", "lib", "boot", "tmp", "caddy-data"];
+    const SYSTEM: [&str; 21] = ["etc", "config", "data", "proc", "sys", "dev", "root", "run", "var", "usr", "bin", "sbin", "lib", "lib64", "boot", "tmp", "caddy-data", "state", "logs", "geo", "home"];
     let first = p.trim_start_matches('/').split('/').next().unwrap_or("");
+    // /var/www is the one usual place for sites under /var
+    let first = if p == "/var/www" || p.starts_with("/var/www/") { "www" } else { first };
     p.starts_with('/')
         && p.len() <= 300
         && !p.contains("..")
@@ -822,15 +829,16 @@ mod tests {
         }
         assert!(ok_upstream("app:8080") && ok_upstream("https://nas:5001") && ok_upstream("[fd00::2]:80"));
         assert!(!ok_upstream("/api") && !ok_upstream("a b") && !ok_upstream(""));
-        for bad in ["unix//config/admin.sock", "unix//var/run/docker.sock", "UNIX/x", "srv+http://x", "fastcgi://x:9000", "app:80/path"] {
+        assert!(ok_upstream("unix-app:3000") && ok_upstream("unixbox.lan:80"));
+        for bad in ["unix//config/admin.sock", "unix//var/run/docker.sock", "UNIX/x", "unix:x", "srv+http://x", "fastcgi://x:9000", "app:80/path"] {
             assert!(!ok_upstream(bad), "{bad}");
         }
-        assert!(ok_root("/srv/www") && ok_root("/media/photos"));
+        assert!(ok_root("/srv/www") && ok_root("/media/photos") && ok_root("/var/www/html"));
         assert!(check_raw("a.example.com {\n\timport tls\n\timport protect web 60\n}\n").is_ok());
-        for bad in ["import .caddy-sites-ui/session.key\n", "x {\n\timport /proc/1/environ\n}\n", "x {\n\timport sites/*\n}\n", "x {\n\trespond {file./etc/passwd}\n}\n", "x {\n\timport \"a b\"\n}\n"] {
+        for bad in ["\"import\" /state/session.key\n", "`import` /proc/1/environ\n", "import \"\"/state/x\n", "import /state/x \"a\n", "x { import /a }\n", "import .caddy-sites-ui/session.key\n", "x {\n\timport /proc/1/environ\n}\n", "x {\n\timport sites/*\n}\n", "x {\n\trespond {file./etc/passwd}\n}\n", "x {\n\timport \"a b\"\n}\n"] {
             assert!(check_raw(bad).is_err(), "{bad}");
         }
-        for bad in ["/", "/etc", "/etc/caddy", "/config", "/data/caddy", "/proc/self", "/root", "/.caddy-sites-ui", "//x", "/srv/../etc"] {
+        for bad in ["/", "/etc", "/etc/caddy", "/config", "/data/caddy", "/proc/self", "/root", "/.caddy-sites-ui", "//x", "/srv/../etc", "/var/lib", "/var/wwwx", "/state", "/logs"] {
             assert!(!ok_root(bad), "{bad}");
         }
         // Read as Caddy does, or refused: a closing quote ends nothing

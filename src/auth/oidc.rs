@@ -166,7 +166,8 @@ impl Oidc {
         let missing = |c: &Value, k: &str| c.get(k).is_none_or(Value::is_null);
         let lacks_groups = !self.cfg.groups.is_empty() && missing(&claims, &self.cfg.groups_claim);
         let lacks_email = !self.cfg.users.is_empty() && (missing(&claims, "email") || missing(&claims, "email_verified"));
-        let lacks_name = missing(&claims, "preferred_username") && missing(&claims, "email");
+        let by_username = self.cfg.users.iter().any(|u| matches!(Allowed::parse(u), Some(Allowed::Username(_))));
+        let lacks_name = missing(&claims, "preferred_username") && (by_username || missing(&claims, "email"));
         if let (true, Some(url), Some(access)) = (lacks_groups || lacks_email || lacks_name, m.userinfo_endpoint.clone(), tokens["access_token"].as_str()) {
             match self.get_json(url, Some(access.to_string())).await {
                 Ok(info) if info["sub"].as_str().is_some_and(|s| Some(s) == claims["sub"].as_str()) => {
@@ -177,7 +178,7 @@ impl Oidc {
                     }
                 }
                 Ok(_) => eprintln!("auth: OIDC userinfo for another subject, ignored"),
-                Err(e) => eprintln!("auth: OIDC userinfo: {e}"),
+                Err(e) => eprintln!("auth: OIDC userinfo: {}", crate::app::loggable(&e.to_string())),
             }
         }
         let groups = strings(&claims[&self.cfg.groups_claim]);

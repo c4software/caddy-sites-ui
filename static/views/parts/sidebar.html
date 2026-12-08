@@ -59,7 +59,7 @@
   </div>
   <!-- Who is logged in (this server's own login only) -->
   <template x-if="me && me.user">
-    <form method="post" action="/auth/logout" class="px-4 py-2 border-t border-neutral-800 flex items-center gap-2 text-xs text-neutral-400">
+    <form method="post" action="/auth/logout" @submit.prevent="logout()" class="px-4 py-2 border-t border-neutral-800 flex items-center gap-2 text-xs text-neutral-400">
       <svg viewBox="0 0 24 24" class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
       <span class="truncate" x-text="me.user"></span>
       <button type="submit" class="ml-auto shrink-0 px-2 py-0.5 rounded hover:bg-neutral-800 hover:text-neutral-100" title="Se déconnecter">Déconnexion</button>

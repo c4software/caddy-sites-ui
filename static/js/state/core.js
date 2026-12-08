@@ -62,6 +62,12 @@ export const core = () => ({
     this.$watch('feed.q', () => this.feedRefresh());
   },
 
+  // With the page's header: the server refuses a logout from elsewhere
+  async logout() {
+    await fetch('/auth/logout', { method: 'POST', headers: { 'x-requested-by': 'caddy-sites-ui' }, redirect: 'manual' }).catch(() => {});
+    location.assign('/auth/login?out=1');
+  },
+
   async start() {
     try {
       this.info = await api('GET', '/api/info');

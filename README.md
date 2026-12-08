@@ -128,6 +128,7 @@ services:
       - ./logs:/logs:ro
       - ./data:/caddy-data:ro          # certificates (never the keys)
       - ./geo:/geo                     # DB-IP database, downloaded monthly
+      - ./state:/state                 # session key, logouts (never shared with Caddy)
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
       interval: 10s
