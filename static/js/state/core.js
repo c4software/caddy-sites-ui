@@ -1,7 +1,7 @@
 // Page state shared by every view: start, live stream, navigation, toasts,
 // confirmation dialog and display helpers.
 
-import { api } from '../lib/api.js';
+import { api, toLogin } from '../lib/api.js';
 import { CLASSES, blocked, clock, covers, dateTime, hostKey, num, size, statusClass, where } from '../lib/format.js';
 import { MAX_EVENTS, live, nextId } from '../lib/live.js';
 import { geomap } from '../views/geomap.js';
@@ -45,6 +45,8 @@ export const core = () => ({
   /** Id of the current view (NAV), set on every navigation */
   view: '',
   info: null,
+  /** Login: { mode: off | password | oidc, user } */
+  me: null,
   /** Resolved once /api/info is read: views that need it wait for it */
   ready: null,
   toasts: [],
@@ -63,6 +65,7 @@ export const core = () => ({
   async start() {
     try {
       this.info = await api('GET', '/api/info');
+      this.me = await fetch('/auth/info', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
     } catch (e) {
       this.fatal = `Serveur injoignable : ${e.message}`;
       throw e;
@@ -133,6 +136,10 @@ export const core = () => ({
       // Closed (expired session, not an event stream): the browser stops trying
       if (es.readyState === EventSource.CLOSED) {
         this.conn = 'closed';
+        // This server's session ended: to the login
+        if (this.me?.mode !== 'off') {
+          fetch('/auth/info', { cache: 'no-store' }).then((r) => r.json()).then((m) => { if (m.mode !== 'off' && !m.user) toLogin(); }).catch(() => {});
+        }
         setTimeout(() => this.connect(), 15000);
       } else this.conn = 'retry';
     };

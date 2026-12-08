@@ -50,6 +50,11 @@ fn file(path: &str, headers: &HeaderMap) -> Option<Response> {
     Some((h, f.data).into_response())
 }
 
+/// A file of the page, as served (headers included)
+pub fn page(path: &str, headers: &HeaderMap) -> Response {
+    file(path, headers).unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
+}
+
 pub async fn serve(method: Method, uri: Uri, headers: HeaderMap) -> Response {
     if method != Method::GET && method != Method::HEAD {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();

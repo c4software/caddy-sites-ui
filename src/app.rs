@@ -18,6 +18,8 @@ use tokio::sync::broadcast;
 
 pub struct App {
     pub cfg: Arc<Config>,
+    /// Login: none, a password, or OIDC
+    pub auth: crate::auth::Auth,
     /// What the settings page saves (caddy-sites-ui.json)
     pub settings: RwLock<settings::Saved>,
     pub logs: Arc<Logs>,
@@ -51,8 +53,9 @@ struct ConfCache {
 }
 
 impl App {
-    pub fn new(cfg: Arc<Config>, logs: Arc<Logs>, geo: Arc<Geo>) -> App {
+    pub fn new(cfg: Arc<Config>, logs: Arc<Logs>, geo: Arc<Geo>, auth: crate::auth::Auth) -> App {
         App {
+            auth,
             settings: RwLock::new(settings::load(&cfg.conf_dir, &cfg.snippets)),
             caddy: Caddy::new(cfg.clone()),
             health: health::Checks::default(),

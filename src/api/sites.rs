@@ -8,7 +8,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 
 
 #[derive(Deserialize)]
@@ -75,9 +75,15 @@ pub async fn update(State(app): Shared, Path(name): Path<String>, Json(body): Js
     ok()
 }
 
-pub async fn toggle(State(app): Shared, Path(name): Path<String>) -> ApiResult {
+/// Enables a disabled site and the other way round; with `{"enabled": b}`,
+/// puts it in that state (nothing to do if it is)
+pub async fn toggle(State(app): Shared, Path(name): Path<String>, body: axum::body::Bytes) -> ApiResult {
     check_name(&name)?;
+    let want = serde_json::from_slice::<Value>(&body).ok().and_then(|v| v.get("enabled").and_then(Value::as_bool));
     let (path, enabled) = app.existing(&name).ok_or_else(|| bad(format!("Site inconnu : {name}")))?;
+    if want == Some(enabled) {
+        return Ok(Json(json!({ "ok": true, "enabled": enabled, "unchanged": true })));
+    }
     let text = std::fs::read_to_string(&path).map_err(|e| internal("Lecture du site impossible", e))?;
     app.caddy.apply(vec![Op::Write(app.site_file(&name, !enabled), text), Op::Delete(path)]).await?;
     Ok(Json(json!({ "ok": true, "enabled": !enabled })))

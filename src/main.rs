@@ -1,6 +1,7 @@
 //! caddy-sites-ui: manage Caddy site files from a web page and watch the
-//! access log live (feed, map, graph). No login of its own: put it behind
-//! Caddy's forward_auth or an access list.
+//! access log live (feed, map, graph). Login through OIDC, one user from the
+//! environment, or none (behind Caddy's forward_auth or an access list).
+//! An MCP server at /mcp for agents.
 //!
 //! Layout:
 //! - `config`, `settings`: environment and what the settings page saves
@@ -8,9 +9,11 @@
 //! - `logs`, `geo`: access log follower, IP geolocation
 //! - `app`: state shared by the API and the workers
 //! - `api`: HTTP handlers, `web`: the page
+//! - `auth`: login and sessions, `mcp`: the MCP server
 
 mod api;
 mod app;
+mod auth;
 mod blocks;
 mod bootstrap;
 mod caddy;
@@ -21,6 +24,7 @@ mod geo;
 mod health;
 mod history;
 mod logs;
+mod mcp;
 mod search;
 mod settings;
 mod sites;
@@ -32,8 +36,18 @@ use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // `caddy-sites-ui hash-password`: the hash of the password read on stdin, for AUTH_PASSWORD_HASH
+    if std::env::args().nth(1).as_deref() == Some("hash-password") {
+        let mut pw = String::new();
+        std::io::stdin().read_line(&mut pw)?;
+        let pw = pw.trim_end_matches(['\r', '\n']);
+        anyhow::ensure!(!pw.is_empty(), "mot de passe vide");
+        println!("{}", auth::password::hash(pw)?);
+        return Ok(());
+    }
     let cfg = Arc::new(config::Config::from_env());
     bootstrap::init_conf(&cfg)?;
+    let auth = auth::Auth::new(&cfg)?;
     let geo = Arc::new(geo::Geo::new(cfg.geo_dir.clone()));
     let logs = Arc::new(logs::Logs::new(cfg.clone(), geo.clone()));
     {
@@ -42,7 +56,7 @@ async fn main() -> anyhow::Result<()> {
         let logs = logs.clone();
         std::thread::spawn(move || logs.follow());
     }
-    let app = Arc::new(app::App::new(cfg.clone(), logs, geo));
+    let app = Arc::new(app::App::new(cfg.clone(), logs, geo, auth));
     api::stream::spawn_ticker(app.clone());
     api::stream::spawn_health(app.clone());
     api::stream::spawn_blocks(app.clone());
@@ -51,7 +65,14 @@ async fn main() -> anyhow::Result<()> {
         eprintln!("alerts: no longer sent by caddy-sites-ui (ALERTS, ALERT_* ignored); poll /api/status from a monitoring tool, see the README");
     }
 
-    let router = api::router(app.clone()).fallback(web::serve).with_state(app.clone());
+    let router = api::router(app.clone())
+        .merge(auth::router())
+        .route("/mcp", axum::routing::any(mcp::handle))
+        // For the container's healthcheck: open, says nothing
+        .route("/healthz", axum::routing::get(|| async { "ok" }))
+        .fallback(web::serve)
+        .layer(axum::middleware::from_fn_with_state(app.clone(), auth::gate))
+        .with_state(app.clone());
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
     eprintln!("caddy-sites-ui listening on {}", cfg.listen);
     axum::serve(listener, router).with_graceful_shutdown(stopped(app.clone())).await?;

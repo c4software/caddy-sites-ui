@@ -76,6 +76,50 @@ pub struct Config {
     pub base_domain: String,
     pub home: Home,
     pub snippets: Snippets,
+    pub auth: AuthConfig,
+    pub mcp: McpConfig,
+}
+
+/// Login: OpenID Connect when OIDC_ISSUER is set, otherwise one user from
+/// AUTH_USER, otherwise none (the page is protected in front of it, by Caddy)
+#[derive(Clone, Default)]
+pub struct AuthConfig {
+    pub oidc: Option<OidcConfig>,
+    /// AUTH_USER, with AUTH_PASSWORD_HASH (Argon2 PHC string) or AUTH_PASSWORD
+    pub user: Option<String>,
+    pub password_hash: Option<String>,
+    pub password: Option<String>,
+    /// Signs the session cookies; none: a key kept in the configuration directory
+    pub session_secret: Option<String>,
+    pub session_hours: u64,
+    /// Address of the page as the browser sees it (https://…), for the OIDC callback
+    pub public_url: Option<String>,
+    /// Bearer token that may read /api/status without a session
+    pub status_token: Option<String>,
+    /// Cookies without the Secure flag (plain http, tests only)
+    pub insecure_cookies: bool,
+}
+
+#[derive(Clone, Default)]
+pub struct OidcConfig {
+    pub issuer: String,
+    pub client_id: String,
+    pub client_secret: String,
+    pub scopes: String,
+    /// Users let in (sub, preferred_username or e-mail) and groups; both empty: anyone the provider knows
+    pub users: Vec<String>,
+    pub groups: Vec<String>,
+    pub groups_claim: String,
+    /// A provider in plain http (tests only)
+    pub allow_http: bool,
+}
+
+/// MCP server at /mcp: off without a token
+#[derive(Clone, Default)]
+pub struct McpConfig {
+    pub token: Option<String>,
+    /// Tools that change sites and blocks (MCP_WRITE=on)
+    pub write: bool,
 }
 
 impl Config {
@@ -102,6 +146,31 @@ impl Config {
             })
             .collect();
         let geo = env("GEO_DIR", "/geo");
+        let opt = |name: &str| var(name).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+        let list = |name: &str| env(name, "").split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>();
+        let on = |name: &str| env(name, "off").trim() == "on";
+        let oidc = opt("OIDC_ISSUER").map(|issuer| OidcConfig {
+            issuer: issuer.trim_end_matches('/').to_string(),
+            client_id: env("OIDC_CLIENT_ID", ""),
+            client_secret: env("OIDC_CLIENT_SECRET", ""),
+            scopes: env("OIDC_SCOPES", "openid profile email"),
+            users: list("OIDC_ALLOWED_USERS"),
+            groups: list("OIDC_ALLOWED_GROUPS"),
+            groups_claim: env("OIDC_GROUPS_CLAIM", "groups"),
+            allow_http: on("OIDC_ALLOW_HTTP"),
+        });
+        let auth = AuthConfig {
+            oidc,
+            user: opt("AUTH_USER"),
+            password_hash: opt("AUTH_PASSWORD_HASH"),
+            password: var("AUTH_PASSWORD").filter(|v| !v.is_empty()),
+            session_secret: opt("SESSION_SECRET"),
+            session_hours: env("SESSION_HOURS", "168").trim().parse().unwrap_or(168).clamp(1, 24 * 90),
+            public_url: opt("PUBLIC_URL").map(|u| u.trim_end_matches('/').to_string()),
+            status_token: opt("STATUS_TOKEN"),
+            insecure_cookies: on("AUTH_INSECURE_COOKIES"),
+        };
+        let mcp = McpConfig { token: opt("MCP_TOKEN"), write: on("MCP_WRITE") };
         Config {
             listen: env("LISTEN", "0.0.0.0:8080"),
             conf_dir,
@@ -140,6 +209,35 @@ impl Config {
                 access,
                 bodies: Default::default(),
             },
+            auth,
+            mcp,
         }
+    }
+}
+
+// Secrets are never printed: only whether they are set
+impl std::fmt::Debug for AuthConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthConfig")
+            .field("oidc", &self.oidc)
+            .field("user", &self.user)
+            .field("password", &(self.password_hash.is_some() || self.password.is_some()))
+            .field("session_secret", &self.session_secret.is_some())
+            .field("session_hours", &self.session_hours)
+            .field("public_url", &self.public_url)
+            .field("status_token", &self.status_token.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for OidcConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OidcConfig").field("issuer", &self.issuer).field("client_id", &self.client_id).field("users", &self.users).field("groups", &self.groups).finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for McpConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpConfig").field("token", &self.token.is_some()).field("write", &self.write).finish()
     }
 }

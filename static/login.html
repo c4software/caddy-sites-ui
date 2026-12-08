@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="fr" class="h-full">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Caddy · connexion</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%2310b981'/%3E%3Cpath d='M10 16h12M16 10v12' stroke='%23052e16' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5/dist/index.global.js" integrity="sha384-t+qLIxS5zM/KF99/doWY+dxTsavdvgayaZt8A9ntLsUjEkiXzYl5M3Ij8zVFPL9j" crossorigin="anonymous"></script>
+<script src="/js/theme-init.js"></script>
+<link rel="stylesheet" href="/css/app.css">
+<script type="module" src="/js/login.js"></script>
+</head>
+<body class="h-full bg-neutral-950 text-neutral-200 antialiased grid place-items-center p-4">
+<main class="w-full max-w-sm rounded-xl border border-neutral-800 bg-neutral-900 p-6 space-y-5">
+  <div class="flex items-center gap-2.5">
+    <span class="w-7 h-7 rounded-full bg-emerald-500 grid place-items-center text-emerald-950 font-bold">+</span>
+    <h1 class="text-lg font-semibold text-neutral-50">Caddy</h1>
+  </div>
+  <p id="out" hidden class="text-sm text-neutral-400">Vous êtes déconnecté.</p>
+  <p id="error" hidden role="alert" class="text-sm rounded-md bg-rose-950/60 border border-rose-900 text-rose-300 px-3 py-2"></p>
+
+  <!-- AUTH_USER: user and password -->
+  <form id="password" hidden method="post" action="/auth/login" class="space-y-3">
+    <input type="hidden" name="next">
+    <label class="block text-sm">
+      <span class="text-neutral-400">Utilisateur</span>
+      <input name="user" required autocomplete="username" autofocus class="mt-1 w-full rounded-md bg-neutral-950 border border-neutral-700 px-3 py-2 text-neutral-100 focus:outline-none focus:border-emerald-500">
+    </label>
+    <label class="block text-sm">
+      <span class="text-neutral-400">Mot de passe</span>
+      <input name="password" type="password" required autocomplete="current-password" class="mt-1 w-full rounded-md bg-neutral-950 border border-neutral-700 px-3 py-2 text-neutral-100 focus:outline-none focus:border-emerald-500">
+    </label>
+    <button type="submit" class="w-full rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-medium py-2">Se connecter</button>
+  </form>
+
+  <!-- OIDC: back to the provider -->
+  <a id="oidc" hidden href="/auth/login" class="block text-center w-full rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-medium py-2">Se connecter</a>
+</main>
+</body>
+</html>

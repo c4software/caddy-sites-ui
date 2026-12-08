@@ -67,6 +67,10 @@ Tailwind and Leaflet from CDNs). The interface is in French.
     server errors, response time percentiles, volume, most requested paths, clients and countries (enough to
     do without a separate log analyser such as GoAccess);
   - animated graph clients → Caddy → sites.
+- **Login, if you want one**: OpenID Connect (code flow with PKCE, users or groups let in), or one user and
+  password from the environment; or none, behind Caddy's own protection as before (see *Login*).
+- **MCP server** for an agent: the state, sites, traffic, logs and certificates, and with `MCP_WRITE=on` sites
+  and blocks changed through the same checks (see *MCP server*).
 - **Starts from nothing**: on an empty directory it writes a working `Caddyfile`, a
   `snippets.caddy` with a base snippet (JSON access log, headers) and a “private networks only”
   restriction.
@@ -125,7 +129,7 @@ services:
       - ./data:/caddy-data:ro          # certificates (never the keys)
       - ./geo:/geo                     # DB-IP database, downloaded monthly
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/info"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
       interval: 10s
       start_period: 5s
 ```
@@ -227,8 +231,9 @@ already run. It gives that tool what it sees, at `GET /api/status`:
   minutes, all hosts, from the access log; `errors` splits the 5xx by enabled site (`ready` is false while the history is still being read at startup);
 - `certs`: certificates in use, `state` `expiring` or `expired`, `not_after` in seconds.
 
-Like every read of the API, it has no authentication of its own: poll it from inside (the Docker
-network, or a port published on `127.0.0.1`), not through the public site.
+Without a login of its own (see *Login*), poll it from inside (the Docker network, or a port published on
+`127.0.0.1`), not through the public site. With one, set `STATUS_TOKEN` and send
+`Authorization: Bearer <token>`.
 
 Home Assistant, with a REST sensor (`configuration.yaml`, or a package):
 
@@ -256,6 +261,53 @@ notification. Uptime Kuma (*HTTP(s) - Json Query*, `ok`) or Gatus (`[BODY].ok ==
 Up to 0.3.0 the tool sent alerts itself (`ALERT_TELEGRAM_*`, `ALERT_WEBHOOK_URL`, `ALERTS`): these
 variables are now ignored, with a line in the log at startup.
 
+## Login
+
+Three ways, chosen by the environment:
+
+- **None** (the default): the page has no login of its own; protect it in front of it, with Caddy
+  (`forward_auth` to an SSO, or an access list of private networks), as the first Caddyfile does.
+- **OpenID Connect**: set `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `PUBLIC_URL` (the address
+  of the page as the browser sees it); register `<PUBLIC_URL>/auth/callback` as the redirect URI at the provider.
+  The code flow with PKCE is used; the ID token is read from the provider's token endpoint over TLS, and its
+  issuer, audience, expiry and nonce are checked. `OIDC_ALLOWED_USERS` (subject, username or e-mail) and
+  `OIDC_ALLOWED_GROUPS` (the `OIDC_GROUPS_CLAIM` claim, `groups` by default; add the scope that gives it to
+  `OIDC_SCOPES`) say who gets in; both empty, everyone the provider knows does. The groups claim is read flat
+  (Keycloak: a *Group Membership* mapper, its names start with `/`); an e-mail the provider marks as not verified
+  does not count. *Déconnexion* ends the session of this page only, not the one at the provider: the next login
+  may go through without a password.
+- **One user and password**, when OIDC is not set: `AUTH_USER` and `AUTH_PASSWORD_HASH`, an Argon2 hash made with
+  `docker run --rm -i ghcr.io/c4software/caddy-sites-ui caddy-sites-ui hash-password` (type the password, then
+  Enter). `AUTH_PASSWORD` takes the password in clear instead. After 10 failures in a minute, logins are refused
+  for a while.
+
+A login gives a session cookie (`HttpOnly`, `SameSite=Lax`, `Secure`, `__Host-` prefix) signed by the server,
+valid `SESSION_HOURS`. Its key is `SESSION_SECRET` (32 characters at least), or a key written at the first start
+in `.caddy-sites-ui/session.key` of the configuration directory; deleting it ends every session. A session also
+ends at a logout (kept in `.caddy-sites-ui/logouts.json` until its end), and when the login settings change
+(user, password, provider, who gets in). The live stream of a page ends with its session. Without a session,
+the pages lead to the login and the API answers 401. Open without one: the login, the page's own files (code,
+no data), `/healthz` for the container's healthcheck, `/mcp` (its own token) and `/api/status` with
+`STATUS_TOKEN`. Each change is logged with its author (`change: PUT /api/sites/app by alice: 200`).
+
+## MCP server
+
+With `MCP_TOKEN` set, an agent (Claude, or any MCP client) reaches the server at `<address>/mcp`
+(Streamable HTTP, JSON answers), with the header `Authorization: Bearer <MCP_TOKEN>`. Without the token, or
+with another, the answer is 401; without `MCP_TOKEN`, `/mcp` does not exist.
+
+Read tools: `status`, `overview`, `list_sites`, `get_site` (with its Caddyfile text), `site_stats`,
+`recent_requests`, `search_logs`, `list_certificates`, `list_blocks`, `history`. With `MCP_WRITE=on`, also:
+`create_site`, `update_site`, `set_site_enabled`, `delete_site`, `block_ip`, `unblock_ip`. Each tool is a request to
+the API, with its checks: a site Caddy refuses is put back and the tool says why. Changes are logged with
+`mcp` as their author.
+
+For Claude Code:
+
+```sh
+claude mcp add --transport http caddy https://caddy-ui.example.com/mcp --header "Authorization: Bearer <MCP_TOKEN>"
+```
+
 ## Environment
 
 | Variable | Default | |
@@ -280,6 +332,19 @@ variables are now ignored, with a line in the log at startup.
 | `UI_HOST`, `UI_UPSTREAM` | , `caddy-ui:8080` | site for the UI written at first start |
 | `SNIPPET_TLS`, `SNIPPET_TLS_NO_HSTS`, `SNIPPET_SSO`, `SNIPPET_PUBLIC` | | initial brick names |
 | `ACCESS_SNIPPETS` | | initial access restrictions, `snippet:Label,…` |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | | OpenID Connect login (see *Login*) |
+| `PUBLIC_URL` | | address of the page as the browser sees it, for the OIDC callback |
+| `OIDC_SCOPES` | `openid profile email` | |
+| `OIDC_ALLOWED_USERS`, `OIDC_ALLOWED_GROUPS` | | who gets in, comma-separated; both empty: everyone |
+| `OIDC_GROUPS_CLAIM` | `groups` | claim holding the groups (ID token, else userinfo) |
+| `OIDC_ALLOW_HTTP` | `off` | accept a provider in plain http (tests only) |
+| `AUTH_USER`, `AUTH_PASSWORD_HASH`, `AUTH_PASSWORD` | | one user and its password, when OIDC is not set |
+| `SESSION_SECRET` | | key of the session cookies; none: a key kept in the configuration directory |
+| `SESSION_HOURS` | `168` | how long a login lasts |
+| `AUTH_INSECURE_COOKIES` | `off` | cookies without `Secure` (plain http, tests only) |
+| `STATUS_TOKEN` | | bearer token that reads `/api/status` without a session |
+| `MCP_TOKEN` | | turns the MCP server on, bearer token of `/mcp` |
+| `MCP_WRITE` | `off` | MCP tools that change sites and blocks |
 
 Changes from the page require the header `x-requested-by: caddy-sites-ui`, which a cross-site form cannot send,
 and the API refuses any request a browser marks as coming from another site (`Sec-Fetch-Site`). The page is
@@ -287,7 +352,7 @@ served with a Content-Security-Policy (its own files, the pinned libraries of js
 `X-Frame-Options: DENY` and `nosniff`. A settings change and the snippet it touches are one change: both are
 put back if Caddy refuses it. Files are written atomically and keep the owner of the directory they are in;
 the container runs as root for that `chown` and to reach Caddy's admin socket. On `docker stop`, a change
-being applied is finished first.
+being applied is finished first. The container's healthcheck reads `/healthz`.
 
 ## Build
 

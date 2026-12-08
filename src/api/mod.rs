@@ -71,10 +71,14 @@ async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Respons
         Ok(Err(_)) => return refuse(StatusCode::PAYLOAD_TOO_LARGE, "Requête trop grande ou interrompue"),
         Err(_) => return refuse(StatusCode::REQUEST_TIMEOUT, "Requête trop lente"),
     };
+    // Who changed what, in the server's log (a login of this server, or the MCP token)
+    let who = parts.extensions.get::<crate::auth::User>().map_or_else(|| "page".to_string(), |u| u.name.clone());
+    let what = format!("{} {}", parts.method, parts.uri.path());
     let req = Request::from_parts(parts, Body::from(bytes));
     tokio::spawn(async move {
         let _one = app.edit.lock().await;
         let res = next.run(req).await;
+        eprintln!("change: {what} by {who}: {}", res.status().as_u16());
         if res.status().is_success() {
             app.notify_sites();
             app.health.now.notify_one();
@@ -124,7 +128,8 @@ mod tests {
         let (dir, cfg) = crate::caddy::tests::fake(tag);
         let geo = Arc::new(crate::geo::Geo::new(None));
         let logs = Arc::new(crate::logs::Logs::new(cfg.clone(), geo.clone()));
-        let app = Arc::new(App::new(cfg, logs, geo));
+        let auth = crate::auth::Auth::new(&cfg).unwrap();
+        let app = Arc::new(App::new(cfg, logs, geo, auth));
         (dir, router(app.clone()).with_state(app))
     }
 
