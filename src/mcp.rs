@@ -72,11 +72,16 @@ impl Access {
     /// The page's choice when there is one; a file that cannot be read turns MCP off
     pub fn load(dir: &Path, env: &crate::config::McpConfig) -> Access {
         let path = dir.join(ACCESS_FILE);
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            return Access::from_env(env);
-        };
         let off = Access { from_page: true, ..Access::default() };
-        let Ok(s) = serde_json::from_str::<Stored>(&text) else {
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Access::from_env(env),
+            Err(e) => {
+                eprintln!("mcp: {} unreadable ({e}): MCP off", path.display());
+                return off;
+            }
+        };
+        let Some(s) = serde_json::from_str::<Stored>(&text).ok().filter(|s| matches!(s.write.as_str(), "off" | "on" | "raw")) else {
             eprintln!("mcp: {} unreadable: MCP off", path.display());
             return off;
         };
@@ -193,6 +198,12 @@ pub async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response
     }
     let (Some(name), Some(id)) = (name, msg.get("id").cloned()) else { unreachable!() };
     let params = &msg["params"];
+    // Read again once the body is in: a token turned off or renewed meanwhile
+    // no longer works, and one view of the rights serves the whole call
+    let access = app.mcp.reading().clone();
+    if access.token != Some(token) {
+        return (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Bearer")]).into_response();
+    }
     let answer = match name {
         "initialize" => {
             let asked = params["protocolVersion"].as_str().unwrap_or("");
@@ -209,7 +220,7 @@ pub async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response
         "tools/call" => {
             let tool = params["name"].as_str().unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            match call(&app, tool, &args).await {
+            match call(&app, &access, tool, &args).await {
                 Ok(v) => ok(id, json!({ "content": [{ "type": "text", "text": v.to_string() }], "isError": false })),
                 Err(Fail::Params(m)) => error(id, -32602, &m),
                 Err(Fail::Tool(m)) => ok(id, json!({ "content": [{ "type": "text", "text": m }], "isError": true })),
@@ -351,11 +362,11 @@ fn enc(s: &str) -> String {
     url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
 }
 
-async fn call(app: &Arc<App>, tool: &str, args: &Value) -> Result<Value, Fail> {
+async fn call(app: &Arc<App>, access: &Access, tool: &str, args: &Value) -> Result<Value, Fail> {
     let hours = args.get("hours").and_then(Value::as_u64).unwrap_or(24).max(1);
     let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(50).clamp(1, MAX_EVENTS) as usize;
     let host = arg_str(args, "host").unwrap_or("");
-    let write = app.mcp.reading().write;
+    let write = access.write;
     let changes = ["create_site", "update_site", "set_site_enabled", "delete_site", "block_ip", "unblock_ip"];
     if changes.contains(&tool) && !write {
         return Err(Fail::Params(format!("outil inconnu : {tool} (modifications fermées : à ouvrir dans les réglages, ou MCP_WRITE=on)")));
@@ -402,13 +413,13 @@ async fn call(app: &Arc<App>, tool: &str, args: &Value) -> Result<Value, Fail> {
         }
         "create_site" => {
             let enabled = args.get("enabled").and_then(Value::as_bool).unwrap_or(true);
-            let mut body = site_body(app, args)?;
+            let mut body = site_body(access, args)?;
             body["name"] = json!(site_name(args)?);
             body["enabled"] = json!(enabled);
             api(app, Method::POST, "/api/sites", Some(body)).await
         }
         "update_site" => {
-            let body = site_body(app, args)?;
+            let body = site_body(access, args)?;
             api(app, Method::PUT, &format!("/api/sites/{}", site_name(args)?), Some(body)).await
         }
         "set_site_enabled" => {
@@ -428,10 +439,10 @@ async fn call(app: &Arc<App>, tool: &str, args: &Value) -> Result<Value, Fail> {
 }
 
 /// What a site is made of: the form's fields, or (MCP_WRITE=raw only) Caddyfile text
-fn site_body(app: &App, args: &Value) -> Result<Value, Fail> {
+fn site_body(access: &Access, args: &Value) -> Result<Value, Fail> {
     match (args.get("spec").filter(|s| s.is_object()), arg_str(args, "content")) {
         (Some(spec), _) => Ok(json!({ "spec": spec })),
-        (None, Some(text)) if app.mcp.reading().raw => Ok(json!({ "raw": text })),
+        (None, Some(text)) if access.raw => Ok(json!({ "raw": text })),
         (None, Some(_)) => Err(Fail::Params("texte Caddyfile refusé (à autoriser dans les réglages, ou MCP_WRITE=raw) : donnez spec".into())),
         (None, None) => Err(Fail::Params("argument spec attendu".into())),
     }
@@ -497,6 +508,10 @@ mod tests {
         // Unreadable: off, not the environment
         std::fs::write(dir.join(ACCESS_FILE), "{\"token_sha256\":\"zz\",\"write\":\"raw\",\"changed\":0}").unwrap();
         assert_eq!(Access::load(&dir, &env).token, None);
+        std::fs::write(dir.join(ACCESS_FILE), [0xff, 0xfe]).unwrap();
+        assert_eq!(Access::load(&dir, &env).token, None);
+        std::fs::write(dir.join(ACCESS_FILE), "{\"token_sha256\":null,\"write\":\"all\",\"changed\":0}").unwrap();
+        assert_eq!(Access::load(&dir, &env), Access { from_page: true, ..Access::default() });
         Access::forget(&dir).unwrap();
         assert!(!Access::load(&dir, &env).from_page);
         std::fs::remove_dir_all(&dir).unwrap();

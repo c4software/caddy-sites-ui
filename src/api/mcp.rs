@@ -71,10 +71,10 @@ pub async fn new_token(State(app): Shared, agent: Option<Extension<FromMcp>>) ->
     Ok(Json(json!({ "token": token })))
 }
 
-/// MCP off (the environment's token too)
+/// MCP off (the environment's token too), back to reading only for the next token
 pub async fn turn_off(State(app): Shared, agent: Option<Extension<FromMcp>>) -> ApiResult {
     not_agent(&agent)?;
-    change(&app, |a| a.token = None)?;
+    change(&app, |a| *a = Access::default())?;
     eprintln!("mcp: turned off on the settings page");
     ok()
 }

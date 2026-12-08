@@ -54,6 +54,7 @@ export const settings = () => ({
       return; // server unreachable: already shown
     }
     this.loadSettings().catch((e) => this.toast('Réglages illisibles', e));
+    this.mcpToken = '';
     this.loadMcp().catch((e) => this.toast('Réglages MCP illisibles', e));
     this.loadHistoryFiles();
   },
@@ -211,7 +212,16 @@ export const settings = () => ({
       const r = await api('POST', '/api/mcp/token');
       this.mcpToken = r.token;
     };
-    if (!this.mcp?.on) return this.mcpTry(make, 'Jeton créé · MCP actif');
+    if (!this.mcp?.on && this.mcp?.write !== 'raw') return this.mcpTry(make, 'Jeton créé · MCP actif');
+    if (!this.mcp?.on) {
+      this.confirm = {
+        title: 'Activer le serveur MCP avec le texte Caddyfile ?',
+        text: 'Les droits en place laissent l’agent écrire n’importe quelle directive dans un site. Choisissez un autre mode avant si ce n’est pas voulu.',
+        ok: 'Créer le jeton',
+        action: () => this.mcpRun(make, 'Jeton créé · MCP actif'),
+      };
+      return;
+    }
     this.confirm = {
       title: 'Renouveler le jeton MCP ?',
       text: 'L’ancien jeton cesse de fonctionner tout de suite : les agents qui l’utilisent devront recevoir le nouveau.',
@@ -223,7 +233,7 @@ export const settings = () => ({
   mcpOff() {
     this.confirm = {
       title: 'Désactiver le serveur MCP ?',
-      text: 'Le jeton est oublié et /mcp ne répond plus, même avec MCP_TOKEN. Un nouveau jeton le réactive.',
+      text: 'Le jeton est oublié et /mcp ne répond plus, même avec MCP_TOKEN. Un nouveau jeton le réactive, en lecture seule.',
       ok: 'Désactiver',
       action: () => this.mcpRun(async () => {
         await api('DELETE', '/api/mcp/token');
