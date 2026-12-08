@@ -147,7 +147,8 @@ impl Detail {
             // first: hosts made up by a client never push out a site
             let mut any: Option<(&String, u64)> = None;
             let mut other = any;
-            for (k, n) in self.totals.iter().filter(|(k, _)| self.hosts.contains_key(*k)) {
+            for k in self.hosts.keys() {
+                let n = &self.totals.get(k).copied().unwrap_or(0);
                 if any.is_none_or(|(_, m)| *n < m) {
                     any = Some((k, *n));
                 }

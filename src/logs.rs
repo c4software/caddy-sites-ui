@@ -326,8 +326,8 @@ pub struct Agg {
 
 pub struct Logs {
     pub agg: Mutex<Agg>,
-    /// Addresses of the sites (`*.` for a wildcard): their statistics are
-    /// never pushed out by hosts a client made up
+    /// Exact hosts of the sites: their statistics are never pushed out by
+    /// hosts a client made up
     known: Mutex<Arc<std::collections::HashSet<String>>>,
     pub tx: broadcast::Sender<Arc<String>>,
     pub loading: AtomicBool,
