@@ -194,6 +194,12 @@ export const feed = () => ({
     return !q || [ev.host, ev.path, ev.ip, ev.country, ev.city, ev.cc, ev.method, String(ev.status), ev.ua].some((v) => String(v || '').toLowerCase().includes(q));
   },
 
+  setFeedClass(k) { this.feed.cls = k; this.feedRefresh(); },
+  togglePause() {
+    this.feed.paused = !this.feed.paused;
+    if (!this.feed.paused) this.feedRefresh();
+  },
+
   feedRefresh() {
     // The live map only draws live requests
     if (this.view === 'direct') this.feed.period = 0;

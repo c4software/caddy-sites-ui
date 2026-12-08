@@ -31,18 +31,18 @@
 
     <!-- States -->
     <div class="grid gap-3 grid-cols-1 md:grid-cols-2 xl:grid-cols-4 [&>*]:min-w-0">
-      <a href="/sites" class="rounded-lg border bg-neutral-900/40 p-4 hover:border-neutral-600" :class="dash?.targets.down.length ? 'border-rose-900' : 'border-neutral-800'">
+      <a href="/sites" class="rounded-lg border bg-neutral-900/40 p-4 hover:border-neutral-600" :class="(dash && dash.targets.down.length) ? 'border-rose-900' : 'border-neutral-800'">
         <div class="text-xs text-neutral-500">Sites</div>
-        <div class="mt-1 text-2xl font-semibold" x-text="dash?.sites.enabled + ' actifs'"></div>
-        <div class="text-[11px] text-neutral-500" x-text="dash?.sites.disabled + ' désactivés · ' + dash?.targets.checked + ' cibles vérifiées'"></div>
-        <div x-show="!dash?.targets.down.length" class="mt-2 text-sm text-neutral-300"><span class="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-1.5"></span>Toutes les cibles répondent</div>
-        <template x-for="d in (dash?.targets.down || []).slice(0, 4)" :key="d.site + d.upstream">
+        <div class="mt-1 text-2xl font-semibold" x-text="(dash && dash.sites.enabled) + ' actifs'"></div>
+        <div class="text-[11px] text-neutral-500" x-text="(dash && dash.sites.disabled) + ' désactivés · ' + (dash && dash.targets.checked) + ' cibles vérifiées'"></div>
+        <div x-show="!(dash && dash.targets.down.length)" class="mt-2 text-sm text-neutral-300"><span class="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-1.5"></span>Toutes les cibles répondent</div>
+        <template x-for="d in ((dash && dash.targets.down) || []).slice(0, 4)" :key="d.site + d.upstream">
           <div class="mt-1.5 text-sm text-neutral-200 truncate"><span class="inline-block w-2 h-2 rounded-full bg-rose-500 mr-1.5"></span><span x-text="d.site"></span> <span class="font-mono text-xs text-neutral-500" x-text="d.upstream + ' · ' + d.error"></span></div>
         </template>
       </a>
       <a href="/certificats" class="rounded-lg border bg-neutral-900/40 p-4 hover:border-neutral-600" :class="certCount('expiring') + certCount('expired') ? 'border-rose-900' : certCount('renew') ? 'border-amber-900' : 'border-neutral-800'">
         <div class="text-xs text-neutral-500">Certificats</div>
-        <template x-if="dash?.certs?.readable">
+        <template x-if="((dash && dash.certs) && (dash && dash.certs).readable)">
           <div>
             <div class="mt-1 text-2xl font-semibold" x-text="certCount('ok') + certCount('renew') + certCount('expiring') + certCount('expired') + ' en service'"></div>
             <div class="mt-2 space-y-1 text-sm">
@@ -50,20 +50,20 @@
               <div x-show="certCount('expiring')" class="text-neutral-200"><span class="inline-block w-2 h-2 rounded-full bg-rose-500 mr-1.5"></span><span x-text="certCount('expiring') + ' expire(nt) bientôt'"></span></div>
               <div x-show="certCount('renew')" class="text-neutral-200"><span class="inline-block w-2 h-2 rounded-full bg-amber-500 mr-1.5"></span><span x-text="certCount('renew') + ' renouvellement en retard'"></span></div>
               <div x-show="!(certCount('expired') + certCount('expiring') + certCount('renew'))" class="text-neutral-300"><span class="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-1.5"></span>Tous valides</div>
-              <div x-show="dash?.certs?.soonest" class="text-[11px] text-neutral-500" x-text="dash?.certs?.soonest && 'Prochaine échéance : ' + dash.certs.soonest.names[0] + ', ' + new Date(dash.certs.soonest.not_after * 1000).toLocaleDateString('fr-FR')"></div>
+              <div x-show="((dash && dash.certs) && (dash && dash.certs).soonest)" class="text-[11px] text-neutral-500" x-text="((dash && dash.certs) && (dash && dash.certs).soonest) && 'Prochaine échéance : ' + dash.certs.soonest.names[0] + ', ' + dayText(dash.certs.soonest.not_after)"></div>
             </div>
           </div>
         </template>
-        <div x-show="dash?.certs && !dash.certs.readable" class="mt-2 text-sm text-neutral-500">Dossier de données de Caddy non monté</div>
+        <div x-show="(dash && dash.certs) && !dash.certs.readable" class="mt-2 text-sm text-neutral-500">Dossier de données de Caddy non monté</div>
       </a>
       <a href="/blocages" class="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4 hover:border-neutral-600">
         <div class="text-xs text-neutral-500">Adresses bloquées</div>
-        <div class="mt-1 text-2xl font-semibold" x-text="dash?.blocks.count"></div>
-        <div class="mt-2 text-sm" :class="dash?.blocks.ready ? 'text-neutral-300' : 'text-amber-300'" x-text="dash?.blocks.ready ? 'Appliqué à tous les sites' : 'Blocage pas encore activé'"></div>
+        <div class="mt-1 text-2xl font-semibold" x-text="(dash && dash.blocks.count)"></div>
+        <div class="mt-2 text-sm" :class="(dash && dash.blocks.ready) ? 'text-neutral-300' : 'text-amber-300'" x-text="(dash && dash.blocks.ready) ? 'Appliqué à tous les sites' : 'Blocage pas encore activé'"></div>
       </a>
       <a href="/carte" class="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4 hover:border-neutral-600">
         <div class="text-xs text-neutral-500">Pays et réseaux</div>
-        <template x-for="c in (dash?.countries || []).filter((x) => x.cc).slice(0, 5)" :key="c.cc">
+        <template x-for="c in topCountries()" :key="c.cc">
           <div class="mt-1.5 flex text-sm"><span class="text-neutral-200 truncate" x-text="dashCountry(c)"></span><span class="ml-auto text-neutral-400" x-text="num(c.count)"></span></div>
         </template>
       </a>
@@ -75,7 +75,7 @@
       <table class="w-full text-sm">
         <thead><tr class="text-left text-[11px] uppercase tracking-wider text-neutral-500"><th class="py-1.5 font-medium">Site</th><th class="py-1.5 font-medium text-right">Requêtes</th><th class="py-1.5 font-medium text-right">Refusées</th><th class="py-1.5 font-medium text-right">5xx</th><th class="py-1.5 pl-6 font-medium w-1/3">Par heure</th></tr></thead>
         <tbody>
-          <template x-for="s in dash?.sites.top || []" :key="s.name">
+          <template x-for="s in (dash && dash.sites.top) || []" :key="s.name">
             <tr class="border-t border-neutral-900 hover:bg-neutral-900/60 cursor-pointer" @click="openSite(s.name)" title="Statistiques du site">
               <td class="py-1.5 text-neutral-200" x-text="shortHost(s.host || s.name)"></td>
               <td class="py-1.5 text-right text-neutral-300" x-text="num(s.total)"></td>

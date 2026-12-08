@@ -150,6 +150,8 @@ export const sites = () => ({
   upHealth(u) { return this.health[u]; },
   /** An enabled site with a target that does not answer */
   siteDown(s) { return s.enabled && s.features.upstreams.some((u) => this.health[u]?.ok === false); },
+  upstreamsTitle(s) { return s.features.upstreams.map((u) => u + ' · ' + this.healthTitle(u)).join('\n'); },
+
   healthTitle(u) {
     const h = this.health[u];
     if (!h) return this.info?.health_checks === false ? 'Non vérifiée (HEALTH_INTERVAL=0)' : 'Non vérifiée (adresse locale, socket ou valeur variable)';

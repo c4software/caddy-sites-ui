@@ -20,10 +20,10 @@ fn content_type(path: &str) -> &'static str {
     }
 }
 
-/// What the page may load: its own files only (Alpine needs eval, Leaflet
+/// What the page may load: its own files only (Alpine in its CSP build; Leaflet
 /// inline styles), and the map tiles
 const CSP: &str = "default-src 'self'; \
-    script-src 'self' 'unsafe-eval'; \
+    script-src 'self'; \
     style-src 'self' 'unsafe-inline'; \
     img-src 'self' data: https://*.tile.openstreetmap.org https://server.arcgisonline.com https://*.tile.opentopomap.org; \
     connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";

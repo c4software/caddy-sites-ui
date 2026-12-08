@@ -27,5 +27,7 @@ document.addEventListener('alpine:init', () => {
   const Alpine = window.Alpine;
   includeDirective(Alpine);
   mountDirective(Alpine, { map: geomap, graph });
+  // A row's traffic, under its name (the CSP build takes no getter in x-data)
+  Alpine.data('siteTraffic', () => ({ get st() { return this.trafficOf(this.s); } }));
   Alpine.data('ui', () => compose(core(), sites(), feed(), visual(), editor(), history(), certs(), stats(), blocks(), dashboard(), settings(), palette()));
 });

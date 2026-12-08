@@ -21,7 +21,7 @@
               </div>
               <div class="min-w-0">
                 <div class="flex items-center gap-3 flex-wrap">
-                  <select x-model="set.roles[r.key]" x-effect="snippetNames; $nextTick(() => $el.value = set.roles[r.key] ?? '')" class="inp w-56">
+                  <select x-model="set.roles[r.key]" x-effect="syncRole($el, r.key, snippetNames)" class="inp w-56">
                     <option value="">(aucun)</option>
                     <template x-for="n in snippetNames" :key="n"><option :value="n" x-text="n" :selected="set.roles[r.key] === n"></option></template>
                   </select>
@@ -97,8 +97,8 @@
           </details>
         </template>
       </div>
-      <details x-show="settings?.snippets_file" class="mt-3 rounded-lg border border-dashed border-neutral-700">
-        <summary class="px-4 py-2.5 cursor-pointer text-sm">Nouveau snippet <span class="text-[11px] text-neutral-500" x-text="'dans ' + settings?.snippets_file"></span></summary>
+      <details x-show="(settings && settings.snippets_file)" class="mt-3 rounded-lg border border-dashed border-neutral-700">
+        <summary class="px-4 py-2.5 cursor-pointer text-sm">Nouveau snippet <span class="text-[11px] text-neutral-500" x-text="'dans ' + (settings && settings.snippets_file)"></span></summary>
         <div class="px-4 pb-4 space-y-2">
           <input x-model="set.newSnip.name" @input="newSnipName()" class="inp w-48 font-mono" placeholder="nom">
           <textarea x-model="set.newSnip.text" @input="set.newSnip.auto = false" @keydown.tab.prevent="insertTab($event)" spellcheck="false" class="code w-full h-40 inp font-mono text-[12px]" placeholder="(nom) {&#10;&#9;…&#10;}"></textarea>

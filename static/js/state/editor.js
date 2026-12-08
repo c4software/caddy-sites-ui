@@ -130,6 +130,10 @@ export const editor = () => ({
     };
   },
 
+  /** The name typed: the host follows it until typed itself */
+  nameInput() { this.ed.nameTouched = true; this.nameToHost(); this.previewSoon(); },
+  hostInput() { this.ed.hostTouched = true; this.hostToName(); },
+
   nameToHost() {
     const e = this.ed;
     if (!e.hostTouched) {

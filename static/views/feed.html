@@ -29,10 +29,10 @@
             <td class="py-1.5 pr-6 text-right font-mono text-neutral-500 text-xs" x-text="ev.ms + ' ms · ' + size(ev.size)"></td>
           </tr>
         </template>
-        <tr x-show="!feed.rows.length"><td colspan="5" class="py-10 text-center text-neutral-500" x-text="logSearch?.loading ? '' : feed.period ? 'Aucune requête sur cette période pour ces filtres' : feed.site ? 'Aucune requête récente pour ce site' : 'Aucune requête pour ce filtre'"></td></tr>
+        <tr x-show="!feed.rows.length"><td colspan="5" class="py-10 text-center text-neutral-500" x-text="(logSearch && logSearch.loading) ? '' : feed.period ? 'Aucune requête sur cette période pour ces filtres' : feed.site ? 'Aucune requête récente pour ce site' : 'Aucune requête pour ce filtre'"></td></tr>
       </tbody>
     </table>
-    <div x-show="feed.period && logSearch?.more && !logSearch?.loading" class="py-4 text-center">
+    <div x-show="feed.period && (logSearch && logSearch.more) && !(logSearch && logSearch.loading)" class="py-4 text-center">
       <button @click="feedSearch(true)" class="btn text-neutral-300">Requêtes plus anciennes</button>
     </div>
   </div>

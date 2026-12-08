@@ -1,5 +1,5 @@
 <!-- A site's actions in the list: its page, then those of its toolbar there -->
 <button @click="openStats(s)" class="p-1.5 rounded hover:bg-neutral-800 text-neutral-400 hover:text-neutral-50" title="Page du site : configuration et statistiques" aria-label="Page du site"><svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></button>
-<template x-for="a in siteActions.filter((a) => a.id !== 'open')" :key="a.id">
+<template x-for="a in menuActions()" :key="a.id">
   <button @click="a.run(s)" class="p-1.5 rounded text-neutral-400" :class="a.danger ? 'hover:bg-rose-950 hover:text-rose-400' : 'hover:bg-neutral-800 hover:text-neutral-50'" :title="a.label" :aria-label="a.label"><svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2"><path :d="a.icon"/></svg></button>
 </template>

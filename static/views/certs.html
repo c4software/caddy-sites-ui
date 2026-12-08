@@ -1,7 +1,7 @@
 <section class="flex flex-col flex-1 min-h-0">
   <header class="min-h-14 shrink-0 px-4 lg:px-6 py-2 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-neutral-800">
     <h1 class="hidden lg:block text-lg font-semibold">Certificats</h1>
-    <span class="text-sm text-neutral-500" x-show="certs?.readable" x-text="certList.length + ' en service'"></span>
+    <span class="text-sm text-neutral-500" x-show="(certs && certs.readable)" x-text="certList.length + ' en service'"></span>
     <div class="ml-auto flex items-center gap-3">
       <label x-show="certUnusedCount" class="flex items-center gap-2 text-sm text-neutral-400"><input type="checkbox" x-model="certsUnused"> Afficher les <span x-text="certUnusedCount"></span> inutilisés</label>
       <button @click="certsEnter()" class="btn text-neutral-300">Actualiser</button>
@@ -9,7 +9,7 @@
   </header>
   <div class="flex-1 min-h-0 overflow-auto px-4 lg:px-6 pb-8">
     <div x-show="certs && !certs.readable" class="mt-6 max-w-3xl rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200">
-      Dossier de données de Caddy introuvable (<code x-text="certs?.dir"></code>). Montez-le en lecture seule dans ce conteneur, par exemple
+      Dossier de données de Caddy introuvable (<code x-text="(certs && certs.dir)"></code>). Montez-le en lecture seule dans ce conteneur, par exemple
       <code>./data:/caddy-data:ro</code> ; seuls les certificats sont lus, jamais les clés privées.
     </div>
 
@@ -27,7 +27,7 @@
               <div class="mt-2 flex flex-wrap items-center gap-1.5">
                 <span class="text-xs text-neutral-500 mr-1" x-text="c.used.length ? c.used.length + (c.used.length > 1 ? ' sites' : ' site') : 'aucun site actif'"></span>
                 <template x-for="(u, j) in (certOpen[certKey(c)] ? c.used : c.used.slice(0, 24))" :key="j">
-                  <a :href="'/site/' + encodeURIComponent(u.site)" class="px-2 py-0.5 rounded-md border border-neutral-800 bg-neutral-900 text-xs text-neutral-300 hover:border-neutral-600 hover:text-neutral-50" :title="u.host" x-text="u.site"></a>
+                  <a :href="'/site/' + enc(u.site)" class="px-2 py-0.5 rounded-md border border-neutral-800 bg-neutral-900 text-xs text-neutral-300 hover:border-neutral-600 hover:text-neutral-50" :title="u.host" x-text="u.site"></a>
                 </template>
                 <button x-show="c.used.length > 24" @click="certOpen[certKey(c)] = !certOpen[certKey(c)]" class="px-2 py-0.5 text-xs text-emerald-400 hover:underline" x-text="certOpen[certKey(c)] ? 'moins' : '+' + (c.used.length - 24)"></button>
               </div>
@@ -44,13 +44,13 @@
         </article>
       </template>
     </div>
-    <p x-show="certs?.readable && !certList.length" class="py-10 text-center text-neutral-500">Aucun certificat en service</p>
+    <p x-show="(certs && certs.readable) && !certList.length" class="py-10 text-center text-neutral-500">Aucun certificat en service</p>
 
-    <section x-show="certs?.missing?.length" class="mt-8 max-w-3xl">
+    <section x-show="((certs && certs.missing) && (certs && certs.missing).length)" class="mt-8 max-w-3xl">
       <h2 class="text-sm font-semibold text-neutral-200">Sans certificat trouvé</h2>
       <p class="text-xs text-neutral-500 mt-1">Domaines de sites actifs sans certificat dans le dossier de Caddy : en cours d'obtention, refusés par l'autorité (DNS, port 80 fermé…) ou servis par un autre certificat (chargé à la main).</p>
       <div class="mt-3 flex flex-wrap gap-2">
-        <template x-for="(m, i) in certs?.missing || []" :key="i"><span class="px-2 py-1 rounded border border-neutral-800 text-xs"><span class="text-neutral-200" x-text="m.host"></span> <span class="text-neutral-500" x-text="'· ' + m.site"></span></span></template>
+        <template x-for="(m, i) in (certs && certs.missing) || []" :key="i"><span class="px-2 py-1 rounded border border-neutral-800 text-xs"><span class="text-neutral-200" x-text="m.host"></span> <span class="text-neutral-500" x-text="'· ' + m.site"></span></span></template>
       </div>
     </section>
   </div>

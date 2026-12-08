@@ -33,6 +33,7 @@ export const dashboard = () => ({
     }
   },
   dashEnter() { this.loadDash(); },
+  topCountries() { return ((this.dash && this.dash.countries) || []).filter((x) => x.cc).slice(0, 5); },
   dashPeriod(h) {
     this.dashHours = h;
     this.loadDash();

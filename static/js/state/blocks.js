@@ -76,6 +76,9 @@ export const blocks = () => ({
       this.toast('Blocages illisibles', e);
     }
   },
+  /** Bases that do not import the block snippet yet */
+  basesWithout() { return ((this.bl && this.bl.bases) || []).filter((x) => !x.imports); },
+
   async blocksEnter() {
     try {
       await this.ready;

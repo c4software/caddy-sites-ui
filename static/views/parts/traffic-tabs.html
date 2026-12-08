@@ -2,6 +2,6 @@
 <div class="flex items-center gap-1">
   <h1 class="hidden lg:block text-lg font-semibold mr-3">Trafic</h1>
   <template x-for="[id, path, label] in TRAFFIC_TABS" :key="id">
-    <a :href="id === 'direct' && feed.site ? path + '/' + encodeURIComponent(feed.site.name) : path" class="px-3 py-1.5 rounded-md text-sm" :class="view === id ? 'bg-neutral-800 text-neutral-50' : 'text-neutral-400 hover:bg-neutral-800/60'" x-text="label"></a>
+    <a :href="id === 'direct' && feed.site ? path + '/' + enc(feed.site.name) : path" class="px-3 py-1.5 rounded-md text-sm" :class="view === id ? 'bg-neutral-800 text-neutral-50' : 'text-neutral-400 hover:bg-neutral-800/60'" x-text="label"></a>
   </template>
 </div>

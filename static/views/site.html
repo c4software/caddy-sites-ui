@@ -4,15 +4,15 @@
     <a href="/sites" class="text-neutral-500 hover:text-neutral-50" title="Retour aux sites">←</a>
     <span x-show="stSite" class="relative w-8 h-8 shrink-0 rounded-full grid place-items-center text-xs font-semibold text-white" :style="stSite && { background: avatarColor(stSite.name) }"><span x-text="stSite && initial(stSite)"></span><span x-show="stSite && siteDown(stSite)" class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-neutral-950" title="Cible injoignable"></span></span>
     <div class="min-w-0">
-      <h1 class="text-lg font-semibold truncate" x-text="shortHost(stSite?.hosts[0] || stName)"></h1>
+      <h1 class="text-lg font-semibold truncate" x-text="shortHost((stSite && stSite.hosts[0]) || stName)"></h1>
       <div class="text-xs text-neutral-500 truncate" x-text="stSite ? (stSite.description.split('\n')[0] || stSite.name + '.caddy') : 'Site inconnu'"></div>
     </div>
     <span x-show="stSite && !stSite.enabled" class="px-1.5 py-0.5 rounded border text-[11px] bg-neutral-800 text-neutral-300 border-neutral-700">Désactivé</span>
     <!-- Every action of the site -->
     <div x-show="stSite" class="ml-auto flex items-center gap-1">
-      <label class="switch mr-2" :title="stSite?.enabled ? 'Désactiver' : 'Activer'"><input type="checkbox" :checked="stSite?.enabled" @change="toggle(stSite, $event.target)"><span></span></label>
-      <template x-for="a in siteActions.filter((a) => stSite && (!a.when || a.when(stSite)))" :key="a.id">
-        <button @click="a.run(stSite)" class="p-1.5 rounded text-neutral-400" :class="a.active ? 'bg-neutral-800 text-emerald-400' : a.danger ? 'hover:bg-rose-950 hover:text-rose-400' : 'hover:bg-neutral-800 hover:text-neutral-50'" :aria-pressed="a.id === 'logs' ? String(!!a.active) : null" :title="a.label" :aria-label="a.label">
+      <label class="switch mr-2" :title="(stSite && stSite.enabled) ? 'Désactiver' : 'Activer'"><input type="checkbox" :checked="(stSite && stSite.enabled)" @change="toggle(stSite, $event.target)"><span></span></label>
+      <template x-for="a in pageActions()" :key="a.id">
+        <button @click="a.run(stSite)" class="p-1.5 rounded text-neutral-400" :class="a.active ? 'bg-neutral-800 text-emerald-400' : a.danger ? 'hover:bg-rose-950 hover:text-rose-400' : 'hover:bg-neutral-800 hover:text-neutral-50'" :aria-pressed="a.id === 'logs' ? (a.active ? 'true' : 'false') : null" :title="a.label" :aria-label="a.label">
           <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2"><path :d="a.icon"/></svg>
         </button>
       </template>
@@ -35,29 +35,29 @@
         </dd>
         <dt class="text-xs text-neutral-500 md:pt-0.5">Cible</dt>
         <dd class="min-w-0 font-mono text-xs space-y-1">
-          <template x-for="u in stSite?.features.upstreams || []" :key="u">
-            <div class="flex items-center gap-2" :title="healthTitle(u)"><span class="w-2 h-2 shrink-0 rounded-full" :class="upHealth(u) ? (upHealth(u).ok ? 'bg-emerald-500' : 'bg-rose-500') : 'bg-neutral-600'"></span><span class="truncate" :class="upHealth(u)?.ok === false ? 'text-rose-300' : 'text-neutral-300'" x-text="u"></span><span x-show="upHealth(u)?.ok === false" class="text-rose-400 font-sans truncate" x-text="upHealth(u)?.error"></span></div>
+          <template x-for="u in (stSite && stSite.features.upstreams) || []" :key="u">
+            <div class="flex items-center gap-2" :title="healthTitle(u)"><span class="w-2 h-2 shrink-0 rounded-full" :class="upHealth(u) ? (upHealth(u).ok ? 'bg-emerald-500' : 'bg-rose-500') : 'bg-neutral-600'"></span><span class="truncate" :class="(upHealth(u) && upHealth(u).ok) === false ? 'text-rose-300' : 'text-neutral-300'" x-text="u"></span><span x-show="(upHealth(u) && upHealth(u).ok) === false" class="text-rose-400 font-sans truncate" x-text="(upHealth(u) && upHealth(u).error)"></span></div>
           </template>
           <div x-show="stSite && !stSite.features.upstreams.length" class="text-neutral-400" x-text="stSite && noTarget(stSite)"></div>
         </dd>
         <dt class="text-xs text-neutral-500 md:pt-0.5">Certificat</dt>
         <dd class="min-w-0 text-xs">
           <template x-for="c in siteCerts" :key="certKey(c)">
-            <div class="flex flex-wrap items-center gap-x-2"><span class="w-2 h-2 rounded-full" :class="{ ok: 'bg-emerald-500', expiring: 'bg-amber-500', expired: 'bg-rose-500' }[c.state] || 'bg-neutral-600'"></span><span class="text-neutral-300" x-text="c.names.join(', ')"></span><span class="text-neutral-500" x-text="c.issuer + ' · jusqu\'au ' + new Date(c.not_after * 1000).toLocaleDateString('fr-FR')"></span></div>
+            <div class="flex flex-wrap items-center gap-x-2"><span class="w-2 h-2 rounded-full" :class="{ ok: 'bg-emerald-500', expiring: 'bg-amber-500', expired: 'bg-rose-500' }[c.state] || 'bg-neutral-600'"></span><span class="text-neutral-300" x-text="c.names.join(', ')"></span><span class="text-neutral-500" x-text="c.issuer + ' · jusqu\'au ' + dayText(c.not_after)"></span></div>
           </template>
           <span x-show="!siteCerts.length" class="text-neutral-500" x-text="siteCertNote"></span>
         </dd>
         <dt class="text-xs text-neutral-500 md:pt-0.5">Fichier</dt>
-        <dd class="min-w-0 font-mono text-xs text-neutral-400" x-text="stSite && ((info?.sites_subdir || 'sites') + '/' + stSite.name + (stSite.enabled ? '.caddy' : '.caddy.off'))"></dd>
+        <dd class="min-w-0 font-mono text-xs text-neutral-400" x-text="stSite && (((info && info.sites_subdir) || 'sites') + '/' + stSite.name + (stSite.enabled ? '.caddy' : '.caddy.off'))"></dd>
       </dl>
-      <p x-show="stSite?.parse_error" class="mt-3 text-xs text-amber-300" x-text="stSite?.parse_error"></p>
-      <pre x-show="siteRaw" class="code mt-3 max-h-96 overflow-auto rounded-md border border-neutral-800 bg-neutral-950 p-3 text-xs text-neutral-300" x-text="stSite?.raw"></pre>
+      <p x-show="(stSite && stSite.parse_error)" class="mt-3 text-xs text-amber-300" x-text="(stSite && stSite.parse_error)"></p>
+      <pre x-show="siteRaw" class="code mt-3 max-h-96 overflow-auto rounded-md border border-neutral-800 bg-neutral-950 p-3 text-xs text-neutral-300" x-text="(stSite && stSite.raw)"></pre>
     </div>
 
     <!-- Traffic -->
     <div class="flex flex-wrap items-center gap-3">
       <h2 class="text-sm font-medium text-neutral-200">Statistiques</h2>
-      <span class="text-xs text-neutral-500 truncate" x-show="st && st.hosts.length > 1" x-text="st?.hosts.join(', ')"></span>
+      <span class="text-xs text-neutral-500 truncate" x-show="st && st.hosts.length > 1" x-text="(st && st.hosts.join(', '))"></span>
       <div class="ml-auto flex rounded-md border border-neutral-700 overflow-hidden text-xs">
         <template x-for="[l, h] in stPeriods" :key="h">
           <button @click="statsPeriod(h)" class="px-3 py-1.5" :class="stHours === h ? 'bg-neutral-200 text-neutral-900' : 'text-neutral-400 hover:bg-neutral-800'" x-text="l"></button>
@@ -69,26 +69,26 @@
     <div class="grid gap-3 grid-cols-2 @2xl:grid-cols-3 @5xl:grid-cols-5 [&>*]:min-w-0">
       <div class="rounded-lg border border-neutral-800 bg-neutral-900/40 px-4 py-3">
         <div class="text-xs text-neutral-500">Requêtes</div>
-        <div class="mt-1 text-2xl font-semibold" x-text="num(st?.total)"></div>
+        <div class="mt-1 text-2xl font-semibold" x-text="num((st && st.total))"></div>
       </div>
       <div class="rounded-lg border border-neutral-800 bg-neutral-900/40 px-4 py-3">
         <div class="text-xs text-neutral-500">Refusées par Caddy</div>
-        <div class="mt-1 text-2xl font-semibold" x-text="num(st?.by_class[3])"></div>
-        <div class="text-xs text-neutral-500" x-text="pct(st?.by_class[3] || 0) + ' · accès, protection, débit'"></div>
+        <div class="mt-1 text-2xl font-semibold" x-text="num((st && st.by_class[3]))"></div>
+        <div class="text-xs text-neutral-500" x-text="pct((st && st.by_class[3]) || 0) + ' · accès, protection, débit'"></div>
       </div>
       <div class="rounded-lg border border-neutral-800 bg-neutral-900/40 px-4 py-3">
         <div class="text-xs text-neutral-500">Erreurs serveur (5xx)</div>
-        <div class="mt-1 text-2xl font-semibold" :class="st?.by_class[4] && 'text-rose-300'" x-text="num(st?.by_class[4])"></div>
-        <div class="text-xs text-neutral-500" x-text="pct(st?.by_class[4] || 0)"></div>
+        <div class="mt-1 text-2xl font-semibold" :class="(st && st.by_class[4]) && 'text-rose-300'" x-text="num((st && st.by_class[4]))"></div>
+        <div class="text-xs text-neutral-500" x-text="pct((st && st.by_class[4]) || 0)"></div>
       </div>
       <div class="rounded-lg border border-neutral-800 bg-neutral-900/40 px-4 py-3">
         <div class="text-xs text-neutral-500">Temps de réponse</div>
-        <div class="mt-1 text-2xl font-semibold" x-text="msText(st?.p50)"></div>
-        <div class="text-xs text-neutral-500" x-text="'médiane · 90 % ' + msText(st?.p90) + ' · 99 % ' + msText(st?.p99)"></div>
+        <div class="mt-1 text-2xl font-semibold" x-text="msText((st && st.p50))"></div>
+        <div class="text-xs text-neutral-500" x-text="'médiane · 90 % ' + msText((st && st.p90)) + ' · 99 % ' + msText((st && st.p99))"></div>
       </div>
       <div class="rounded-lg border border-neutral-800 bg-neutral-900/40 px-4 py-3">
         <div class="text-xs text-neutral-500">Volume envoyé</div>
-        <div class="mt-1 text-2xl font-semibold" x-text="bytes(st?.bytes || 0)"></div>
+        <div class="mt-1 text-2xl font-semibold" x-text="bytes((st && st.bytes) || 0)"></div>
       </div>
     </div>
 
@@ -97,14 +97,14 @@
       <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
         <span class="text-sm font-medium text-neutral-200">Requêtes par heure</span>
         <template x-for="(c, i) in STAT_CLASSES" :key="c.key">
-          <span class="flex items-center gap-1.5 text-neutral-300"><i class="inline-block w-2.5 h-2.5 rounded-sm" :style="{ background: c.color }"></i><span x-text="c.label"></span> <span class="text-neutral-500" x-text="num(st?.by_class[i])"></span></span>
+          <span class="flex items-center gap-1.5 text-neutral-300"><i class="inline-block w-2.5 h-2.5 rounded-sm" :style="{ background: c.color }"></i><span x-text="c.label"></span> <span class="text-neutral-500" x-text="num((st && st.by_class[i]))"></span></span>
         </template>
       </div>
       <div class="mt-3 relative" data-plot @mouseleave="stTip = null">
         <div class="absolute inset-x-0 top-0 border-t border-dashed border-neutral-800"></div>
         <div class="absolute -top-2 right-0 text-[10px] text-neutral-500 bg-neutral-900 pl-1" x-text="num(stMax)"></div>
         <div class="h-48 flex items-end gap-[2px] border-b border-neutral-700">
-          <template x-for="(p, i) in st?.series || []" :key="p.t">
+          <template x-for="(p, i) in (st && st.series) || []" :key="p.t">
             <div class="flex-1 h-full flex flex-col justify-end cursor-default hover:bg-neutral-800/40 rounded-t" @mouseenter="showTip(p, $event)">
               <div class="flex flex-col-reverse gap-[2px] rounded-t overflow-hidden">
                 <template x-for="(c, k) in STAT_CLASSES" :key="c.key">
@@ -115,12 +115,12 @@
           </template>
         </div>
         <div class="flex gap-[2px] mt-1 text-[10px] text-neutral-500 h-4">
-          <template x-for="(p, i) in st?.series || []" :key="p.t"><div class="flex-1 relative"><span class="absolute left-0 whitespace-nowrap" x-text="axisLabel(p, i)"></span></div></template>
+          <template x-for="(p, i) in (st && st.series) || []" :key="p.t"><div class="flex-1 relative"><span class="absolute left-0 whitespace-nowrap" x-text="axisLabel(p, i)"></span></div></template>
         </div>
         <div x-show="stTip" class="absolute top-2 z-20 w-56 -translate-x-1/2 pointer-events-none rounded-md border border-neutral-700 bg-neutral-950/95 px-3 py-2 text-xs shadow-xl" :style="stTip && { left: stTip.x + 'px' }">
-          <div class="font-medium text-neutral-100" x-text="stTip?.title"></div>
-          <div class="text-neutral-400" x-text="num(stTip?.total) + ' requêtes'"></div>
-          <template x-for="[c, n] in stTip?.rows || []" :key="c.key">
+          <div class="font-medium text-neutral-100" x-text="(stTip && stTip.title)"></div>
+          <div class="text-neutral-400" x-text="num((stTip && stTip.total)) + ' requêtes'"></div>
+          <template x-for="[c, n] in (stTip && stTip.rows) || []" :key="c.key">
             <div class="flex items-center gap-2 mt-0.5"><i class="inline-block w-2 h-2 rounded-sm" :style="{ background: c.color }"></i><span class="text-neutral-300" x-text="c.label"></span><span class="ml-auto text-neutral-200" x-text="num(n)"></span></div>
           </template>
         </div>
@@ -131,19 +131,19 @@
     <div class="grid gap-4 grid-cols-1 @3xl:grid-cols-2 @6xl:grid-cols-3 [&>*]:min-w-0">
       <div class="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4 min-w-0">
         <div class="text-sm font-medium text-neutral-200 mb-2">Chemins les plus demandés</div>
-        <template x-for="(p, i) in st?.paths || []" :key="i">
+        <template x-for="(p, i) in (st && st.paths) || []" :key="i">
           <div class="relative py-1 text-xs">
-            <div class="absolute inset-y-0.5 left-0 rounded-sm bg-emerald-500/10" :style="{ width: share(p.count, st.paths.filter((x) => x.path)) }" x-show="p.path"></div>
+            <div class="absolute inset-y-0.5 left-0 rounded-sm bg-emerald-500/10" :style="{ width: share(p.count, having(st.paths, 'path')) }" x-show="p.path"></div>
             <div class="relative flex gap-3"><span class="font-mono truncate" :class="p.path ? 'text-neutral-200' : 'text-neutral-500'" :title="p.path" x-text="p.path || 'autres chemins'"></span><span class="ml-auto text-neutral-400" x-text="num(p.count)"></span></div>
           </div>
         </template>
-        <p x-show="!st?.paths.length" class="text-xs text-neutral-500">Aucune requête sur la période</p>
+        <p x-show="!(st && st.paths.length)" class="text-xs text-neutral-500">Aucune requête sur la période</p>
       </div>
       <div class="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4 min-w-0">
         <div class="text-sm font-medium text-neutral-200 mb-2">Clients</div>
-        <template x-for="(c, i) in st?.ips || []" :key="i">
+        <template x-for="(c, i) in (st && st.ips) || []" :key="i">
           <div class="relative py-1 text-xs">
-            <div class="absolute inset-y-0.5 left-0 rounded-sm bg-sky-500/10" :style="{ width: share(c.count, st.ips.filter((x) => x.ip)) }" x-show="c.ip"></div>
+            <div class="absolute inset-y-0.5 left-0 rounded-sm bg-sky-500/10" :style="{ width: share(c.count, having(st.ips, 'ip')) }" x-show="c.ip"></div>
             <div class="relative flex gap-3">
               <button x-show="c.ip" @click="showIp(c.ip)" class="font-mono text-neutral-200 hover:text-emerald-400" title="Voir ses requêtes" x-text="c.ip"></button>
               <span x-show="!c.ip" class="text-neutral-500">autres clients</span>
@@ -157,9 +157,9 @@
       </div>
       <div class="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4 min-w-0">
         <div class="text-sm font-medium text-neutral-200 mb-2">Pays et réseaux</div>
-        <template x-for="(c, i) in st?.countries || []" :key="i">
+        <template x-for="(c, i) in (st && st.countries) || []" :key="i">
           <div class="relative py-1 text-xs">
-            <div class="absolute inset-y-0.5 left-0 rounded-sm bg-violet-500/10" :style="{ width: share(c.count, st.countries.filter((x) => x.cc)) }" x-show="c.cc"></div>
+            <div class="absolute inset-y-0.5 left-0 rounded-sm bg-violet-500/10" :style="{ width: share(c.count, having(st.countries, 'cc')) }" x-show="c.cc"></div>
             <div class="relative flex gap-3"><span class="text-neutral-200 truncate" x-text="countryName(c)"></span><span class="ml-auto text-neutral-400" x-text="num(c.count) + ' · ' + pct(c.count)"></span></div>
           </div>
         </template>

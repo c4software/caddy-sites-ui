@@ -13,10 +13,10 @@
 
       <div :class="ed.mode === 'form' && 'grid grid-cols-1 lg:grid-cols-[1fr_380px]'">
         <div class="p-6 space-y-4" :class="ed.mode === 'form' && 'border-r border-neutral-800'">
-          <div x-show="ed.site" class="text-xs text-neutral-500">Fichier <code class="text-neutral-300" x-text="ed.site && (info?.sites_subdir || 'sites') + '/' + ed.site.name + (ed.site.enabled ? '.caddy' : '.caddy.off')"></code></div>
+          <div x-show="ed.site" class="text-xs text-neutral-500">Fichier <code class="text-neutral-300" x-text="ed.site && ((info && info.sites_subdir) || 'sites') + '/' + ed.site.name + (ed.site.enabled ? '.caddy' : '.caddy.off')"></code></div>
           <label x-show="!ed.site" class="block"><span class="text-xs text-neutral-400">Nom du fichier</span>
             <div class="mt-1 flex items-center rounded-md border border-neutral-700 bg-neutral-950 focus-within:border-neutral-500">
-              <input x-model="ed.name" @input="ed.nameTouched = true; nameToHost(); previewSoon()" class="flex-1 bg-transparent px-3 py-2 text-sm focus:outline-none" placeholder="mon-service" autocomplete="off">
+              <input x-model="ed.name" @input="nameInput()" class="flex-1 bg-transparent px-3 py-2 text-sm focus:outline-none" placeholder="mon-service" autocomplete="off">
               <span class="pr-3 text-sm text-neutral-500">.caddy</span></div></label>
 
           <!-- Text mode -->
@@ -34,7 +34,7 @@
           <template x-if="ed.mode === 'form'">
             <div class="space-y-4" @input.debounce.100ms="previewSoon()" @change="previewSoon()">
               <label class="block"><span class="text-xs text-neutral-400">Domaines <span class="text-neutral-600">(séparés par des virgules)</span></span>
-                <input x-model="ed.hosts" @input="ed.hostTouched = true; hostToName()" class="mt-1 w-full inp py-2" :placeholder="'app.' + (info?.base_domain || 'example.com')" autocomplete="off"></label>
+                <input x-model="ed.hosts" @input="hostInput()" class="mt-1 w-full inp py-2" :placeholder="'app.' + ((info && info.base_domain) || 'example.com')" autocomplete="off"></label>
               <div>
                 <span class="text-xs text-neutral-400">Le site</span>
                 <div class="mt-1 grid grid-cols-3 gap-2">
@@ -62,7 +62,7 @@
                   </div>
                   <p class="mt-1 text-[11px] text-neutral-600">Caddy doit partager un réseau Docker avec le conteneur pour joindre son nom.</p>
                 </div>
-                <p x-show="!ed.site && dockers && !dockers.available" class="mt-1 text-[11px] text-neutral-600" x-text="'Suggestions de conteneurs indisponibles : ' + (dockers?.error || '')"></p>
+                <p x-show="!ed.site && dockers && !dockers.available" class="mt-1 text-[11px] text-neutral-600" x-text="'Suggestions de conteneurs indisponibles : ' + ((dockers && dockers.error) || '')"></p>
               </div>
               <!-- Redirection -->
               <div x-show="ed.spec.kind === 'redirect'" class="space-y-2">

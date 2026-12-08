@@ -1,4 +1,4 @@
-<div class="flex items-center gap-3" x-data="{ get st() { return trafficOf(s) } }">
+<div class="flex items-center gap-3" x-data="siteTraffic">
   <div class="w-24 h-5 flex items-end gap-px"><template x-for="(v, i) in st.spark" :key="i"><div class="flex-1 rounded-[1px]" :style="{ height: (v ? bar(st, v) : 1) * 5 + '%', background: v ? '#10b981' : '#27272a' }"></div></template></div>
   <div class="text-xs leading-tight"><div class="text-neutral-200" x-text="num(st.total)"></div>
     <div class="text-neutral-500"><span x-show="st.blocked" class="text-rose-400" x-text="num(st.blocked) + ' refusées'"></span><span x-show="st.blocked && st.errors"> · </span><span x-show="st.errors" class="text-red-400" x-text="num(st.errors) + ' 5xx'"></span></div></div>

@@ -1,4 +1,4 @@
-<div x-show="blk" x-transition.opacity class="fixed inset-0 z-[1040] bg-black/70 backdrop-blur-sm py-16 px-4" @mousedown.self="blk?.busy || (blk = null)" @keydown.escape.window="blk?.busy || (blk = null)">
+<div x-show="blk" x-transition.opacity class="fixed inset-0 z-[1040] bg-black/70 backdrop-blur-sm py-16 px-4" @mousedown.self="(blk && blk.busy) || (blk = null)" @keydown.escape.window="(blk && blk.busy) || (blk = null)">
   <template x-if="blk">
     <form class="mx-auto max-w-lg rounded-xl border border-neutral-800 bg-neutral-900 shadow-2xl p-6 space-y-4" @submit.prevent="doBlock()">
       <h2 class="text-lg font-semibold">Bloquer <span class="font-mono" x-text="blk.ip"></span></h2>
@@ -16,7 +16,7 @@
         <input x-model="blk.reason" maxlength="200" class="mt-1 w-full inp py-2" placeholder="scan de /wp-login.php…"></label>
       <div x-show="blk.error" class="rounded-md border border-rose-800 bg-rose-950/60 px-3 py-2 text-sm text-rose-200" x-text="blk.error"></div>
       <div class="flex justify-end gap-2">
-        <button type="button" @click="blk?.busy || (blk = null)" :disabled="blk.busy" class="btn disabled:opacity-50">Annuler</button>
+        <button type="button" @click="(blk && blk.busy) || (blk = null)" :disabled="blk.busy" class="btn disabled:opacity-50">Annuler</button>
         <button :disabled="blk.busy" class="disabled:opacity-50 px-3 py-1.5 rounded-md bg-rose-600 text-sm text-white hover:bg-rose-500" x-text="blk.busy ? 'Vérification par Caddy…' : 'Bloquer'"></button>
       </div>
     </form>

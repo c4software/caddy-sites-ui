@@ -13,9 +13,9 @@
 <link rel="stylesheet" href="/css/app.css">
 <script type="module" src="/js/main.js"></script>
 <script defer src="/vendor/pinecone-router-7.6.0.min.js"></script>
-<script defer src="/vendor/alpine-3.17.6.min.js"></script>
+<script defer src="/vendor/alpine-csp-3.17.6.min.js"></script>
 </head>
-<body class="h-full bg-neutral-950 text-neutral-200 antialiased overflow-hidden" x-data="ui" x-handler.global="[(ctx) => onRoute(ctx)]" @keydown.window="paletteKey($event)" x-cloak>
+<body class="h-full bg-neutral-950 text-neutral-200 antialiased overflow-hidden" x-data="ui" x-handler.global="[onRoute]" @keydown.window="paletteKey($event)" x-cloak>
 
 <template x-if="fatal"><div class="p-10 text-rose-300" x-text="fatal"></div></template>
 
@@ -37,18 +37,18 @@
 </div>
 
 <!-- Routes: path → view (views/*.html) -->
-<template x-route="/" x-handler="[() => dashEnter()]" x-template.target.app="/views/dashboard.html"></template>
+<template x-route="/" x-handler="[dashEnter]" x-template.target.app="/views/dashboard.html"></template>
 <template x-route="/sites" x-template.target.app="/views/sites.html"></template>
-<template x-route="/flux/:site?" x-handler="[(ctx) => feedRoute(ctx)]" x-template.target.app="/views/feed.html"></template>
+<template x-route="/flux/:site?" x-handler="[feedRoute]" x-template.target.app="/views/feed.html"></template>
 <template x-route="/carte" x-template.target.app="/views/map.html"></template>
-<template x-route="/direct/:site?" x-handler="[(ctx) => feedRoute(ctx)]" x-template.target.app="/views/live.html"></template>
+<template x-route="/direct/:site?" x-handler="[feedRoute]" x-template.target.app="/views/live.html"></template>
 <template x-route="/visualiseur" x-template.target.app="/views/visualizer.html"></template>
-<template x-route="/site/:site" x-handler="[(ctx) => statsRoute(ctx)]" x-template.target.app="/views/site.html"></template>
-<template x-route="/stats/:site" x-handler="[(ctx) => statsRedirect(ctx)]"></template>
-<template x-route="/blocages" x-handler="[() => blocksEnter()]" x-template.target.app="/views/blocks.html"></template>
-<template x-route="/certificats" x-handler="[() => certsEnter()]" x-template.target.app="/views/certs.html"></template>
-<template x-route="/reglages" x-handler="[() => settingsEnter()]" x-template.target.app="/views/settings.html"></template>
-<template x-route="notfound" x-handler="[() => $router.navigate('/')]"></template>
+<template x-route="/site/:site" x-handler="[statsRoute]" x-template.target.app="/views/site.html"></template>
+<template x-route="/stats/:site" x-handler="[statsRedirect]"></template>
+<template x-route="/blocages" x-handler="[blocksEnter]" x-template.target.app="/views/blocks.html"></template>
+<template x-route="/certificats" x-handler="[certsEnter]" x-template.target.app="/views/certs.html"></template>
+<template x-route="/reglages" x-handler="[settingsEnter]" x-template.target.app="/views/settings.html"></template>
+<template x-route="notfound" x-handler="[goHome]"></template>
 
 <!-- Dialogs and notifications, above every view -->
 <div x-include="/views/parts/editor.html"></div>

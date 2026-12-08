@@ -372,7 +372,7 @@ claude mcp add --transport http caddy https://caddy-ui.example.com/mcp --header 
 
 Changes from the page require the header `x-requested-by: caddy-sites-ui`, which a cross-site form cannot send,
 and the API refuses any request a browser marks as coming from another site (`Sec-Fetch-Site`). The page is
-served with a Content-Security-Policy (its own files and the map tiles only),
+served with a Content-Security-Policy (its own files and the map tiles only; no `unsafe-eval`: Alpine runs in its CSP build),
 `X-Frame-Options: DENY` and `nosniff`. A settings change and the snippet it touches are one change: both are
 put back if Caddy refuses it. Files are written atomically and keep the owner of the directory they are in;
 the container runs as root for that `chown` and to reach Caddy's admin socket. On `docker stop`, a change
