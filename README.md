@@ -28,7 +28,7 @@ Tailwind and Leaflet from CDNs). The interface is in French.
 - **Safe changes**: every change is checked with `caddy validate`, then applied with
   `caddy reload`. When either fails, the files are put back as they were and the error is shown.
 - **Target health**: every 30 s (and right after a change), a TCP connection to each target of the enabled
-  sites; a target that does not answer shows red in the list and the sidebar, with the reason and since when,
+  sites, while a page is open or a monitoring tool reads `/api/status` (nothing runs when nobody looks); a target that does not answer shows red in the list and the sidebar, with the reason and since when,
   and a filter lists those sites. Loopback addresses, Unix sockets and placeholders are not checked (they are
   Caddy's, not this container's): the container must reach the targets, e.g. on Caddy's Docker network.
 - **Certificates**: the certificates Caddy obtained (read from its data directory, mounted read-only),
@@ -220,7 +220,9 @@ already run. It gives that tool what it sees, at `GET /api/status`:
 ```
 
 - `ok`: no target down and no certificate in use that expires within the warning delay or has expired;
-- `down`: targets of enabled sites that do not answer the TCP check (none when `HEALTH_INTERVAL=0`);
+- `down`: targets of enabled sites that do not answer the TCP check (none when `HEALTH_INTERVAL=0`). The checks
+  go on for 15 minutes after a read; when the state is older than two intervals, the read checks first (a few
+  seconds at most), so poll at least every 15 minutes, with a timeout of 10 s;
 - `errors_5min`, `refused_5min`: server errors (5xx) and requests refused by Caddy over the last 5
   minutes, all hosts, from the access log; `errors` splits the 5xx by enabled site (`ready` is false while the history is still being read at startup);
 - `certs`: certificates in use, `state` `expiring` or `expired`, `not_after` in seconds.
