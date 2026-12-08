@@ -12,7 +12,7 @@
       </div>
 
       <div :class="ed.mode === 'form' && 'grid grid-cols-1 lg:grid-cols-[1fr_380px]'">
-        <div class="p-6 space-y-4" :class="ed.mode === 'form' && 'border-r border-neutral-800'">
+        <div class="p-6 space-y-4" :class="ed.mode === 'form' && 'lg:border-r border-neutral-800'">
           <div x-show="ed.site" class="text-xs text-neutral-500">Fichier <code class="text-neutral-300" x-text="ed.site && ((info && info.sites_subdir) || 'sites') + '/' + ed.site.name + (ed.site.enabled ? '.caddy' : '.caddy.off')"></code></div>
           <label x-show="!ed.site" class="block"><span class="text-xs text-neutral-400">Nom du fichier</span>
             <div class="mt-1 flex items-center rounded-md border border-neutral-700 bg-neutral-950 focus-within:border-neutral-500">
@@ -30,144 +30,175 @@
             </div>
           </template>
 
-          <!-- Form mode -->
+          <!-- Form mode: tabs by subject (as many as the kind of site needs) -->
           <template x-if="ed.mode === 'form'">
             <div class="space-y-4" @input.debounce.100ms="previewSoon()" @change="previewSoon()">
-              <label class="block"><span class="text-xs text-neutral-400">Domaines <span class="text-neutral-600">(séparés par des virgules)</span></span>
-                <input x-model="ed.hosts" @input="hostInput()" class="mt-1 w-full inp py-2" :placeholder="'app.' + ((info && info.base_domain) || 'example.com')" autocomplete="off"></label>
-              <div>
-                <span class="text-xs text-neutral-400">Le site</span>
-                <div class="mt-1 grid grid-cols-3 gap-2">
-                  <template x-for="k in KINDS" :key="k.key">
-                    <button type="button" @click="setKind(k.key)" class="text-left rounded-md border px-3 py-2" :class="ed.spec.kind === k.key ? 'border-emerald-600 bg-emerald-950/30' : 'border-neutral-700 hover:border-neutral-500'">
-                      <span class="text-sm" x-text="k.label"></span><span class="block text-[11px] text-neutral-500" x-text="k.help"></span>
-                    </button>
-                  </template>
-                </div>
-              </div>
-              <!-- Application: target, with the running containers -->
-              <div x-show="ed.spec.kind === 'proxy'">
-                <label class="block"><span class="text-xs text-neutral-400">Cible <span class="text-neutral-600">(conteneur:port, IP:port ou https://hôte:port)</span></span>
-                  <input x-model="ed.spec.upstream" class="mt-1 w-full inp py-2 font-mono" placeholder="mon-conteneur:8080" autocomplete="off"></label>
-                <div x-show="suggestions.length" class="mt-2">
-                  <div class="text-[11px] text-neutral-500 mb-1">Conteneurs en cours d'exécution</div>
-                  <div class="mt-1 flex flex-wrap gap-1.5">
-                    <template x-for="s in suggestions" :key="s.target">
-                      <button type="button" @click="pickContainer(s)" class="rounded-md border border-neutral-700 px-2 py-1 text-left hover:border-emerald-600 hover:bg-emerald-950/30"
-                        :title="s.image + (s.networks.length ? ' · réseaux ' + s.networks.join(', ') : '') + (s.used_by.length ? ' · déjà utilisé par ' + s.used_by.join(', ') : '')">
-                        <span class="font-mono text-xs text-neutral-200" x-text="s.target"></span>
-                        <span class="block text-[10px] text-neutral-500" x-text="(s.project ? s.project + ' · ' : '') + s.image.split('@')[0] + (s.used_by.length ? ' · utilisé par ' + s.used_by.join(', ') : '')"></span>
-                      </button>
-                    </template>
-                  </div>
-                  <p class="mt-1 text-[11px] text-neutral-600">Caddy doit partager un réseau Docker avec le conteneur pour joindre son nom.</p>
-                </div>
-                <p x-show="!ed.site && dockers && !dockers.available" class="mt-1 text-[11px] text-neutral-600" x-text="'Suggestions de conteneurs indisponibles : ' + ((dockers && dockers.error) || '')"></p>
-                <!-- Paths with their own target or access (custom locations) -->
-                <div class="mt-3">
-                  <div class="text-xs text-neutral-400">Chemins particuliers <span class="text-neutral-600">(autre cible ou autre accès)</span></div>
-                  <template x-for="(l, i) in ed.spec.locations" :key="l._id">
-                    <div class="mt-1.5 rounded-md border border-neutral-800 p-2 space-y-1.5">
-                      <div class="flex items-center gap-2">
-                        <input x-model="l.path" class="w-1/3 min-w-0 inp py-1.5 font-mono text-sm" placeholder="/api" autocomplete="off" aria-label="Chemin">
-                        <span class="text-neutral-600" aria-hidden="true">→</span>
-                        <input x-model="l.upstream" class="flex-1 min-w-0 inp py-1.5 font-mono text-sm" placeholder="cible du site" autocomplete="off" aria-label="Cible du chemin (vide : celle du site)">
-                        <button type="button" @click="removeLocation(i)" class="btn px-2" title="Retirer ce chemin" aria-label="Retirer ce chemin">✕</button>
-                      </div>
-                      <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                        <select @change="setLocAccess(l, $el.value)" x-effect="syncValue($el, locMode(l))" class="inp py-1 text-sm" aria-label="Accès du chemin">
-                          <option value="@site">Accès du site</option>
-                          <template x-for="a in info.snippets.access" :key="a.snippet"><option :value="a.snippet" x-text="a.label"></option></template>
-                          <option value="@internet">Internet</option>
-                        </select>
-                        <template x-if="!!l.access">
-                          <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                            <label x-show="info.snippets.sso" class="flex items-center gap-1.5 text-xs text-neutral-300"><input type="checkbox" :checked="!!(l.access && l.access.sso)" @change="setLocSso(l, $el.checked)"> Connexion (SSO)</label>
-                            <label x-show="info.snippets.public" class="flex items-center gap-1.5 text-xs text-neutral-300"><input type="checkbox" :checked="!!(l.access && l.access.protect)" @change="toggleLocProtect(l, $el.checked)"> Protection</label>
-                            <template x-if="!!(l.access && l.access.protect)">
-                              <label class="flex items-center gap-1.5 text-xs text-neutral-400"><input :value="locRate(l)" @input="setLocRate(l, $el.value)" type="number" min="1" class="w-20 inp py-0.5 text-sm"> req/min</label>
-                            </template>
-                          </div>
-                        </template>
-                      </div>
-                    </div>
-                  </template>
-                  <button type="button" @click="addLocation()" class="btn mt-1.5 text-xs">+ Ajouter un chemin</button>
-                  <p x-show="ed.spec.locations.length" class="mt-1 text-[11px] text-neutral-600">/api couvre /api et ce qui est dessous (/api/…), pas /apiv2 ; le chemin le plus long l'emporte. Protection : CrowdSec, AppSec et limite de requêtes.</p>
-                </div>
-              </div>
-              <!-- Redirection -->
-              <div x-show="ed.spec.kind === 'redirect'" class="space-y-2">
-                <label class="block"><span class="text-xs text-neutral-400">Vers <span class="text-neutral-600">(adresse ou domaine)</span></span>
-                  <input x-model="ed.spec.redirect_to" class="mt-1 w-full inp py-2 font-mono" placeholder="https://nouveau.example.com" autocomplete="off"></label>
-                <label class="flex items-start gap-3 cursor-pointer">
-                  <span class="switch mt-0.5"><input type="checkbox" x-model="ed.spec.keep_path"><span></span></span>
-                  <span class="flex-1"><span class="text-sm text-neutral-100">Garder le chemin</span><span class="block text-xs text-neutral-500">/page?x=1 mène à la même page sur la nouvelle adresse</span></span>
-                </label>
-                <label class="flex items-start gap-3 cursor-pointer">
-                  <span class="switch mt-0.5"><input type="checkbox" x-model="ed.spec.temporary"><span></span></span>
-                  <span class="flex-1"><span class="text-sm text-neutral-100">Temporaire (302)</span><span class="block text-xs text-neutral-500">Sinon permanente (301) : navigateurs et moteurs de recherche la retiennent</span></span>
-                </label>
-              </div>
-              <!-- Static files -->
-              <div x-show="ed.spec.kind === 'static'" class="space-y-2">
-                <label class="block"><span class="text-xs text-neutral-400">Dossier <span class="text-neutral-600">(chemin dans le conteneur Caddy)</span></span>
-                  <input x-model="ed.spec.root" class="mt-1 w-full inp py-2 font-mono" placeholder="/srv/mon-site" autocomplete="off"></label>
-                <label class="flex items-start gap-3 cursor-pointer">
-                  <span class="switch mt-0.5"><input type="checkbox" x-model="ed.spec.browse"><span></span></span>
-                  <span class="flex-1"><span class="text-sm text-neutral-100">Lister les fichiers</span><span class="block text-xs text-neutral-500">Affiche le contenu des dossiers sans page index.html</span></span>
-                </label>
-              </div>
-              <label class="block"><span class="text-xs text-neutral-400">Description <span class="text-neutral-600">(commentaire en tête du fichier)</span></span>
-                <input x-model="ed.spec.description" class="mt-1 w-full inp py-2"></label>
-              <div>
-                <span class="text-xs text-neutral-400">Qui peut accéder au site</span>
-                <div class="mt-1 grid grid-cols-1 gap-2" :style="{ gridTemplateColumns: 'repeat(' + accessOptions().length + ', minmax(0, 1fr))' }">
-                  <template x-for="o in accessOptions()" :key="o.value">
-                    <label class="flex items-start gap-2 rounded-md border px-3 py-2 cursor-pointer" :class="ed.spec.access === o.value ? 'border-emerald-600 bg-emerald-950/30' : 'border-neutral-700'">
-                      <input type="radio" :value="o.value" x-model="ed.spec.access" class="mt-1">
-                      <span><span class="text-sm" x-text="o.label"></span><span class="block text-[11px] text-neutral-500" x-text="o.help"></span></span>
-                    </label>
-                  </template>
-                </div>
-              </div>
-              <div class="divide-y divide-neutral-800 border-y border-neutral-800">
-                <label x-show="info.snippets.sso" class="flex items-start gap-3 py-2.5 cursor-pointer">
-                  <span class="switch mt-0.5"><input type="checkbox" x-model="ed.spec.sso"><span></span></span>
-                  <span class="flex-1"><span class="text-sm text-neutral-100">Connexion obligatoire (SSO)</span><span class="block text-xs text-neutral-500">Demande une connexion avant d'afficher le site (<code x-text="'import ' + info.snippets.sso"></code>)</span></span>
-                </label>
-                <div x-show="info.snippets.public" class="py-2.5">
-                  <label class="flex items-start gap-3 cursor-pointer">
-                    <span class="switch mt-0.5"><input type="checkbox" x-model="ed.protectOn"><span></span></span>
-                    <span class="flex-1"><span class="text-sm text-neutral-100">Protection Internet</span>
-                      <span class="block text-xs text-neutral-500">Protections des sites exposés, avec une limite de requêtes par IP (<code x-text="'import ' + info.snippets.public + ' <zone> <req/min>'"></code>)</span></span>
-                  </label>
-                  <div class="mt-2 ml-12 flex items-center gap-2 text-xs text-neutral-400" :style="{ opacity: ed.protectOn ? 1 : 0.35 }">
-                    Limite <input x-model.number="ed.rate" type="number" min="1" class="w-20 rounded border border-neutral-700 bg-neutral-950 px-2 py-1 text-neutral-200"> requêtes/min par IP · zone
-                    <input x-model="ed.zone" :placeholder="defaultZone()" class="w-28 rounded border border-neutral-700 bg-neutral-950 px-2 py-1 font-mono text-neutral-200">
-                  </div>
-                </div>
-                <template x-for="t in TOGGLES" :key="t.key">
-                  <label x-show="t.key === 'hsts' || ed.spec.kind === 'proxy'" class="flex items-start gap-3 py-2.5 cursor-pointer">
-                    <span class="switch mt-0.5"><input type="checkbox" x-model="ed.spec[t.key]"><span></span></span>
-                    <span class="flex-1"><span class="text-sm text-neutral-100" x-text="t.label"></span><span class="block text-xs text-neutral-500" x-text="t.help"></span></span>
-                  </label>
+              <div class="range in-dialog" role="tablist" aria-label="Sections du site" x-ref="edTabs" @resize.window.debounce.150ms="edResize()">
+                <template x-for="t in edTabs()" :key="t.id">
+                  <button type="button" role="tab" :id="'edtab-' + t.id" :aria-controls="'edpanel-' + t.id" :aria-selected="ed.tab === t.id ? 'true' : 'false'" :tabindex="ed.tab === t.id ? 0 : -1" :class="t.id === 'preview' && 'lg:hidden'" @click="openEdTab(t.id)" @keydown="edTabKey($event)">
+                    <span x-text="t.label"></span> <span x-show="t.count" class="ml-1 tab-count" x-text="t.count"></span> <span x-show="t.err" class="ml-1 tab-err" title="Erreur dans cette section"><span class="sr-only">(erreur)</span></span>
+                  </button>
                 </template>
               </div>
-              <label x-show="ed.spec.kind !== 'redirect'" class="flex items-center gap-3"><span class="text-sm">Taille maximale des envois</span>
-                <input x-model="ed.spec.max_body" class="w-28 inp font-mono" placeholder="illimitée">
-                <span class="text-xs text-neutral-500">ex. 10MB, 64KB</span></label>
-              <div x-show="!(ed.spec.access || ed.protectOn || ed.spec.sso)" class="rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200">⚠ Ce site sera joignable depuis Internet sans aucune protection. Activez au moins la protection Internet ou la connexion obligatoire.</div>
-              <div x-show="openPaths().length" class="rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200" x-text="'⚠ Joignable depuis Internet sans aucune protection : ' + openPaths().join(', ') + '. Cochez la protection ou la connexion de ce chemin.'"></div>
+              <div class="lg:min-h-[22rem]" :class="ed.tab === 'preview' && 'hidden lg:block'">
+                <!-- Site: what it is and where it sends -->
+                <div role="tabpanel" id="edpanel-site" aria-labelledby="edtab-site" x-show="ed.tab === 'site' || ed.tab === 'preview'" class="space-y-4" :class="ed.tab === 'preview' && 'hidden lg:block'">
+                  <label class="block"><span class="text-xs text-neutral-400">Domaines <span class="text-neutral-600">(séparés par des virgules)</span></span>
+                    <input x-model="ed.hosts" @input="hostInput()" class="mt-1 w-full inp py-2" :placeholder="'app.' + ((info && info.base_domain) || 'example.com')" autocomplete="off"></label>
+                  <div>
+                    <span class="text-xs text-neutral-400">Le site</span>
+                    <div class="mt-1 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <template x-for="k in KINDS" :key="k.key">
+                        <button type="button" @click="setKind(k.key)" class="text-left rounded-md border px-3 py-2" :class="ed.spec.kind === k.key ? 'border-emerald-600 bg-emerald-950/30' : 'border-neutral-700 hover:border-neutral-500'">
+                          <span class="text-sm" x-text="k.label"></span><span class="block text-[11px] text-neutral-500" x-text="k.help"></span>
+                        </button>
+                      </template>
+                    </div>
+                  </div>
+                  <div x-show="ed.spec.kind === 'proxy'">
+                  <label class="block"><span class="text-xs text-neutral-400">Cible <span class="text-neutral-600">(conteneur:port, IP:port ou https://hôte:port)</span></span>
+                    <input x-model="ed.spec.upstream" class="mt-1 w-full inp py-2 font-mono" placeholder="mon-conteneur:8080" autocomplete="off"></label>
+                  <div x-show="suggestions.length" class="mt-2">
+                    <div class="text-[11px] text-neutral-500 mb-1">Conteneurs en cours d'exécution</div>
+                    <div class="mt-1 flex flex-wrap gap-1.5">
+                      <template x-for="s in suggestions" :key="s.target">
+                        <button type="button" @click="pickContainer(s)" class="rounded-md border border-neutral-700 px-2 py-1 text-left hover:border-emerald-600 hover:bg-emerald-950/30"
+                          :title="s.image + (s.networks.length ? ' · réseaux ' + s.networks.join(', ') : '') + (s.used_by.length ? ' · déjà utilisé par ' + s.used_by.join(', ') : '')">
+                          <span class="font-mono text-xs text-neutral-200" x-text="s.target"></span>
+                          <span class="block text-[10px] text-neutral-500" x-text="(s.project ? s.project + ' · ' : '') + s.image.split('@')[0] + (s.used_by.length ? ' · utilisé par ' + s.used_by.join(', ') : '')"></span>
+                        </button>
+                      </template>
+                    </div>
+                    <p class="mt-1 text-[11px] text-neutral-600">Caddy doit partager un réseau Docker avec le conteneur pour joindre son nom.</p>
+                  </div>
+                  <p x-show="!ed.site && dockers && !dockers.available" class="mt-1 text-[11px] text-neutral-600" x-text="'Suggestions de conteneurs indisponibles : ' + ((dockers && dockers.error) || '')"></p>
+                  </div>
+                <div x-show="ed.spec.kind === 'redirect'" class="space-y-2">
+                  <label class="block"><span class="text-xs text-neutral-400">Vers <span class="text-neutral-600">(adresse ou domaine)</span></span>
+                    <input x-model="ed.spec.redirect_to" class="mt-1 w-full inp py-2 font-mono" placeholder="https://nouveau.example.com" autocomplete="off"></label>
+                  <label class="flex items-start gap-3 cursor-pointer">
+                    <span class="switch mt-0.5"><input type="checkbox" x-model="ed.spec.keep_path"><span></span></span>
+                    <span class="flex-1"><span class="text-sm text-neutral-100">Garder le chemin</span><span class="block text-xs text-neutral-500">/page?x=1 mène à la même page sur la nouvelle adresse</span></span>
+                  </label>
+                  <label class="flex items-start gap-3 cursor-pointer">
+                    <span class="switch mt-0.5"><input type="checkbox" x-model="ed.spec.temporary"><span></span></span>
+                    <span class="flex-1"><span class="text-sm text-neutral-100">Temporaire (302)</span><span class="block text-xs text-neutral-500">Sinon permanente (301) : navigateurs et moteurs de recherche la retiennent</span></span>
+                  </label>
+                </div>
+                <div x-show="ed.spec.kind === 'static'" class="space-y-2">
+                  <label class="block"><span class="text-xs text-neutral-400">Dossier <span class="text-neutral-600">(chemin dans le conteneur Caddy)</span></span>
+                    <input x-model="ed.spec.root" class="mt-1 w-full inp py-2 font-mono" placeholder="/srv/mon-site" autocomplete="off"></label>
+                  <label class="flex items-start gap-3 cursor-pointer">
+                    <span class="switch mt-0.5"><input type="checkbox" x-model="ed.spec.browse"><span></span></span>
+                    <span class="flex-1"><span class="text-sm text-neutral-100">Lister les fichiers</span><span class="block text-xs text-neutral-500">Affiche le contenu des dossiers sans page index.html</span></span>
+                  </label>
+                </div>
+                  <label class="block"><span class="text-xs text-neutral-400">Description <span class="text-neutral-600">(commentaire en tête du fichier)</span></span>
+                    <input x-model="ed.spec.description" class="mt-1 w-full inp py-2"></label>
+                </div>
+                <!-- Access: who reaches it -->
+                <div role="tabpanel" id="edpanel-access" aria-labelledby="edtab-access" x-show="ed.tab === 'access'" class="space-y-4">
+                  <div>
+                    <span class="text-xs text-neutral-400">Qui peut accéder au site</span>
+                    <div class="mt-1 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <template x-for="o in accessOptions()" :key="o.value">
+                        <label class="flex items-start gap-2 rounded-md border px-3 py-2 cursor-pointer" :class="ed.spec.access === o.value ? 'border-emerald-600 bg-emerald-950/30' : 'border-neutral-700'">
+                          <input type="radio" :value="o.value" x-model="ed.spec.access" class="mt-1">
+                          <span><span class="text-sm" x-text="o.label"></span><span class="block text-[11px] text-neutral-500" x-text="o.help"></span></span>
+                        </label>
+                      </template>
+                    </div>
+                  </div>
+                  <div class="divide-y divide-neutral-800 border-y border-neutral-800">
+                    <label x-show="info.snippets.sso" class="flex items-start gap-3 py-2.5 cursor-pointer">
+                      <span class="switch mt-0.5"><input type="checkbox" x-model="ed.spec.sso"><span></span></span>
+                      <span class="flex-1"><span class="text-sm text-neutral-100">Connexion obligatoire (SSO)</span><span class="block text-xs text-neutral-500">Demande une connexion avant d'afficher le site (<code x-text="'import ' + info.snippets.sso"></code>)</span></span>
+                    </label>
+                    <div x-show="info.snippets.public" class="py-2.5">
+                      <label class="flex items-start gap-3 cursor-pointer">
+                        <span class="switch mt-0.5"><input type="checkbox" x-model="ed.protectOn"><span></span></span>
+                        <span class="flex-1"><span class="text-sm text-neutral-100">Protection Internet</span>
+                          <span class="block text-xs text-neutral-500">Protections des sites exposés, avec une limite de requêtes par IP (<code x-text="'import ' + info.snippets.public + ' <zone> <req/min>'"></code>)</span></span>
+                      </label>
+                      <div class="mt-2 sm:ml-12 flex flex-wrap items-center gap-2 text-xs text-neutral-400" x-show="ed.protectOn">
+                        Limite <input x-model.number="ed.rate" type="number" min="1" class="w-20 rounded border border-neutral-700 bg-neutral-950 px-2 py-1 text-neutral-200"> requêtes/min par IP · zone
+                        <input x-model="ed.zone" :placeholder="defaultZone()" class="w-28 rounded border border-neutral-700 bg-neutral-950 px-2 py-1 font-mono text-neutral-200">
+                      </div>
+                    </div>
+                  <label class="flex items-start gap-3 py-2.5 cursor-pointer">
+                    <span class="switch mt-0.5"><input type="checkbox" x-model="ed.spec.hsts"><span></span></span>
+                    <span class="flex-1"><span class="text-sm text-neutral-100" x-text="toggleLabel('hsts')"></span><span class="block text-xs text-neutral-500" x-text="toggleHelp('hsts')"></span></span>
+                  </label>
+                  </div>
+                </div>
+                <!-- Paths with their own target or access -->
+                <div role="tabpanel" id="edpanel-paths" aria-labelledby="edtab-paths" x-show="ed.tab === 'paths'" class="space-y-2">
+                  <p class="text-xs text-neutral-500">Un chemin peut aller vers une autre cible et/ou avoir son propre accès (comme les « custom locations » de Nginx Proxy Manager). /api couvre /api et ce qui est dessous (/api/…), pas /apiv2 ; le chemin le plus long l'emporte. Protection : CrowdSec, AppSec et limite de requêtes.</p>
+                  <div class="mt-3">
+                    <template x-for="(l, i) in ed.spec.locations" :key="l._id">
+                      <div class="mt-1.5 rounded-md border border-neutral-800 p-2 space-y-1.5">
+                        <div class="flex items-center gap-2">
+                          <input x-model="l.path" class="w-1/3 min-w-0 inp py-1.5 font-mono text-sm" placeholder="/api" autocomplete="off" aria-label="Chemin">
+                          <span class="text-neutral-600" aria-hidden="true">→</span>
+                          <input x-model="l.upstream" class="flex-1 min-w-0 inp py-1.5 font-mono text-sm" placeholder="cible du site" autocomplete="off" aria-label="Cible du chemin (vide : celle du site)">
+                          <button type="button" @click="removeLocation(i)" class="btn px-2" title="Retirer ce chemin" aria-label="Retirer ce chemin">✕</button>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                          <select @change="setLocAccess(l, $el.value)" x-effect="syncValue($el, locMode(l))" class="inp py-1 text-sm" aria-label="Accès du chemin">
+                            <option value="@site">Accès du site</option>
+                            <template x-for="a in info.snippets.access" :key="a.snippet"><option :value="a.snippet" x-text="a.label"></option></template>
+                            <option value="@internet">Internet</option>
+                          </select>
+                          <template x-if="!!l.access">
+                            <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                              <label x-show="info.snippets.sso" class="flex items-center gap-1.5 text-xs text-neutral-300"><input type="checkbox" :checked="!!(l.access && l.access.sso)" @change="setLocSso(l, $el.checked)"> Connexion (SSO)</label>
+                              <label x-show="info.snippets.public" class="flex items-center gap-1.5 text-xs text-neutral-300"><input type="checkbox" :checked="!!(l.access && l.access.protect)" @change="toggleLocProtect(l, $el.checked)"> Protection</label>
+                              <template x-if="!!(l.access && l.access.protect)">
+                                <label class="flex items-center gap-1.5 text-xs text-neutral-400"><input :value="locRate(l)" @input="setLocRate(l, $el.value)" type="number" min="1" class="w-20 inp py-0.5 text-sm"> req/min</label>
+                              </template>
+                            </div>
+                          </template>
+                        </div>
+                      </div>
+                    </template>
+                    <button type="button" @click="addLocation()" class="btn mt-1.5 text-xs">+ Ajouter un chemin</button>
+                  </div>
+                </div>
+                <!-- Options: rarely changed -->
+                <div role="tabpanel" id="edpanel-options" aria-labelledby="edtab-options" x-show="ed.tab === 'options'" class="space-y-4">
+                  <div x-show="ed.spec.kind === 'proxy'" class="divide-y divide-neutral-800 border-y border-neutral-800">
+                    <label class="flex items-start gap-3 py-2.5 cursor-pointer">
+                      <span class="switch mt-0.5"><input type="checkbox" x-model="ed.spec.streaming"><span></span></span>
+                      <span class="flex-1"><span class="text-sm text-neutral-100" x-text="toggleLabel('streaming')"></span><span class="block text-xs text-neutral-500" x-text="toggleHelp('streaming')"></span></span>
+                    </label>
+                    <label class="flex items-start gap-3 py-2.5 cursor-pointer">
+                      <span class="switch mt-0.5"><input type="checkbox" x-model="ed.spec.insecure_tls"><span></span></span>
+                      <span class="flex-1"><span class="text-sm text-neutral-100" x-text="toggleLabel('insecure_tls')"></span><span class="block text-xs text-neutral-500" x-text="toggleHelp('insecure_tls')"></span></span>
+                    </label>
+                  </div>
+                  <label x-show="ed.spec.kind !== 'redirect'" class="flex items-center gap-3"><span class="text-sm">Taille maximale des envois</span>
+                    <input x-model="ed.spec.max_body" class="w-28 inp font-mono" placeholder="illimitée">
+                    <span class="text-xs text-neutral-500">ex. 10MB, 64KB</span></label>
+                </div>
+              </div>
             </div>
           </template>
         </div>
-        <div x-show="ed.mode === 'form'" class="p-6 bg-neutral-950/50 rounded-br-xl">
+        <div x-show="ed.mode === 'form'" id="edpanel-preview" :role="ed.tab === 'preview' ? 'tabpanel' : null" :aria-labelledby="ed.tab === 'preview' ? 'edtab-preview' : null" class="p-6 bg-neutral-950/50 rounded-br-xl" :class="ed.tab === 'preview' ? '' : 'hidden lg:block'">
           <div class="text-xs text-neutral-400 mb-2">Fichier généré</div>
           <pre class="font-mono text-[12px] leading-relaxed whitespace-pre-wrap break-all" :class="ed.previewErr ? 'text-rose-300' : 'text-neutral-300'" x-text="ed.preview"></pre>
         </div>
       </div>
 
+      <!-- Warnings, whatever the tab open -->
+      <div x-show="ed.mode === 'form' && !(ed.spec.access || ed.protectOn || ed.spec.sso)" class="mx-6 mb-4 flex items-start gap-3 rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200">
+        <span class="flex-1">⚠ Ce site sera joignable depuis Internet sans aucune protection. Activez au moins la protection Internet ou la connexion obligatoire.</span>
+        <button type="button" x-show="ed.tab !== 'access'" @click="openEdTab('access')" class="btn text-xs">Voir</button>
+      </div>
+      <div x-show="ed.mode === 'form' && openPaths().length" class="mx-6 mb-4 flex items-start gap-3 rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200">
+        <span class="flex-1" x-text="'⚠ Joignable depuis Internet sans aucune protection : ' + openPaths().join(', ') + '. Cochez la protection ou la connexion de ce chemin.'"></span>
+        <button type="button" x-show="ed.tab !== 'paths'" @click="openEdTab('paths')" class="btn text-xs">Voir</button>
+      </div>
       <div x-show="ed.error" class="mx-6 mb-4 rounded-md border border-rose-800 bg-rose-950/60 px-4 py-3 text-sm text-rose-200">
         <div class="font-medium" x-text="ed.error"></div>
         <pre x-show="ed.detail" class="mt-2 text-[12px] whitespace-pre-wrap text-rose-300/90 max-h-56 overflow-auto" x-text="ed.detail"></pre>

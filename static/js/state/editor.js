@@ -57,6 +57,9 @@ export const editor = () => ({
       error: '',
       detail: '',
       saving: false,
+      // Open tab, and the one the last refusal points to
+      tab: 'site',
+      errTab: '',
     };
     this.previewSoon();
     this.loadContainers();
@@ -153,8 +156,58 @@ export const editor = () => ({
 
   setKind(k) {
     this.ed.spec.kind = k;
+    if (!this.hasEdTab(this.ed.tab)) this.ed.tab = 'site';
+    if (!this.hasEdTab(this.ed.errTab)) this.ed.errTab = '';
     this.previewSoon();
   },
+
+  /** Tabs of the form: what the kind of site uses, the file generated on a phone */
+  edTabs() {
+    const e = this.ed;
+    if (!e) return [];
+    const kind = e.spec.kind;
+    const tabs = [{ id: 'site', label: 'Site' }, { id: 'access', label: 'Accès' }];
+    if (kind === 'proxy') tabs.push({ id: 'paths', label: 'Chemins', count: e.spec.locations.length });
+    if (kind !== 'redirect') tabs.push({ id: 'options', label: 'Options' });
+    tabs.push({ id: 'preview', label: 'Aperçu', err: e.previewErr && !e.errTab });
+    for (const t of tabs) if (t.id === e.errTab) t.err = true;
+    return tabs;
+  },
+  openEdTab(id) {
+    this.ed.tab = id;
+    this.$nextTick(() => this.centerTab(this.$refs.edTabs));
+  },
+  /** Arrows, Home and End between the tabs shown (Aperçu only on a phone) */
+  edTabKey(ev) {
+    const shown = [...ev.currentTarget.parentElement.querySelectorAll('[role="tab"]')].filter((b) => b.offsetParent);
+    const i = shown.indexOf(ev.currentTarget);
+    const n = shown.length;
+    const next = { ArrowRight: (i + 1) % n, ArrowLeft: (i - 1 + n) % n, Home: 0, End: n - 1 }[ev.key];
+    if (next === undefined) return;
+    ev.preventDefault();
+    this.openEdTab(shown[next].id.replace('edtab-', ''));
+    this.$nextTick(() => shown[next].focus());
+  },
+  /** Tab of a refusal from the server, by how its wording starts (sites.rs):
+   *  the values typed come after, and never decide */
+  errorTab(msg) {
+    const m = String(msg || '');
+    const starts = (...p) => p.some((x) => m.startsWith(x));
+    // A path's own errors start with it: « /mcp : accès inconnu »
+    if (m.startsWith('/') || starts('chemin ', 'cible invalide pour ', 'les chemins ') || /^\d+ chemins /.test(m)) return 'paths';
+    if (starts('taille invalide', 'streaming et ')) return 'options';
+    if (starts('accès inconnu', 'aucun snippet ', 'nom de zone invalide', 'la limite doit ')) return 'access';
+    if (starts('il faut au moins un domaine', 'domaine invalide', 'cible invalide', 'adresse de redirection invalide', '« garder le chemin »', 'dossier invalide')) return 'site';
+    return '';
+  },
+  /** A tab the kind of site has */
+  hasEdTab(id) { return !!id && this.edTabs().some((t) => t.id === id); },
+  /** Back to a wide screen with Aperçu open: its tab is gone, the form's first is shown */
+  edResize() {
+    if (this.ed && this.ed.tab === 'preview' && window.matchMedia('(min-width: 1024px)').matches) this.ed.tab = 'site';
+  },
+  toggleLabel(k) { return TOGGLES.find((t) => t.key === k).label; },
+  toggleHelp(k) { return TOGGLES.find((t) => t.key === k).help; },
 
   closeEditor() {
     if (!this.ed || this.ed.saving) return;
@@ -248,10 +301,13 @@ export const editor = () => ({
       if (this.ed !== e) return;
       e.preview = r.text;
       e.previewErr = false;
+      e.errTab = '';
     } catch (err) {
       if (err.name === 'AbortError' || this.ed !== e) return;
       e.preview = err.message;
       e.previewErr = true;
+      const tab = this.errorTab(err.message);
+      e.errTab = this.hasEdTab(tab) ? tab : '';
     }
   },
 
@@ -295,6 +351,12 @@ export const editor = () => ({
       e.error = err.message;
       e.detail = err.detail;
       e.saving = false;
+      // The field refused shown, wherever it is
+      const tab = this.errorTab(err.message);
+      if (e.mode === 'form' && this.hasEdTab(tab)) {
+        e.errTab = tab;
+        this.openEdTab(tab);
+      }
     }
   },
 });
