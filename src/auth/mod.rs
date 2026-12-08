@@ -475,7 +475,8 @@ impl Range {
 /// Proxies whose X-Forwarded-For is believed (TRUSTED_PROXIES): by default
 /// private networks and this machine, where Caddy is; `none` for none
 fn trusted_proxies(list: &[String]) -> anyhow::Result<Vec<Range>> {
-    if list.iter().any(|s| s == "none") {
+    if list.iter().any(|s| s.eq_ignore_ascii_case("none")) {
+        anyhow::ensure!(list.len() == 1, "TRUSTED_PROXIES : none seul, ou des adresses");
         return Ok(Vec::new());
     }
     let defaults = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "::1/128", "fc00::/7"];
@@ -484,18 +485,20 @@ fn trusted_proxies(list: &[String]) -> anyhow::Result<Vec<Range>> {
 }
 
 /// The address of the client: the connection's, or, from a trusted proxy
-/// (Caddy), the last one it adds to X-Forwarded-For
+/// (Caddy), the first address of X-Forwarded-For from the right that is no
+/// trusted proxy (one added by the proxies, not by the client)
 fn client_ip(proxies: &[Range], peer: Option<std::net::SocketAddr>, headers: &HeaderMap) -> std::net::IpAddr {
     let peer = peer.map(|p| crate::logs::unmapped(p.ip())).unwrap_or(std::net::IpAddr::from([0, 0, 0, 0]));
     let proxy = proxies.iter().any(|r| r.contains(peer));
-    let forwarded = headers
+    let chain: Vec<std::net::IpAddr> = headers
         .get_all("x-forwarded-for")
         .iter()
-        .next_back()
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.rsplit(',').next())
-        .and_then(|v| v.trim().parse().ok())
-        .map(crate::logs::unmapped);
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .filter_map(|v| v.trim().parse().ok())
+        .map(crate::logs::unmapped)
+        .collect();
+    let forwarded = chain.iter().rev().find(|ip| !proxies.iter().any(|r| r.contains(**ip))).or(chain.first()).copied();
     let ip = if proxy { forwarded.unwrap_or(peer) } else { peer };
     // IPv6: one counter per /64, which one client usually holds whole
     match ip {
@@ -644,11 +647,11 @@ mod tests {
         assert!(r.iter().any(|x| x.contains(ip("172.19.0.1"))) && !r.iter().any(|x| x.contains(ip("8.8.8.8"))));
         let only = trusted_proxies(&["172.20.0.0/16".into()]).unwrap();
         let mut h = HeaderMap::new();
-        h.insert("x-forwarded-for", "198.51.100.1, 203.0.113.9".parse().unwrap());
+        h.insert("x-forwarded-for", "198.51.100.1, 203.0.113.9, 172.20.9.9".parse().unwrap());
         let from = |p: &str| client_ip(&only, Some(std::net::SocketAddr::new(ip(p), 1)), &h);
         assert_eq!(from("172.20.1.2"), ip("203.0.113.9"));
         assert_eq!(from("192.168.1.5"), ip("192.168.1.5"));
-        assert!(trusted_proxies(&["none".into()]).unwrap().is_empty() && trusted_proxies(&["x".into()]).is_err());
+        assert!(trusted_proxies(&["NONE".into()]).unwrap().is_empty() && trusted_proxies(&["x".into()]).is_err() && trusted_proxies(&["none".into(), "10.0.0.1".into()]).is_err());
         assert!(Range::parse("::/0").unwrap().contains(ip("2001:db8::1")) && !Range::parse("10.0.0.0/8").unwrap().contains(ip("::1")));
     }
 

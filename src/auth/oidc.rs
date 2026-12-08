@@ -74,18 +74,18 @@ impl Oidc {
         Ok(Oidc { redirect_uri: format!("{public}/auth/callback"), cfg, agent, meta: tokio::sync::Mutex::new(None) })
     }
 
-    /// An endpoint of the provider: https, unless OIDC_ALLOW_HTTP
+    /// An endpoint on the issuer's host and port, or on one of OIDC_ENDPOINT_HOSTS
+    /// (`host` for its default port, or `host:port`), without credentials in it
     fn endpoint_host_ok(&self, endpoint: &str) -> bool {
-        let issuer = url::Url::parse(&self.cfg.issuer).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase));
-        match url::Url::parse(endpoint) {
-            Ok(u) if u.username().is_empty() && u.password().is_none() => {
-                let host = u.host_str().unwrap_or_default().to_ascii_lowercase();
-                Some(&host) == issuer.as_ref() || self.cfg.endpoint_hosts.contains(&host)
-            }
-            _ => false,
-        }
+        let place = |u: &url::Url| Some((u.host_str()?.to_ascii_lowercase(), u.port_or_known_default()?));
+        let issuer = url::Url::parse(&self.cfg.issuer).ok().as_ref().and_then(place);
+        let Ok(u) = url::Url::parse(endpoint) else { return false };
+        let Some((host, port)) = place(&u).filter(|_| u.username().is_empty() && u.password().is_none()) else { return false };
+        let listed = self.cfg.endpoint_hosts.iter().any(|e| *e == format!("{host}:{port}") || (*e == host && u.port().is_none()));
+        issuer.as_ref() == Some(&(host, port)) || listed
     }
 
+    /// An endpoint of the provider: https, unless OIDC_ALLOW_HTTP
     fn secure(&self, url: &str) -> bool {
         url.starts_with("https://") || (self.cfg.allow_http && url.starts_with("http://"))
     }

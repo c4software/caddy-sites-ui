@@ -53,10 +53,11 @@ async fn main() -> anyhow::Result<()> {
     {
         let geo = geo.clone();
         std::thread::spawn(move || geo.refresh_loop());
-        let logs = logs.clone();
-        std::thread::spawn(move || logs.follow());
     }
-    let app = Arc::new(app::App::new(cfg.clone(), logs, geo, auth));
+    let app = Arc::new(app::App::new(cfg.clone(), logs.clone(), geo, auth));
+    // The sites' hosts known before the logs are read: theirs are kept whole
+    let _ = app.site_list();
+    std::thread::spawn(move || logs.follow());
     api::stream::spawn_ticker(app.clone());
     api::stream::spawn_health(app.clone());
     api::stream::spawn_blocks(app.clone());

@@ -4,3 +4,4 @@
 @import "tailwindcss" theme(static);
 @source "../static";
 @source not "../static/vendor";
+@source not "../static/css/tailwind.css";

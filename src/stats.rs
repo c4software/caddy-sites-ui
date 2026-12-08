@@ -145,8 +145,17 @@ impl Detail {
         if self.hosts.len() >= MAX_HOSTS && !self.hosts.contains_key(host) {
             // The least requested host makes room, one that is no site's
             // first: hosts made up by a client never push out a site
-            let pick = |any: bool| self.totals.iter().filter(|(k, _)| any || !keep(k)).min_by_key(|(_, n)| **n).map(|(k, _)| k.clone());
-            let victim = pick(false).or_else(|| if keep(host) { pick(true) } else { None });
+            let mut any: Option<(&String, u64)> = None;
+            let mut other = any;
+            for (k, n) in self.totals.iter().filter(|(k, _)| self.hosts.contains_key(*k)) {
+                if any.is_none_or(|(_, m)| *n < m) {
+                    any = Some((k, *n));
+                }
+                if !keep(k) && other.is_none_or(|(_, m)| *n < m) {
+                    other = Some((k, *n));
+                }
+            }
+            let victim = other.or(any.filter(|_| keep(host))).map(|(k, _)| k.clone());
             let Some(min) = victim else { return };
             {
                 self.hosts.remove(&min);

@@ -3,13 +3,14 @@
 ARG CADDY_IMAGE=ghcr.io/c4software/caddy-ovh-crowdsec:latest
 
 # The page's CSS: Tailwind's classes compiled once, no CDN at run time
-FROM alpine:3 AS css
+# (on the machine that builds: the CSS is the same for every platform)
+FROM --platform=$BUILDPLATFORM alpine:3 AS css
 ARG TAILWIND=4.3.5
-ARG TARGETARCH
 RUN apk add --no-cache curl libstdc++ libgcc
-RUN case "$TARGETARCH" in \
-      arm64) arch=arm64; sum=564dad3028c029b0c69042c66a7a79873ed7289b73fcb7b37973fbf79cb9a32f ;; \
-      *) arch=x64; sum=bb050edd13f15006d872a9bb1772b908618a8df6806d30bf095cba26a09e640b ;; \
+RUN case "$(uname -m)" in \
+      aarch64|arm64) arch=arm64; sum=564dad3028c029b0c69042c66a7a79873ed7289b73fcb7b37973fbf79cb9a32f ;; \
+      x86_64|amd64) arch=x64; sum=bb050edd13f15006d872a9bb1772b908618a8df6806d30bf095cba26a09e640b ;; \
+      *) echo "Tailwind: no binary for $(uname -m)" >&2; exit 1 ;; \
     esac \
     && curl -fsSL -o /usr/local/bin/tailwindcss "https://github.com/tailwindlabs/tailwindcss/releases/download/v${TAILWIND}/tailwindcss-linux-${arch}-musl" \
     && echo "$sum  /usr/local/bin/tailwindcss" | sha256sum -c - \
