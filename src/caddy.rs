@@ -96,48 +96,51 @@ impl Caddy {
         Caddy { history: History::new(&cfg.conf_dir, &cfg.caddyfile, &cfg.sites_dir), cfg, lock: Mutex::new(()) }
     }
 
+    /// `caddy validate` or `caddy reload`. The text is first turned into JSON
+    /// (imports, snippets, globs, {$VAR}) by `caddy adapt`, as `nobody` when
+    /// this runs as root: it cannot read this program's files (session key)
+    /// nor environment, so no import of them is quoted back. Caddy then checks
+    /// or loads that same JSON, without reading the Caddyfile again.
     async fn run(&self, args: &[&str]) -> Result<(), String> {
-        // The text is read (imports, snippets, {$VAR}) by a user that cannot
-        // read this program's files and environment: an import of them fails
-        // without its content being quoted back. Caddy then checks it as root
-        // (log files, certificates).
-        if args[0] == "validate" && running_as_root() {
-            self.exec(&["adapt"], Some(NOBODY)).await?;
+        let caddyfile = self.cfg.caddyfile.to_string_lossy().to_string();
+        let user = running_as_root().then_some(NOBODY);
+        let json = self.exec(&["adapt", "--config", &caddyfile, "--adapter", "caddyfile"], user).await?;
+        let file = std::env::temp_dir().join(format!("caddy-sites-ui-{}.json", crate::auth::session::token()));
+        crate::auth::session::write_private(&file, &String::from_utf8_lossy(&json)).map_err(|e| format!("configuration adaptée non écrite : {e}"))?;
+        let path = file.to_string_lossy().to_string();
+        let mut full: Vec<&str> = args.to_vec();
+        // JSON: no adapter
+        full.extend(["--config", &path]);
+        if args[0] == "reload" {
+            full.extend(["--address", &self.cfg.admin]);
         }
-        self.exec(args, None).await
+        let done = self.exec(&full, None).await;
+        let _ = std::fs::remove_file(&file);
+        done.map(|_| ())
     }
 
-    async fn exec(&self, args: &[&str], user: Option<u32>) -> Result<(), String> {
-        let caddyfile = self.cfg.caddyfile.to_string_lossy().to_string();
+    /// Runs caddy with these arguments; its standard output when it succeeds
+    async fn exec(&self, args: &[&str], user: Option<u32>) -> Result<Vec<u8>, String> {
         let mut cmd = Command::new(&self.cfg.caddy_bin);
         if let Some(id) = user {
-            cmd.uid(id).gid(id).env("HOME", "/nonexistent").env("XDG_CONFIG_HOME", "/nonexistent").env("XDG_DATA_HOME", "/nonexistent");
+            // (std drops the supplementary groups too)
+            cmd.uid(id).gid(id);
         }
-        cmd.args(args)
-            .args(["--config", &caddyfile, "--adapter", "caddyfile"])
-            .current_dir(&self.cfg.conf_dir)
-            .kill_on_drop(true);
+        cmd.args(args).current_dir(&self.cfg.conf_dir).kill_on_drop(true);
         // Caddy's own variables stay ({$VAR} in the Caddyfile), not this program's secrets
         for (name, _) in std::env::vars_os() {
             if name.to_str().is_some_and(crate::config::own_secret) {
                 cmd.env_remove(&name);
             }
         }
-        if args[0] == "reload" {
-            cmd.args(["--address", &self.cfg.admin]);
-        }
         // Bounded: a change holds the edit lock, a Caddy that hangs must not hold it long
         let limit = if args[0] == "reload" { 30 } else { 45 };
-        // adapt writes the whole configuration as JSON: not needed
-        if args[0] == "adapt" {
-            cmd.stdout(std::process::Stdio::null());
-        }
         let out = tokio::time::timeout(Duration::from_secs(limit), cmd.output())
             .await
             .map_err(|_| format!("caddy {} ne répond pas", args[0]))?
             .map_err(|e| format!("impossible de lancer {} : {e}", self.cfg.caddy_bin))?;
         if out.status.success() {
-            Ok(())
+            Ok(out.stdout)
         } else {
             let all = format!("{}\n{}", String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&out.stdout));
             Err(clean(&all))
@@ -309,7 +312,7 @@ pub(crate) mod tests {
         let other = dir.join("sites/b.caddy");
         caddy.apply(vec![Op::Write(site.clone(), "v1\n".into())]).await.unwrap();
         assert_eq!(std::fs::read_to_string(&site).unwrap(), "v1\n");
-        assert_eq!(calls(&dir), "validate reload ");
+        assert_eq!(calls(&dir), "adapt validate adapt reload ");
 
         // Refused by validate: both files as they were, no reload
         std::fs::write(dir.join("fail-validate"), "").unwrap();
@@ -325,7 +328,7 @@ pub(crate) mod tests {
         let e = caddy.apply(vec![Op::Delete(site.clone())]).await.unwrap_err();
         assert!(e.message.contains("anciens fichiers"), "{e:?}");
         assert_eq!(std::fs::read_to_string(&site).unwrap(), "v1\n");
-        assert_eq!(calls(&dir), "validate reload reload ");
+        assert_eq!(calls(&dir), "adapt validate adapt reload adapt reload ");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
