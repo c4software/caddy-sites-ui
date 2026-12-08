@@ -30,7 +30,9 @@ RUN mkdir src && echo 'fn main() {}' > src/main.rs \
     && rm -rf src target/release/deps/caddy_sites_ui* target/release/caddy-sites-ui*
 COPY src src
 COPY --from=css /src/static static
-RUN cargo build --release --locked
+# Sources keep their checkout dates, older than the layer above: dated now so
+# that cargo builds them (and not the stand-in main of that layer)
+RUN find src static -exec touch {} + && cargo build --release --locked
 
 FROM ${CADDY_IMAGE}
 COPY --from=build /src/target/release/caddy-sites-ui /usr/local/bin/caddy-sites-ui
