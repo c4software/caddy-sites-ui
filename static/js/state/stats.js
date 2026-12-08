@@ -143,10 +143,10 @@ export const stats = () => ({
   get stSite() { return this.sites.find((s) => s.name === this.stName); },
   /** Certificates serving this site */
   get siteCerts() { return (this.certs?.certs || []).filter((c) => c.used.some((u) => u.site === this.stName)); },
-  /** Everything that can be done with a site, in the order of its toolbar */
   /** Actions of the site page, and of a row's menu (opening is the row itself) */
   pageActions() { return this.siteActions.filter((a) => this.stSite && (!a.when || a.when(this.stSite))); },
   menuActions() { return this.siteActions.filter((a) => a.id !== 'open'); },
+  /** Everything that can be done with a site, in the order of its toolbar */
 
   get siteActions() {
     return [

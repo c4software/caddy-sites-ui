@@ -67,7 +67,7 @@ export const core = () => ({
   // statement list nor global (encodeURIComponent, Date, location…) in them
   enc(s) { return encodeURIComponent(s); },
   reloadPage() { location.reload(); },
-  goHome() { navigate('/'); },
+  goHome() { return navigate('/'); },
   newSite() { this.navOpen = false; this.openEditor(null); },
   /** 08/12/2026 14:05, from seconds */
   dateShort(t) { return new Date(t * 1000).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }); },

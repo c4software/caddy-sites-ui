@@ -21,7 +21,7 @@
               </div>
               <div class="min-w-0">
                 <div class="flex items-center gap-3 flex-wrap">
-                  <select x-model="set.roles[r.key]" x-effect="syncRole($el, r.key, snippetNames)" class="inp w-56">
+                  <select x-model="set.roles[r.key]" x-effect="syncRole($el, r.key)" class="inp w-56">
                     <option value="">(aucun)</option>
                     <template x-for="n in snippetNames" :key="n"><option :value="n" x-text="n" :selected="set.roles[r.key] === n"></option></template>
                   </select>

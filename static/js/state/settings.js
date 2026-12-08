@@ -69,7 +69,11 @@ export const settings = () => ({
   },
 
   /** A role's select shows its value once the snippets it lists are there */
-  syncRole(el, key) { this.$nextTick(() => { el.value = this.set.roles[key] ?? ''; }); },
+  syncRole(el, key) {
+    // Read here so that x-effect runs again when the snippets change
+    void this.snippetNames;
+    this.$nextTick(() => { el.value = this.set.roles[key] ?? ''; });
+  },
 
   get snippetNames() { return (this.settings?.snippets || []).map((x) => x.name); },
   used(name) { return this.settings?.used[name] || []; },

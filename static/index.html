@@ -37,6 +37,7 @@
 </div>
 
 <!-- Routes: path → view (views/*.html) -->
+<!-- Handlers named, not arrow functions (Alpine's CSP build binds them to the component) -->
 <template x-route="/" x-handler="[dashEnter]" x-template.target.app="/views/dashboard.html"></template>
 <template x-route="/sites" x-template.target.app="/views/sites.html"></template>
 <template x-route="/flux/:site?" x-handler="[feedRoute]" x-template.target.app="/views/feed.html"></template>

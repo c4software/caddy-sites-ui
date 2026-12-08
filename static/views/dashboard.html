@@ -42,7 +42,7 @@
       </a>
       <a href="/certificats" class="rounded-lg border bg-neutral-900/40 p-4 hover:border-neutral-600" :class="certCount('expiring') + certCount('expired') ? 'border-rose-900' : certCount('renew') ? 'border-amber-900' : 'border-neutral-800'">
         <div class="text-xs text-neutral-500">Certificats</div>
-        <template x-if="((dash && dash.certs) && (dash && dash.certs).readable)">
+        <template x-if="(dash && dash.certs && dash.certs.readable)">
           <div>
             <div class="mt-1 text-2xl font-semibold" x-text="certCount('ok') + certCount('renew') + certCount('expiring') + certCount('expired') + ' en service'"></div>
             <div class="mt-2 space-y-1 text-sm">
@@ -50,7 +50,7 @@
               <div x-show="certCount('expiring')" class="text-neutral-200"><span class="inline-block w-2 h-2 rounded-full bg-rose-500 mr-1.5"></span><span x-text="certCount('expiring') + ' expire(nt) bientôt'"></span></div>
               <div x-show="certCount('renew')" class="text-neutral-200"><span class="inline-block w-2 h-2 rounded-full bg-amber-500 mr-1.5"></span><span x-text="certCount('renew') + ' renouvellement en retard'"></span></div>
               <div x-show="!(certCount('expired') + certCount('expiring') + certCount('renew'))" class="text-neutral-300"><span class="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-1.5"></span>Tous valides</div>
-              <div x-show="((dash && dash.certs) && (dash && dash.certs).soonest)" class="text-[11px] text-neutral-500" x-text="((dash && dash.certs) && (dash && dash.certs).soonest) && 'Prochaine échéance : ' + dash.certs.soonest.names[0] + ', ' + dayText(dash.certs.soonest.not_after)"></div>
+              <div x-show="(dash && dash.certs && dash.certs.soonest)" class="text-[11px] text-neutral-500" x-text="(dash && dash.certs && dash.certs.soonest) && 'Prochaine échéance : ' + dash.certs.soonest.names[0] + ', ' + dayText(dash.certs.soonest.not_after)"></div>
             </div>
           </div>
         </template>
