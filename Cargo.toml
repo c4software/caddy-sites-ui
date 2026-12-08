@@ -1,6 +1,6 @@
 [package]
 name = "caddy-sites-ui"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2021"
 description = "Small web UI to manage Caddy site files and watch the access log live"
 license = "MIT"
@@ -10,6 +10,7 @@ anyhow = "1"
 axum = "0.8"
 flate2 = "1"
 futures-util = "0.3"
+notify = { version = "8", default-features = false }
 maxminddb = { version = "0.24", features = ["mmap"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

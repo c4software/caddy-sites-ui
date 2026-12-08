@@ -27,6 +27,8 @@ pub struct App {
     pub health: health::Checks,
     /// Held by each change, from reading files to saving settings
     pub edit: tokio::sync::Mutex<()>,
+    /// Set when the server stops: the live streams end
+    pub closing: tokio::sync::watch::Sender<bool>,
     /// Named events of the page stream besides requests (site list, statistics…)
     pub ui: broadcast::Sender<(&'static str, Arc<String>)>,
     /// Last value sent for each named event that is only sent on change
@@ -37,9 +39,12 @@ pub struct App {
     conf_gen: std::sync::atomic::AtomicU64,
 }
 
+/// A configuration file as seen: path, size, inode, change time (s, ns)
+type ConfFile = (PathBuf, u64, u64, i64, i64);
+
 /// Snippets and sites parsed from the files, with the files' fingerprint
 struct ConfCache {
-    key: Vec<(PathBuf, u64, u64, i64, i64)>,
+    key: Vec<ConfFile>,
     generation: u64,
     snippets: Snippets,
     sites: Option<Vec<sites::SiteInfo>>,
@@ -55,6 +60,7 @@ impl App {
             logs,
             geo,
             edit: tokio::sync::Mutex::new(()),
+            closing: tokio::sync::watch::Sender::new(false),
             ui: broadcast::channel(64).0,
             last: Mutex::new(HashMap::new()),
             conf: Mutex::new(None),
@@ -91,37 +97,51 @@ impl App {
 
     /// The snippets, and the settings generation they were read with
     fn snippets_gen(&self) -> (Snippets, u64) {
+        self.snippets_for(&self.fingerprint())
+    }
+
+    /// Snippets for the files as fingerprinted: from the cache, or read and
+    /// parsed without holding it (other readers are not kept waiting)
+    fn snippets_for(&self, key: &[ConfFile]) -> (Snippets, u64) {
         use std::sync::atomic::Ordering;
-        let key = self.fingerprint();
         let generation = self.conf_gen.load(Ordering::SeqCst);
-        let mut cache = self.conf.locked();
-        if let Some(c) = cache.as_ref().filter(|c| c.key == key && c.generation == generation) {
+        if let Some(c) = self.conf.locked().as_ref().filter(|c| c.key == key && c.generation == generation) {
             return (c.snippets.clone(), generation);
         }
         let mut sn: Snippets = self.settings.reading().clone().into();
         sn.bodies = settings::bodies(&self.cfg.conf_dir, &self.cfg.caddyfile);
-        *cache = Some(ConfCache { key, generation, snippets: sn.clone(), sites: None });
+        // Settings changed meanwhile: this parse is not kept
+        let mut cache = self.conf.locked();
+        if self.conf_gen.load(Ordering::SeqCst) == generation {
+            *cache = Some(ConfCache { key: key.to_vec(), generation, snippets: sn.clone(), sites: None });
+        }
+        drop(cache);
         (sn, generation)
     }
 
     /// The site files, described (parsed again only when a file changed)
     pub fn site_list(&self) -> std::io::Result<Vec<sites::SiteInfo>> {
-        let (sn, generation) = self.snippets_gen();
+        self.conf_now().map(|(_, list)| list)
+    }
+
+    /// Snippets and site files, from one look at the files
+    fn conf_now(&self) -> std::io::Result<(Snippets, Vec<sites::SiteInfo>)> {
         let key = self.fingerprint();
+        let (sn, generation) = self.snippets_for(&key);
         let same = |c: &&ConfCache| c.key == key && c.generation == generation;
         if let Some(list) = self.conf.locked().as_ref().filter(same).and_then(|c| c.sites.clone()) {
-            return Ok(list);
+            return Ok((sn, list));
         }
         let list = sites::list(&self.cfg.sites_dir, &sn)?;
         if let Some(c) = self.conf.locked().as_mut().filter(|c| c.key == key && c.generation == generation) {
             c.sites = Some(list.clone());
         }
-        Ok(list)
+        Ok((sn, list))
     }
 
     /// Name, size, inode and change time of every configuration file: any
     /// write (atomic ones replace the inode) gives another fingerprint
-    fn fingerprint(&self) -> Vec<(PathBuf, u64, u64, i64, i64)> {
+    fn fingerprint(&self) -> Vec<ConfFile> {
         use std::os::unix::fs::MetadataExt;
         let sites = std::fs::read_dir(&self.cfg.sites_dir).into_iter().flatten().flatten().map(|e| e.path());
         let mut key: Vec<_> = settings::conf_files(&self.cfg.conf_dir, &self.cfg.caddyfile)
@@ -141,18 +161,13 @@ impl App {
 
     /// Site files and the form's snippet roles
     pub fn sites_value(&self) -> std::io::Result<Value> {
-        let list = self.site_list()?;
-        Ok(json!({ "sites": list, "roles": self.snippets() }))
+        let (sn, list) = self.conf_now()?;
+        Ok(json!({ "sites": list, "roles": sn }))
     }
 
     /// Targets of the enabled sites
     pub fn upstreams(&self) -> Vec<String> {
-        self.site_list()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|s| s.enabled)
-            .flat_map(|s| s.features.upstreams)
-            .collect()
+        upstreams_of(&self.site_list().unwrap_or_default())
     }
 
     pub fn site_file(&self, name: &str, enabled: bool) -> PathBuf {
@@ -229,7 +244,7 @@ impl App {
 
     pub fn save_settings(&self, saved: settings::Saved) -> Result<(), ApiError> {
         settings::check(&saved).map_err(bad)?;
-        let json = serde_json::to_string_pretty(&saved).unwrap() + "\n";
+        let json = serde_json::to_string_pretty(&saved).map_err(|e| internal("Réglages illisibles", e))? + "\n";
         write_text(&self.cfg.conf_dir.join(settings::FILE), &json, &self.cfg.sites_dir)
             .map_err(|e| internal("Réglages non enregistrés", e))?;
         *self.settings.writing() = saved;
@@ -245,7 +260,7 @@ impl App {
             return self.save_settings(saved);
         }
         settings::check(&saved).map_err(bad)?;
-        let json = serde_json::to_string_pretty(&saved).unwrap() + "\n";
+        let json = serde_json::to_string_pretty(&saved).map_err(|e| internal("Réglages illisibles", e))? + "\n";
         ops.push(caddy::Op::Write(self.cfg.conf_dir.join(settings::FILE), json));
         self.caddy.apply(ops).await?;
         *self.settings.writing() = saved;
@@ -288,6 +303,11 @@ impl IntoResponse for ApiError {
 
 pub fn bad(msg: impl Into<String>) -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, msg.into(), String::new())
+}
+
+/// Targets of the enabled sites of a list
+pub fn upstreams_of(list: &[sites::SiteInfo]) -> Vec<String> {
+    list.iter().filter(|s| s.enabled).flat_map(|s| s.features.upstreams.iter().cloned()).collect()
 }
 
 pub fn internal(msg: &str, e: impl std::fmt::Display) -> ApiError {

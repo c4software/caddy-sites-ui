@@ -116,7 +116,7 @@ pub fn discover(conf_dir: &Path, caddyfile: &Path) -> Vec<SnippetInfo> {
             let args = (0..10).take_while(|i| text_body.contains(&format!("{{args[{i}]}}"))).count();
             out.push(SnippetInfo {
                 name: name.to_string(),
-                file: path.file_name().unwrap().to_string_lossy().to_string(),
+                file: path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default(),
                 args,
                 body: text_body,
                 ranges: access_ranges(body),

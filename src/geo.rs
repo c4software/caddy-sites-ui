@@ -78,7 +78,9 @@ impl Geo {
 
     fn download(&self) -> anyhow::Result<()> {
         let path = self.path().ok_or_else(|| anyhow::anyhow!("geolocation off"))?;
-        std::fs::create_dir_all(path.parent().unwrap())?;
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir)?;
+        }
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_secs();
         // This month's file appears in the first days of the month: fall back
         // to the previous one
@@ -114,7 +116,7 @@ impl Geo {
                 }
             }
         }
-        Err(anyhow::anyhow!("download failed: {}", last_err.unwrap()))
+        Err(anyhow::anyhow!("download failed: {}", last_err.map_or_else(|| "no file".to_string(), |e| e.to_string())))
     }
 
     /// Downloads the database when missing or older than a month, then every 12 h

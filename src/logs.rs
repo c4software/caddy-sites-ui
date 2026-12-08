@@ -427,19 +427,27 @@ impl Logs {
 
     /// Locates the addresses seen before the database was available
     fn locate_missing(&self) {
+        // Looked up without the lock: the pages reading the statistics are not kept waiting
+        let missing: Vec<String> = self.agg.locked().ips.values().filter(|s| s.kind == "public" && s.lat.is_none()).map(|s| s.ip.clone()).collect();
+        let found: Vec<(String, crate::geo::Place)> = missing
+            .into_iter()
+            .filter_map(|key| {
+                let place = self.geo.lookup(key.parse::<IpAddr>().ok()?)?;
+                Some((key, place))
+            })
+            .collect();
         let mut agg = self.agg.locked();
         let mut n = 0;
         // Addresses that get a country now: their requests were counted under "?"
         let mut newly: HashMap<String, String> = HashMap::new();
-        for s in agg.ips.values_mut().filter(|s| s.kind == "public" && s.lat.is_none()) {
-            let Ok(ip) = s.ip.parse::<IpAddr>() else { continue };
-            if let Some(p) = self.geo.lookup(ip) {
-                if s.cc.is_empty() && !p.cc.is_empty() {
-                    newly.insert(s.ip.clone(), p.cc.clone());
-                }
-                (s.cc, s.country, s.city, s.lat, s.lon) = (p.cc, p.country, p.city, p.lat, p.lon);
-                n += 1;
+        for (key, p) in found {
+            // Gone or located meanwhile
+            let Some(s) = agg.ips.get_mut(&key).filter(|s| s.lat.is_none()) else { continue };
+            if s.cc.is_empty() && !p.cc.is_empty() {
+                newly.insert(key, p.cc.clone());
             }
+            (s.cc, s.country, s.city, s.lat, s.lon) = (p.cc, p.country, p.city, p.lat, p.lon);
+            n += 1;
         }
         // Requests take the place found for their address
         let agg = &mut *agg;
@@ -473,13 +481,12 @@ impl Logs {
     }
 
     /// Reads what the open file holds past `pos`, in bounded chunks
-    fn drain(&self, f: &mut File, pos: &mut u64, partial: &mut Vec<u8>, live: bool) {
+    fn drain(&self, f: &mut File, pos: &mut u64, partial: &mut Vec<u8>, chunk: &mut [u8], live: bool) {
         if f.seek(SeekFrom::Start(*pos)).is_err() {
             return;
         }
-        let mut chunk = vec![0u8; 1 << 20];
         loop {
-            let n = match f.read(&mut chunk) {
+            let n = match f.read(chunk) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => n,
             };
@@ -618,7 +625,26 @@ impl Logs {
         let mut ino = 0;
         let mut pos = 0u64;
         let mut partial: Vec<u8> = Vec::new();
+        let mut chunk = vec![0u8; 256 << 10];
         let mut first = true;
+        // Woken when the log directory changes; read again every few seconds anyway
+        // (rotation by another container, a file system without notifications)
+        // One pending wake-up is enough: the read that follows takes all that was written
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let watcher = notify::recommended_watcher(move |_| {
+            let _ = tx.try_send(());
+        })
+        .and_then(|mut w| {
+            use notify::Watcher;
+            w.watch(&self.cfg.log_dir, notify::RecursiveMode::NonRecursive).map(|()| w)
+        });
+        let wait = match &watcher {
+            Ok(_) => Duration::from_secs(5),
+            Err(e) => {
+                eprintln!("logs: no change notifications ({e}), read every second");
+                Duration::from_secs(1)
+            }
+        };
         let mut last_prune = std::time::Instant::now();
         let mut geo_ready = self.geo.ready();
         loop {
@@ -635,7 +661,7 @@ impl Logs {
                 }
             }
             if let Some(f) = file.as_mut() {
-                self.drain(f, &mut pos, &mut partial, !first);
+                self.drain(f, &mut pos, &mut partial, &mut chunk, !first);
                 if first {
                     first = false;
                     self.loading.store(false, Ordering::Relaxed);
@@ -651,9 +677,13 @@ impl Logs {
                 if rotated {
                     // Lines written to the old file just before the rotation
                     if let Some(f) = file.as_mut() {
-                        self.drain(f, &mut pos, &mut partial, true);
+                        self.drain(f, &mut pos, &mut partial, &mut chunk, true);
                     }
                     file = None;
+                    // The new file is opened at once if it is there
+                    if path.exists() {
+                        continue;
+                    }
                 }
             } else if first {
                 first = false;
@@ -663,7 +693,16 @@ impl Logs {
                 self.prune();
                 last_prune = std::time::Instant::now();
             }
-            std::thread::sleep(Duration::from_millis(250));
+            // Several changes at once make one read. Without notifications
+            // (none set up, or their thread ended): a plain wait
+            match rx.recv_timeout(wait) {
+                Ok(()) => {
+                    std::thread::sleep(Duration::from_millis(100));
+                    while rx.try_recv().is_ok() {}
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => std::thread::sleep(Duration::from_secs(1)),
+            }
         }
     }
 }

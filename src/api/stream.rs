@@ -45,6 +45,10 @@ pub async fn events(State(app): Shared) -> Sse<impl Stream<Item = Result<Event, 
         .filter_map(|m| m.ok().map(|json| Some(Event::default().data(json.as_str()))));
     let named = BroadcastStream::new(app.ui.subscribe())
         .map(|m| m.ok().map(|(name, json)| Event::default().event(name).data(json.as_str())));
+    // The checks stop while nobody looks: a page opening starts them again
+    if app.cfg.health_interval.is_some_and(|every| app.health.age() > every.saturating_mul(2)) {
+        app.health.now.notify_one();
+    }
     let hello = json!({
         "info": info_value(&app),
         "recent": recent_events(&app, &[]),
@@ -54,7 +58,12 @@ pub async fn events(State(app): Shared) -> Sse<impl Stream<Item = Result<Event, 
     });
     let first = tokio_stream::once(Ok(Event::default().event("hello").data(hello.to_string())));
     let live = requests.merge(named).take_while(|e| e.is_some()).filter_map(|e| e.map(Ok));
-    Sse::new(first.chain(live)).keep_alive(KeepAlive::default())
+    // Ends when the server stops, so that it does not wait for the open pages
+    let mut closing = app.closing.subscribe();
+    let stop = async move {
+        let _ = closing.wait_for(|c| *c).await;
+    };
+    Sse::new(futures_util::StreamExt::take_until(first.chain(live), stop)).keep_alive(KeepAlive::default())
 }
 
 /// Every minute: statistics while a page is open, and the site list when
@@ -94,6 +103,8 @@ pub fn spawn_blocks(app: Arc<App>) {
 
 /// Every HEALTH_INTERVAL seconds (30): checks the targets of the enabled
 /// sites, and sends their state to the pages when one changed. Off with 0.
+/// Only while a page is open or a monitoring tool reads /api/status, and
+/// after a change of the sites.
 pub fn spawn_health(app: Arc<App>) {
     let Some(every) = app.cfg.health_interval else {
         eprintln!("health: off (HEALTH_INTERVAL=0)");
@@ -104,7 +115,11 @@ pub fn spawn_health(app: Arc<App>) {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
-                _ = tick.tick() => {}
+                _ = tick.tick() => {
+                    if !app.health.wanted(app.ui.receiver_count()) {
+                        continue;
+                    }
+                }
                 _ = app.health.now.notified() => tick.reset(),
             }
             if app.health.run(app.upstreams()).await {

@@ -69,7 +69,7 @@ impl History {
     /// Key of a configuration file: its path in the configuration directory, without `.off`
     pub fn key(&self, path: &Path) -> Option<String> {
         let rel = path.strip_prefix(&self.conf_dir).ok()?.to_str()?;
-        let key = rel.strip_suffix(crate::sites::DISABLED_EXT).map(|r| format!("{r}{}", crate::sites::ENABLED_EXT)).unwrap_or(rel.to_string());
+        let key = rel.strip_suffix(crate::sites::DISABLED_EXT).map_or_else(|| rel.to_string(), |r| format!("{r}{}", crate::sites::ENABLED_EXT));
         self.valid(&key).then_some(key)
     }
 
@@ -80,10 +80,22 @@ impl History {
 
     /// Versions of a file, oldest first
     pub fn list(&self, key: &str) -> Vec<Version> {
+        self.load(key).unwrap_or_else(|e| {
+            eprintln!("history: {key}: {e}");
+            Vec::new()
+        })
+    }
+
+    /// Versions of a file; none yet is not an error, an unreadable store is
+    fn load(&self, key: &str) -> std::io::Result<Vec<Version>> {
         if !self.valid(key) {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        std::fs::read_to_string(self.store(key)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        match std::fs::read_to_string(self.store(key)) {
+            Ok(t) => serde_json::from_str(&t).map_err(std::io::Error::other),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(e),
+        }
     }
 
     pub fn get(&self, key: &str, id: u64) -> Option<Version> {
@@ -121,9 +133,22 @@ impl History {
 
     /// Records a change applied to a file: content before (none: no file) and after (none: deleted)
     pub fn record_key(&self, key: &str, before: Option<State>, after: Option<State>) -> std::io::Result<()> {
-        let key = key.to_string();
+        if !self.valid(key) {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "fichier sans historique"));
+        }
         let _guard = self.lock.locked();
-        let mut list = self.list(&key);
+        // A store that cannot be read is never written over: kept aside, the history starts again
+        let mut list = match self.load(key) {
+            Ok(list) => list,
+            Err(e) if e.kind() == std::io::ErrorKind::Other || e.kind() == std::io::ErrorKind::InvalidData => {
+                let store = self.store(key);
+                let aside = store.with_extension(format!("json.bad-{}", now_ms()));
+                eprintln!("history: {key}: {e}, kept as {}", aside.display());
+                std::fs::rename(&store, &aside)?;
+                Vec::new()
+            }
+            Err(e) => return Err(e),
+        };
         let mut id = now_ms();
         let mut push = |list: &mut Vec<Version>, content: Option<String>, off: bool, source: &str| {
             if let Some(last) = list.last() {
@@ -132,11 +157,11 @@ impl History {
             list.push(Version { id, content, source: source.into(), off });
         };
         // First change, or changed by hand since: keep the state found
-        let known = list.last().map(|v| v.content.clone());
         if let Some(b) = &before {
-            let content = Some(b.content.to_string());
-            if known.as_ref() != Some(&content) {
-                push(&mut list, content, b.off, if known.is_none() { "initial" } else { "external" });
+            let known = list.last().map(|v| v.content.as_deref());
+            if known != Some(Some(b.content)) {
+                let source = if known.is_none() { "initial" } else { "external" };
+                push(&mut list, Some(b.content.to_string()), b.off, source);
             }
         }
         let off = after.as_ref().map(|a| a.off).unwrap_or_else(|| before.as_ref().is_some_and(|b| b.off));
@@ -151,7 +176,7 @@ impl History {
         }
         std::fs::create_dir_all(&self.dir)?;
         let json = serde_json::to_string(&list).map_err(std::io::Error::other)?;
-        crate::caddy::write_owned(&self.store(&key), json.as_bytes(), &self.owner_of)
+        crate::caddy::write_owned(&self.store(key), json.as_bytes(), &self.owner_of)
     }
 
     /// Files with a history, most recently changed first: (key, last version id, versions)
@@ -218,6 +243,23 @@ mod tests {
                 let _ = std::fs::remove_dir_all(&self.0);
             }
         }
+    }
+
+    #[test]
+    fn unreadable_store_is_kept() {
+        let (_d, h) = setup();
+        let key = "sites/app.caddy";
+        h.record_key(key, None, Some(State { content: "a", off: false })).unwrap();
+        std::fs::write(h.store(key), "{ broken").unwrap();
+        // Listed as empty, never written over: kept aside, the history starts again
+        assert!(h.list(key).is_empty());
+        h.record_key(key, Some(State { content: "a", off: false }), Some(State { content: "b", off: false })).unwrap();
+        let aside: Vec<_> = std::fs::read_dir(&h.dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains(".bad-")).collect();
+        assert_eq!(aside.len(), 1);
+        assert_eq!(std::fs::read_to_string(aside[0].path()).unwrap(), "{ broken");
+        assert_eq!(h.list(key).len(), 2);
+        // Keys that have no history are refused
+        assert!(h.record_key("../x", None, Some(State { content: "a", off: false })).is_err());
     }
 
     #[test]

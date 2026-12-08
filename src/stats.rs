@@ -149,8 +149,18 @@ impl Detail {
                 self.totals.remove(&min);
             }
         }
-        *self.totals.entry(host.to_string()).or_default() += 1;
-        let h = self.hosts.entry(host.to_string()).or_default().entry((r.ts / 3600.0) as i64 * 3600).or_default();
+        // The host's name is copied only the first time it is seen
+        match self.totals.get_mut(host) {
+            Some(n) => *n += 1,
+            None => {
+                self.totals.insert(host.to_string(), 1);
+            }
+        }
+        if !self.hosts.contains_key(host) {
+            self.hosts.insert(host.to_string(), Default::default());
+        }
+        let Some(hours) = self.hosts.get_mut(host) else { return };
+        let h = hours.entry((r.ts / 3600.0) as i64 * 3600).or_default();
         h.total += 1;
         h.bytes += r.bytes;
         h.classes[class_index(r.status)] += 1;

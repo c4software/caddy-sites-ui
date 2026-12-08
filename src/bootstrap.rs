@@ -15,6 +15,8 @@ pub fn init_conf(cfg: &Config) -> anyhow::Result<()> {
     }
     // Values written as they are in the first Caddyfile: one plain token each
     for (var, v) in [("CADDY_ADMIN", &cfg.admin), ("ACME_EMAIL", &cfg.acme_email), ("CADDY_LOG_PATH", &cfg.caddy_log_path), ("SITES_SUBDIR", &cfg.sites_subdir)] {
+        // Only the e-mail may be left out
+        anyhow::ensure!(var == "ACME_EMAIL" || !v.is_empty(), "{var} : valeur vide");
         anyhow::ensure!(plain_token(v), "{var} : une seule valeur sans espace, guillemet, accolade ni # attendue ({v:?})");
     }
     std::fs::create_dir_all(&cfg.sites_dir)?;
@@ -33,7 +35,7 @@ pub fn init_conf(cfg: &Config) -> anyhow::Result<()> {
             description: "Cette interface (réseau local seulement)".into(),
             upstream: cfg.ui_upstream.clone(),
             hsts: false,
-            access: b.saved.roles.access[0].snippet.clone(),
+            access: b.saved.roles.access.first().map(|a| a.snippet.clone()).unwrap_or_default(),
             streaming: true,
             ..Default::default()
         };

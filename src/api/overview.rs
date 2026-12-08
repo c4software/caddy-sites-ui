@@ -69,7 +69,7 @@ pub async fn get(State(app): Shared, Query(p): Query<Period>) -> ApiResult {
     }
     let checked = health.len();
 
-    let certs = super::certs::certs_view(&app).ok();
+    let certs = Some(super::certs::certs_view(&app, &list));
     let mut cert_states: HashMap<&str, u64> = HashMap::new();
     let mut soonest: Option<&super::certs::CertUse> = None;
     for c in certs.iter().flat_map(|v| &v.certs).filter(|c| !c.used.is_empty()) {

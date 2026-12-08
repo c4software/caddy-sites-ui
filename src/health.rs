@@ -7,6 +7,7 @@
 use crate::sync::Locked;
 use serde::Serialize;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -15,6 +16,8 @@ const TIMEOUT: Duration = Duration::from_secs(3);
 const TARGET_TIMEOUT: Duration = Duration::from_secs(6);
 /// Addresses of a name tried
 const MAX_ADDRS: usize = 4;
+/// How long the checks go on after a monitoring tool asked (seconds)
+const WATCHED: u64 = 15 * 60;
 /// Targets checked at the same time
 const PARALLEL: usize = 16;
 
@@ -36,9 +39,14 @@ pub struct Health {
 
 #[derive(Default)]
 pub struct Checks {
-    pub state: Mutex<HashMap<String, Health>>,
+    state: Mutex<HashMap<String, Health>>,
     /// Check again now (after a change of the sites)
     pub now: tokio::sync::Notify,
+    /// When the last check ended, and when a monitoring tool last asked (seconds)
+    checked: AtomicU64,
+    asked: AtomicU64,
+    /// One check at a time: two would write the state out of order
+    running: tokio::sync::Mutex<()>,
 }
 
 /// Address to connect to: (host, port), or none when it cannot be checked from here
@@ -108,6 +116,12 @@ async fn probe_addrs(host: &str, port: u16, local: bool) -> Result<(), String> {
 impl Checks {
     /// Checks the targets given, forgets the others; true when a state changed
     pub async fn run(&self, upstreams: Vec<String>) -> bool {
+        let _one = self.running.lock().await;
+        self.run_held(upstreams).await
+    }
+
+    /// `run`, the `running` lock held by the caller
+    async fn run_held(&self, upstreams: Vec<String>) -> bool {
         let targets = upstreams.into_iter().filter_map(|u| address(&u).map(|a| (u, a))).collect();
         self.check(targets, false).await
     }
@@ -140,7 +154,36 @@ impl Checks {
         }
         let changed = next.len() != before.len() || next.iter().any(|(k, v)| before.get(k) != Some(&v.ok));
         *state = next;
+        self.checked.store(t, Ordering::Relaxed);
         changed
+    }
+
+    /// Checks when the state is older than `max_age` seconds (a check
+    /// running meanwhile is waited for, and counts); true when a state changed
+    pub async fn refresh(&self, max_age: u64, upstreams: impl FnOnce() -> Vec<String>) -> bool {
+        if self.age() <= max_age {
+            return false;
+        }
+        let _one = self.running.lock().await;
+        if self.age() <= max_age {
+            return false;
+        }
+        self.run_held(upstreams()).await
+    }
+
+    /// Seconds since the last check (all of them when there was none)
+    pub fn age(&self) -> u64 {
+        (crate::app::now() as u64).saturating_sub(self.checked.load(Ordering::Relaxed))
+    }
+
+    /// A monitoring tool asked for the state: the checks go on for a while
+    pub fn asked(&self) {
+        self.asked.store(crate::app::now() as u64, Ordering::Relaxed);
+    }
+
+    /// Checks are needed while a page is open, or a monitoring tool asked lately
+    pub fn wanted(&self, pages: usize) -> bool {
+        pages > 0 || (crate::app::now() as u64).saturating_sub(self.asked.load(Ordering::Relaxed)) < WATCHED
     }
 
     pub fn snapshot(&self) -> HashMap<String, Health> {

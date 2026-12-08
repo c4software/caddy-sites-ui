@@ -46,9 +46,17 @@ impl Search {
             return false;
         }
         let q = self.q.as_str();
-        q.is_empty()
-            || [&ev.host, &ev.path, &ev.ip, &ev.country, &ev.city, &ev.cc, &ev.method, &ev.ua].iter().any(|v| v.to_lowercase().contains(q))
-            || ev.status.to_string().contains(q)
+        if q.is_empty() {
+            return true;
+        }
+        let fields = [&ev.host, &ev.path, &ev.ip, &ev.country, &ev.city, &ev.cc, &ev.method, &ev.ua];
+        // ASCII text (nearly always): compared in place, nothing copied
+        let found = if q.is_ascii() {
+            fields.iter().any(|v| contains_ci(v.as_bytes(), q.as_bytes()))
+        } else {
+            fields.iter().any(|v| v.to_lowercase().contains(q))
+        };
+        found || (q.bytes().all(|b| b.is_ascii_digit()) && ev.status.to_string().contains(q))
     }
 }
 
@@ -104,6 +112,10 @@ mod tests {
         assert!(!s.matches(&ev(1.0, 404, "/", "public")));
         let s = Search { q: "paris".into(), ..Default::default() };
         assert!(s.matches(&ev(1.0, 200, "/", "public")));
+        let s = Search { q: "404".into(), ..Default::default() };
+        assert!(s.matches(&ev(1.0, 404, "/", "public")) && !s.matches(&ev(1.0, 200, "/", "public")));
+        let s = Search { q: "/été".into(), ..Default::default() };
+        assert!(s.matches(&ev(1.0, 200, "/ÉTÉ", "public")));
         let s = Search { cls: "blocked".into(), nolocal: true, ..Default::default() };
         assert!(s.matches(&ev(1.0, 403, "/", "public")));
         assert!(!s.matches(&ev(1.0, 403, "/", "local")));

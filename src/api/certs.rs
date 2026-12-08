@@ -34,11 +34,11 @@ pub struct CertsView {
     pub missing: Vec<Served>,
 }
 
-/// Certificates with the sites they serve, and the hosts without one
-pub fn certs_view(app: &App) -> std::io::Result<CertsView> {
+/// Certificates with the hosts of the sites given that they serve, and the hosts without one
+pub fn certs_view(app: &App, list: &[crate::sites::SiteInfo]) -> CertsView {
     let found = certs::scan(&app.cfg.caddy_data_dir);
-    let all = found.clone().unwrap_or_default();
-    let list = app.site_list()?;
+    let readable = found.is_some();
+    let all = found.unwrap_or_default();
     // Per certificate (index in `all`): the hosts it serves
     let mut serves: Vec<Vec<Served>> = (0..all.len()).map(|_| Vec::new()).collect();
     let mut missing = Vec::new();
@@ -47,18 +47,16 @@ pub fn certs_view(app: &App) -> std::io::Result<CertsView> {
         for host in s.hosts.iter().filter_map(|h| certs::tls_host(h)) {
             let served = Served { site: s.name.clone(), host: host.clone() };
             match certs::for_host(&all, &host, now) {
-                Some(c) => {
-                    let i = all.iter().position(|x| std::ptr::eq(x, c)).unwrap_or(0);
-                    serves[i].push(served);
-                }
+                Some(i) => serves[i].push(served),
                 None => missing.push(served),
             }
         }
     }
     let certs = all.into_iter().zip(serves).map(|(cert, used)| CertUse { state: certs::state(&cert, now), cert, used }).collect();
-    Ok(CertsView { readable: found.is_some(), dir: app.cfg.caddy_data_dir.clone(), certs, missing })
+    CertsView { readable, dir: app.cfg.caddy_data_dir.clone(), certs, missing }
 }
 
 pub async fn list(State(app): Shared) -> ApiResult {
-    certs_view(&app).map(|v| Json(json!(v))).map_err(|e| internal("Lecture des certificats impossible", e))
+    let list = app.site_list().map_err(|e| internal("Lecture des sites impossible", e))?;
+    Ok(Json(json!(certs_view(&app, &list))))
 }

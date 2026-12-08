@@ -16,7 +16,14 @@ pub async fn get(State(app): Shared) -> ApiResult {
     let t = now() as i64;
     let list = app.site_list().map_err(|e| internal("sites illisibles", e))?;
 
-    // Targets that do not answer, with the enabled sites using them
+    // Targets that do not answer, with the enabled sites using them. Checked
+    // now when nobody asked for a while (the checks had stopped)
+    app.health.asked();
+    if let Some(every) = app.cfg.health_interval {
+        if app.health.refresh(every.saturating_mul(2), || crate::app::upstreams_of(&list)).await {
+            app.push("health", &json!(app.health.snapshot()));
+        }
+    }
     let health = app.health.snapshot();
     let mut by_target: HashMap<&str, Vec<String>> = HashMap::new();
     for site in list.iter().filter(|x| x.enabled) {
@@ -61,7 +68,7 @@ pub async fn get(State(app): Shared) -> ApiResult {
     errors.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
     // Certificates in use that expire soon or have expired
-    let certs_all = super::certs::certs_view(&app).map_err(|e| internal("certificats illisibles", e))?;
+    let certs_all = super::certs::certs_view(&app, &list);
     let certs: Vec<Value> = certs_all
         .certs
         .iter()

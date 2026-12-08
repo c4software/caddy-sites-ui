@@ -54,13 +54,18 @@ async fn main() -> anyhow::Result<()> {
     let router = api::router(app.clone()).fallback(web::serve).with_state(app.clone());
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
     eprintln!("caddy-sites-ui listening on {}", cfg.listen);
-    tokio::spawn(stopped(app));
-    axum::serve(listener, router).await?;
+    axum::serve(listener, router).with_graceful_shutdown(stopped(app.clone())).await?;
+    // A change whose page went away, or an expiry of blocks, runs outside
+    // any request: it ends before the process does
+    let _edit = app.edit.lock().await;
+    app.caddy.settled().await;
+    eprintln!("stopped");
     Ok(())
 }
 
-/// Stop asked (SIGTERM from `docker stop`, or Ctrl-C): waits for the change
-/// running, if any, so that its files are never left half applied
+/// Stop asked (SIGTERM from `docker stop`, or Ctrl-C): no new connection,
+/// the live streams end, and the requests running finish, a change among
+/// them, so that its files are never left half applied
 async fn stopped(app: Arc<app::App>) {
     let term = async {
         match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
@@ -74,9 +79,12 @@ async fn stopped(app: Arc<app::App>) {
         _ = tokio::signal::ctrl_c() => {}
         _ = term => {}
     }
-    eprintln!("stopping: waiting for the change running, if any");
-    let _edit = app.edit.lock().await;
-    app.caddy.settled().await;
-    // The live streams never end by themselves: no reason to wait for them
-    std::process::exit(0);
+    eprintln!("stopping: waiting for the requests running");
+    app.closing.send_replace(true);
+    // A request that never ends (a client that stops reading) does not hold the stop up
+    tokio::spawn(async {
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        eprintln!("stopped: requests still running after 60 s");
+        std::process::exit(0);
+    });
 }

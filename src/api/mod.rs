@@ -26,6 +26,10 @@ use std::time::Duration;
 /// Requests sharing the application state
 pub(super) type Shared = State<Arc<App>>;
 
+/// Reads of the traffic only, from memory and the log files (the live
+/// stream is not one: its first message holds the sites)
+const TRAFFIC: [&str; 3] = ["/api/ips", "/api/recent", "/api/search"];
+
 /// Largest request body (a site file, a snippet)
 const MAX_BODY: usize = 1 << 20;
 
@@ -46,9 +50,12 @@ async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Respons
         return refuse(StatusCode::FORBIDDEN, "Requête venant d'un autre site");
     }
     if req.method() == Method::GET || req.method() == Method::HEAD {
-        // Reads wait for a change being checked by Caddy: its files are not
-        // final until validate and reload have said so
-        app.caddy.settled().await;
+        // Reads of the configuration wait for a change being checked by Caddy:
+        // its files are not final until validate and reload have said so.
+        // Those of the traffic never wait
+        if !TRAFFIC.contains(&req.uri().path()) {
+            app.caddy.settled().await;
+        }
         return next.run(req).await;
     }
     if req.headers().get("x-requested-by").map(|v| v != "caddy-sites-ui").unwrap_or(true) {

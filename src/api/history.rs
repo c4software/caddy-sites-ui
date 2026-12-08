@@ -64,9 +64,10 @@ pub async fn restore(State(app): Shared, Json(q): Json<VersionQuery>) -> ApiResu
         // Same path as now (a disabled site stays disabled)
         (Some(text), Some((path, _))) => Op::Write(path, text),
         (Some(text), None) => {
-            let mut paths = h.paths(&q.file);
+            let mut paths = h.paths(&q.file).into_iter();
             // A deleted site comes back as it was in that version: disabled if it was
-            let path = if v.off && paths.len() > 1 { paths.remove(1) } else { paths.remove(0) };
+            let main = paths.next().ok_or_else(|| bad("Fichier sans historique"))?;
+            let path = if v.off { paths.next().unwrap_or(main) } else { main };
             Op::Write(path, text)
         }
         (None, Some((path, _))) => Op::Delete(path),
