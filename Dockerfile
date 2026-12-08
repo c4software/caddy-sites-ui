@@ -24,6 +24,10 @@ FROM rust:1-alpine AS build
 RUN apk add --no-cache musl-dev
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
+# Dependencies alone first: this layer is cached until Cargo.lock changes
+RUN mkdir src && echo 'fn main() {}' > src/main.rs \
+    && cargo build --release --locked \
+    && rm -rf src target/release/deps/caddy_sites_ui* target/release/caddy-sites-ui*
 COPY src src
 COPY --from=css /src/static static
 RUN cargo build --release --locked

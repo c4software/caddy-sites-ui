@@ -30,7 +30,7 @@ similar = "3"
 x509-parser = "0.18"
 
 [profile.release]
-lto = true
+# Thin LTO, parallel codegen: the image builds in about a minute instead of four
+lto = "thin"
 strip = true
-codegen-units = 1
 
