@@ -2,14 +2,14 @@
 //! requests, per-host counters
 
 use crate::agent::app::App;
-use crate::logs;
+use crate::infra::logs;
 use crate::util::sync::Locked;
 use crate::util::time::now;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
 /// Hosts of a site, as requests name them, each once
-pub fn hosts_of(site: &crate::sites::SiteInfo) -> Vec<String> {
+pub fn hosts_of(site: &crate::domain::sites::SiteInfo) -> Vec<String> {
     let mut hosts: Vec<String> = site.hosts.iter().map(|h| crate::util::net::address_host(h)).collect();
     hosts.sort();
     hosts.dedup();

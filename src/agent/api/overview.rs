@@ -5,7 +5,7 @@ use crate::util::sync::Locked;
 use crate::agent::service::traffic::hosts_of;
 use super::Shared;
 use crate::http::error::{internal, ApiResult};
-use crate::sites;
+use crate::domain::sites;
 use axum::extract::{Query, State};
 use axum::Json;
 use serde::Deserialize;

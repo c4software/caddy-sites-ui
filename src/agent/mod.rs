@@ -67,7 +67,7 @@ pub async fn run(cfg: Arc<Config>) -> anyhow::Result<()> {
     anyhow::ensure!(matches!(ro.as_str(), "" | "on" | "off" | "true" | "false" | "1" | "0" | "yes" | "no"), "AGENT_READONLY : on ou off attendu");
     // Only watched: nothing written, not even the first Caddyfile
     if !cfg.agent_read_only {
-        crate::bootstrap::init_conf(&cfg)?;
+        crate::infra::bootstrap::init_conf(&cfg)?;
     }
     let app = Arc::new(App::open(cfg.clone()));
     {

@@ -31,7 +31,7 @@ pub struct CertsView {
 }
 
 /// Certificates with the hosts of the sites given that they serve, and the hosts without one
-pub fn certs_view(app: &App, list: &[crate::sites::SiteInfo]) -> CertsView {
+pub fn certs_view(app: &App, list: &[crate::domain::sites::SiteInfo]) -> CertsView {
     let found = certs::scan(&app.cfg.caddy_data_dir);
     let readable = found.is_some();
     let all = found.unwrap_or_default();

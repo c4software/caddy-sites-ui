@@ -4,7 +4,7 @@ use super::Shared;
 use crate::agent::app::App;
 use crate::http::error::{bad, internal, ok, ApiError, ApiResult};
 use crate::caddy::Op;
-use crate::sites;
+use crate::domain::sites;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
@@ -16,7 +16,7 @@ pub struct SiteBody {
     name: Option<String>,
     spec: Option<sites::SiteSpec>,
     raw: Option<String>,
-    #[serde(default = "crate::sites::yes")]
+    #[serde(default = "crate::domain::sites::yes")]
     enabled: bool,
 }
 

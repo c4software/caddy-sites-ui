@@ -1,0 +1,6 @@
+//! What the program knows of Caddy's configuration and traffic, without
+//! I/O of its own beyond reading the files it is given
+
+pub mod caddyfile;
+pub mod settings;
+pub mod sites;

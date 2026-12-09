@@ -16,20 +16,18 @@
 
 mod agent;
 mod blocks;
-mod bootstrap;
 mod caddy;
 mod central;
 mod certs;
 mod config;
 mod docker;
+mod domain;
 mod geo;
 mod health;
 mod history;
 mod http;
-mod logs;
+mod infra;
 mod search;
-mod settings;
-mod sites;
 mod stats;
 mod util;
 

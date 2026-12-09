@@ -1,12 +1,14 @@
 //! State shared by the HTTP handlers and the background workers.
 
 use crate::http::error::{bad, internal, ApiError};
+use crate::domain::caddyfile::{self, snippets, Bodies};
 use crate::util::sync::{Locked, ReadWrite};
 use crate::caddy::{self, Caddy};
 use crate::config::{Config, Snippets};
 use crate::geo::Geo;
-use crate::logs::Logs;
-use crate::{health, settings, sites};
+use crate::infra::logs::Logs;
+use crate::domain::{settings, sites};
+use crate::health;
 use axum::http::StatusCode;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -45,6 +47,7 @@ struct ConfCache {
     key: Vec<ConfFile>,
     generation: u64,
     snippets: Snippets,
+    bodies: Arc<Bodies>,
     sites: Option<Vec<sites::SiteInfo>>,
 }
 
@@ -91,33 +94,34 @@ impl App {
         }
     }
 
-    /// Snippet roles of the form, with the bodies of every snippet
+    /// Snippet roles of the form
     pub fn snippets(&self) -> Snippets {
-        self.snippets_gen().0
+        self.snippets_for(&self.fingerprint()).0
     }
 
-    /// The snippets, and the settings generation they were read with
-    fn snippets_gen(&self) -> (Snippets, u64) {
-        self.snippets_for(&self.fingerprint())
+    /// Body of every snippet, by name
+    pub fn bodies(&self) -> Arc<Bodies> {
+        self.snippets_for(&self.fingerprint()).1
     }
 
-    /// Snippets for the files as fingerprinted: from the cache, or read and
+    /// Snippet roles and bodies for the files as fingerprinted, and the
+    /// settings generation they were read with: from the cache, or read and
     /// parsed without holding it (other readers are not kept waiting)
-    fn snippets_for(&self, key: &[ConfFile]) -> (Snippets, u64) {
+    fn snippets_for(&self, key: &[ConfFile]) -> (Snippets, Arc<Bodies>, u64) {
         use std::sync::atomic::Ordering;
         let generation = self.conf_gen.load(Ordering::SeqCst);
         if let Some(c) = self.conf.locked().as_ref().filter(|c| c.key == key && c.generation == generation) {
-            return (c.snippets.clone(), generation);
+            return (c.snippets.clone(), c.bodies.clone(), generation);
         }
-        let mut sn: Snippets = self.settings.reading().clone().into();
-        sn.bodies = settings::bodies(&self.cfg.conf_dir, &self.cfg.caddyfile);
+        let sn: Snippets = self.settings.reading().clone().into();
+        let bodies = Arc::new(snippets::bodies(&self.cfg.conf_dir, &self.cfg.caddyfile));
         // Settings changed meanwhile: this parse is not kept
         let mut cache = self.conf.locked();
         if self.conf_gen.load(Ordering::SeqCst) == generation {
-            *cache = Some(ConfCache { key: key.to_vec(), generation, snippets: sn.clone(), sites: None });
+            *cache = Some(ConfCache { key: key.to_vec(), generation, snippets: sn.clone(), bodies: bodies.clone(), sites: None });
         }
         drop(cache);
-        (sn, generation)
+        (sn, bodies, generation)
     }
 
     /// The site files, described (parsed again only when a file changed)
@@ -128,12 +132,12 @@ impl App {
     /// Snippets and site files, from one look at the files
     fn conf_now(&self) -> std::io::Result<(Snippets, Vec<sites::SiteInfo>)> {
         let key = self.fingerprint();
-        let (sn, generation) = self.snippets_for(&key);
+        let (sn, bodies, generation) = self.snippets_for(&key);
         let same = |c: &&ConfCache| c.key == key && c.generation == generation;
         if let Some(list) = self.conf.locked().as_ref().filter(same).and_then(|c| c.sites.clone()) {
             return Ok((sn, list));
         }
-        let list = sites::list(&self.cfg.sites_dir, &sn)?;
+        let list = sites::list(&self.cfg.sites_dir, &sn, &bodies)?;
         self.logs.set_known(list.iter().flat_map(|s| s.hosts.iter().cloned()).collect());
         if let Some(c) = self.conf.locked().as_mut().filter(|c| c.key == key && c.generation == generation) {
             c.sites = Some(list.clone());
@@ -146,7 +150,7 @@ impl App {
     fn fingerprint(&self) -> Vec<ConfFile> {
         use std::os::unix::fs::MetadataExt;
         let sites = std::fs::read_dir(&self.cfg.sites_dir).into_iter().flatten().flatten().map(|e| e.path());
-        let mut key: Vec<_> = settings::conf_files(&self.cfg.conf_dir, &self.cfg.caddyfile)
+        let mut key: Vec<_> = snippets::conf_files(&self.cfg.conf_dir, &self.cfg.caddyfile)
             .into_iter()
             .chain(sites)
             .filter_map(|p| std::fs::metadata(&p).ok().map(|m| (p, m.len(), m.ino(), m.mtime(), m.mtime_nsec())))
@@ -184,15 +188,15 @@ impl App {
 
     /// Site files (and snippets, as "(name)") importing each snippet
     pub fn usage(&self) -> HashMap<String, Vec<String>> {
-        let sn = self.snippets();
+        let bodies = self.bodies();
         let mut used: HashMap<String, Vec<String>> = HashMap::new();
         for s in self.site_list().unwrap_or_default() {
-            for i in sites::imports(&s.raw) {
+            for i in caddyfile::imports(&s.raw) {
                 used.entry(i).or_default().push(s.name.clone());
             }
         }
-        for (name, body) in &sn.bodies {
-            for i in sites::imports_nodes(body) {
+        for (name, body) in bodies.iter() {
+            for i in caddyfile::imports_nodes(body) {
                 if i != *name {
                     used.entry(i).or_default().push(format!("({name})"));
                 }
@@ -203,14 +207,14 @@ impl App {
 
     /// Whether snippet `from` imports `to`, directly or through other snippets
     pub fn reaches(&self, from: &str, to: &str) -> bool {
-        let sn = self.snippets();
+        let bodies = self.bodies();
         let mut seen = std::collections::HashSet::new();
         let mut todo = vec![from.to_string()];
         while let Some(s) = todo.pop() {
             if !seen.insert(s.clone()) || seen.len() > 64 {
                 continue;
             }
-            for i in sn.bodies.get(&s).map(|b| sites::imports_nodes(b)).unwrap_or_default() {
+            for i in bodies.get(&s).map(|b| caddyfile::imports_nodes(b)).unwrap_or_default() {
                 if i == to {
                     return true;
                 }
@@ -222,11 +226,11 @@ impl App {
 
     /// File where new snippets go: the first one already holding snippets,
     /// other than the Caddyfile
-    pub fn snippets_file(&self, found: &[settings::SnippetInfo]) -> Option<String> {
+    pub fn snippets_file(&self, found: &[snippets::SnippetInfo]) -> Option<String> {
         let caddyfile = self.cfg.caddyfile.file_name()?.to_string_lossy().to_string();
         found.iter().map(|s| s.file.clone()).find(|f| *f != caddyfile).or_else(|| {
             // No snippet left: any other *.caddy next to the Caddyfile
-            settings::conf_files(&self.cfg.conf_dir, &self.cfg.caddyfile)
+            snippets::conf_files(&self.cfg.conf_dir, &self.cfg.caddyfile)
                 .into_iter()
                 .skip(1)
                 .find_map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
@@ -234,7 +238,7 @@ impl App {
     }
 
     /// Where a snippet is, or where a new one goes
-    pub fn snippet_path(&self, name: &str, found: &[settings::SnippetInfo]) -> Result<PathBuf, ApiError> {
+    pub fn snippet_path(&self, name: &str, found: &[snippets::SnippetInfo]) -> Result<PathBuf, ApiError> {
         if let Some(s) = found.iter().find(|s| s.name == name) {
             return Ok(self.cfg.conf_dir.join(&s.file));
         }

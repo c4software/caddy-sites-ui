@@ -3,10 +3,11 @@
 //! (see `crate::blocks`)
 
 use crate::agent::app::{read_conf, App};
+use crate::domain::caddyfile::snippets;
 use crate::blocks::{self, Block};
 use crate::caddy::Op;
 use crate::http::error::{bad, ApiError};
-use crate::settings;
+use crate::domain::settings;
 use crate::util::time::now_secs;
 use serde::Serialize;
 use serde_json::json;
@@ -19,11 +20,11 @@ fn base_snippets(r: &settings::Roles) -> Vec<String> {
 }
 
 /// Whether the block snippet is the one this page writes (or absent)
-fn ours(app: &App, name: &str, found: &[settings::SnippetInfo]) -> bool {
+fn ours(app: &App, name: &str, found: &[snippets::SnippetInfo]) -> bool {
     match found.iter().find(|s| s.name == name) {
         None => true,
         Some(s) => {
-            let body = settings::bodies(&app.cfg.conf_dir, &app.cfg.caddyfile).remove(name).unwrap_or_default();
+            let body = snippets::bodies(&app.cfg.conf_dir, &app.cfg.caddyfile).remove(name).unwrap_or_default();
             blocks::ranges_of(&body).is_some() && s.body.starts_with(&format!("({name})"))
         }
     }
@@ -55,7 +56,7 @@ pub struct BlockState {
 pub fn state(app: &App) -> BlockState {
     let saved = app.saved();
     let name = &saved.block_snippet;
-    let found = settings::discover(&app.cfg.conf_dir, &app.cfg.caddyfile);
+    let found = snippets::discover(&app.cfg.conf_dir, &app.cfg.caddyfile);
     let exists = found.iter().any(|s| s.name == *name);
     let managed = ours(app, name, &found);
     let usage = app.usage();
@@ -79,13 +80,13 @@ pub fn state(app: &App) -> BlockState {
 pub async fn write(app: &App, entries: Vec<Block>) -> Result<(), ApiError> {
     let mut saved = app.saved();
     let name = saved.block_snippet.clone();
-    let found = settings::discover(&app.cfg.conf_dir, &app.cfg.caddyfile);
+    let found = snippets::discover(&app.cfg.conf_dir, &app.cfg.caddyfile);
     if !ours(app, &name, &found) {
         return Err(foreign(&name));
     }
     let path = app.snippet_path(&name, &found)?;
     let ips: Vec<String> = entries.iter().map(|b| b.ip.clone()).collect();
-    let new = settings::replace_snippet(&read_conf(&path)?, &name, Some(blocks::render(&name, &ips).as_str())).map_err(bad)?;
+    let new = snippets::replace_snippet(&read_conf(&path)?, &name, Some(blocks::render(&name, &ips).as_str())).map_err(bad)?;
     saved.blocks = entries;
     app.apply_saved(vec![Op::Write(path, new)], saved).await?;
     app.push("blocks", &json!(state(app)));
@@ -106,7 +107,7 @@ pub async fn setup(app: &App) -> Result<(), ApiError> {
     if bases.is_empty() {
         return Err(bad("Aucun snippet de base choisi dans les réglages : le blocage n'aurait pas d'effet"));
     }
-    let found = settings::discover(&app.cfg.conf_dir, &app.cfg.caddyfile);
+    let found = snippets::discover(&app.cfg.conf_dir, &app.cfg.caddyfile);
     if !ours(app, &name, &found) {
         return Err(foreign(&name));
     }
@@ -135,8 +136,8 @@ pub async fn setup(app: &App) -> Result<(), ApiError> {
         }
         let s = found.iter().find(|s| s.name == *b).ok_or_else(|| bad(format!("Snippet de base introuvable : {b}")))?;
         let i = text_of(app.cfg.conf_dir.join(&s.file), &mut files)?;
-        let body = settings::snippet_text(&files[i].1, b).ok_or_else(|| bad(format!("Snippet de base illisible : {b}")))?;
-        files[i].1 = settings::replace_snippet(&files[i].1, b, Some(&blocks::with_import(&body, &name))).map_err(bad)?;
+        let body = snippets::snippet_text(&files[i].1, b).ok_or_else(|| bad(format!("Snippet de base illisible : {b}")))?;
+        files[i].1 = snippets::replace_snippet(&files[i].1, b, Some(&blocks::with_import(&body, &name))).map_err(bad)?;
     }
     let i = text_of(app.cfg.caddyfile.clone(), &mut files)?;
     files[i].1 = blocks::with_abort_first(&files[i].1).map_err(bad)?;

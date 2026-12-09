@@ -59,13 +59,13 @@ impl History {
 
     /// Keys of the files kept: the Caddyfile and `.caddy` files, as `valid_key` allows
     pub fn valid(&self, key: &str) -> bool {
-        valid_key(key) && (key == self.caddyfile || key.ends_with(crate::sites::ENABLED_EXT))
+        valid_key(key) && (key == self.caddyfile || key.ends_with(crate::domain::sites::ENABLED_EXT))
     }
 
     /// Key of a configuration file: its path in the configuration directory, without `.off`
     pub fn key(&self, path: &Path) -> Option<String> {
         let rel = path.strip_prefix(&self.conf_dir).ok()?.to_str()?;
-        let key = rel.strip_suffix(crate::sites::DISABLED_EXT).map_or_else(|| rel.to_string(), |r| format!("{r}{}", crate::sites::ENABLED_EXT));
+        let key = rel.strip_suffix(crate::domain::sites::DISABLED_EXT).map_or_else(|| rel.to_string(), |r| format!("{r}{}", crate::domain::sites::ENABLED_EXT));
         self.valid(&key).then_some(key)
     }
 
@@ -104,8 +104,8 @@ impl History {
             return Vec::new();
         }
         let main = self.conf_dir.join(key);
-        match key.strip_suffix(crate::sites::ENABLED_EXT) {
-            Some(stem) if key.contains('/') => vec![main, self.conf_dir.join(format!("{stem}{}", crate::sites::DISABLED_EXT))],
+        match key.strip_suffix(crate::domain::sites::ENABLED_EXT) {
+            Some(stem) if key.contains('/') => vec![main, self.conf_dir.join(format!("{stem}{}", crate::domain::sites::DISABLED_EXT))],
             _ => vec![main],
         }
     }
@@ -192,7 +192,7 @@ impl History {
 
 /// Whether a path is the disabled form of a site file
 pub fn is_off(path: &Path) -> bool {
-    path.to_string_lossy().ends_with(crate::sites::DISABLED_EXT)
+    path.to_string_lossy().ends_with(crate::domain::sites::DISABLED_EXT)
 }
 
 /// Keys are relative paths in the configuration directory: no `..`, no

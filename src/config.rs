@@ -26,9 +26,6 @@ pub struct Snippets {
     pub public: String,
     /// Access restrictions, at most one per site
     pub access: Vec<AccessProfile>,
-    /// Parsed snippet bodies, to show what an imported snippet does
-    #[serde(skip)]
-    pub bodies: std::collections::HashMap<String, Vec<crate::sites::Node>>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -326,7 +323,6 @@ impl Config {
                 sso: env("SNIPPET_SSO", ""),
                 public: env("SNIPPET_PUBLIC", ""),
                 access,
-                bodies: Default::default(),
             },
             auth,
             mcp,

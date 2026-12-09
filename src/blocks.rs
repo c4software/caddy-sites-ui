@@ -14,7 +14,7 @@
 //! When each address was blocked, why and until when is saved with the
 //! settings; an expired one is taken out of the snippet.
 
-use crate::sites::{parse, Node};
+use crate::domain::caddyfile::{parse, Node};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
