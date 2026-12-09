@@ -273,6 +273,8 @@ Mind what trusts what:
 - the server whose Caddy serves the page holds the admin's TLS: its agent is as trusted as the central;
 - an agent taken over reaches its own server only: the central gives it no token of the others, refuses an
   event it would send for another, and bounds what it may send.
+- but an AI agent reads every server its token opens: what one server answers comes back named and marked as
+  data, yet a token that writes is best given one server only.
 
 `SERVER_TOKEN_<NAME>` is the name in upper case, `-` as `_`. The central speaks plain HTTP to the agents,
 with the agent's token as a bearer and the user's name for the agents' change log: use a network that is

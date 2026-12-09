@@ -460,10 +460,12 @@ export const core = () => ({
   where,
   cls(ev) { return CLASSES[statusClass(ev.status)]; },
 
+  /** A host without the base domain (all servers: any server's) */
   shortHost(h) {
-    const base = this.info?.base_domain;
     h = String(h ?? '').replace(/^https?:\/\//, '');
-    return base && h.endsWith(`.${base}`) ? h.slice(0, -base.length - 1) : h;
+    const bases = this.allMode ? Object.values(this.infoBy).map((i) => i && i.base_domain) : [this.info?.base_domain];
+    const base = bases.filter((b) => b && h.endsWith(`.${b}`)).sort((a, b) => b.length - a.length)[0];
+    return base ? h.slice(0, -base.length - 1) : h;
   },
 
   /** Tab inserts a tab in code fields */

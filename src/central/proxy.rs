@@ -155,9 +155,15 @@ fn live(c: &Arc<Central>, user: Option<crate::auth::User>, body: Body) -> Body {
 
 /// An ordinary answer whose body stops coming: broken off (never a short
 /// answer that would look complete)
+/// Longest an ordinary answer may take to come in whole
+const ANSWER_ALL: Duration = Duration::from_secs(300);
+
 fn idle(body: Body) -> Body {
     let data = tokio_stream::StreamExt::timeout(body.into_data_stream(), STREAM_IDLE);
-    Body::from_stream(tokio_stream::StreamExt::map(data, |r| match r {
+    // And at most ANSWER_ALL in all: an agent that sends a little at a time does not hold it
+    let start = std::time::Instant::now();
+    Body::from_stream(tokio_stream::StreamExt::map(data, move |r| match r {
+        _ if start.elapsed() > ANSWER_ALL => Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "réponse trop longue")),
         Ok(Ok(b)) => Ok(b),
         Ok(Err(e)) => Err(std::io::Error::other(e.to_string())),
         Err(_) => Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "agent muet")),

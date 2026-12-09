@@ -119,6 +119,7 @@ async fn read(c: &Central, s: &Server, who: Option<&str>, tx: &mpsc::Sender<Item
     }
     let mut body = Body::new(res.into_body()).into_data_stream();
     let mut parser = Parser::default();
+    let mut said_hello = false;
     loop {
         // The page gone: the agent's stream is closed at once, not at its next event
         let next = tokio::select! {
@@ -133,11 +134,13 @@ async fn read(c: &Central, s: &Server, who: Option<&str>, tx: &mpsc::Sender<Item
         };
         for (event, data) in parser.push(&chunk)? {
             let event = if event.is_empty() { "req".to_string() } else { event };
-            if !accepted(&event, &data) {
+            // One hello per stream: the large one
+            if !accepted(&event, &data) || (event == "hello" && std::mem::replace(&mut said_hello, true)) {
+                eprintln!("central: event {} of {} dropped ({} bytes): not one the page takes", crate::app::loggable(&event), name, data.len());
                 continue;
             }
             let held = tokio::select! {
-                p = budget.clone().acquire_many_owned(data.len().clamp(1, BUDGET) as u32) => p.ok(),
+                p = budget.clone().acquire_many_owned((event.len() + data.len()).clamp(1, BUDGET) as u32) => p.ok(),
                 _ = tx.closed() => return Ok(()),
             };
             if tx.send((wrap(name, &event, &data), held)).await.is_err() {
@@ -147,12 +150,15 @@ async fn read(c: &Central, s: &Server, who: Option<&str>, tx: &mpsc::Sender<Item
     }
 }
 
-/// An agent's event passed on: a name the page knows (letters, digits, - and _:
-/// an event line cannot be split here), not `server` (the central's own), and
-/// one JSON value as data, so that an agent speaks for itself only
+/// An agent's event passed on: one of the names an agent sends (never `server`,
+/// the central's own), and one JSON value as data, so that an agent speaks for
+/// itself only
 fn accepted(event: &str, data: &str) -> bool {
-    (event == "hello" || data.len() <= MAX_OTHER) && event != "server" && event.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') && serde_json::from_str::<serde::de::IgnoredAny>(data).is_ok()
+    KNOWN.contains(&event) && (event == "hello" || data.len() <= MAX_OTHER) && serde_json::from_str::<serde::de::IgnoredAny>(data).is_ok()
 }
+
+/// The events an agent sends (`req`: a request, sent without a name)
+const KNOWN: [&str; 6] = ["hello", "req", "sites", "stats", "health", "blocks"];
 
 /// Server-Sent Events, read as they come in pieces
 #[derive(Default)]
@@ -171,7 +177,7 @@ impl Parser {
         for &b in chunk {
             if b != b'\n' {
                 self.line.push(b);
-                if self.line.len() + self.data.len() > MAX_EVENT {
+                if self.line.len() + self.data.len() + self.event.len() > MAX_EVENT {
                     return Err("événement trop grand".into());
                 }
                 continue;
@@ -212,7 +218,7 @@ mod tests {
         assert!(accepted("sites", r#"{"sites":[]}"#) && accepted("req", "{}"));
         assert!(!accepted("server", r#"{"online":false}"#));
         assert!(!accepted("sites", r#"null,"server":"a","d":{"sites":[]}"#));
-        assert!(!accepted("a\rb", "{}") && !accepted("sites", ""));
+        assert!(!accepted("a\rb", "{}") && !accepted("sites", "") && !accepted(&"a".repeat(1000), "{}"));
         let big = format!("[{}0]", "0,".repeat(MAX_OTHER / 2));
         assert!(accepted("hello", &big) && !accepted("req", &big));
     }
