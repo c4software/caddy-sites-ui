@@ -76,8 +76,11 @@ export const sites = () => ({
   async loadSites(quiet) {
     try {
       const d = await api('GET', '/api/sites');
-      this.stats = d.stats;
-      live.counts = new Map();
+      // The list only (the statistics come with the stream): kept when absent
+      if (d.stats) {
+        this.stats = d.stats;
+        live.counts = new Map();
+      }
       this.applySites(d);
     } catch (e) {
       if (!quiet) this.toast('Lecture des sites impossible', e);

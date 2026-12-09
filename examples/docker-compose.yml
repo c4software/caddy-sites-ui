@@ -35,6 +35,8 @@ services:
   caddy-agent:
     image: ghcr.io/c4software/caddy-sites-ui:latest
     restart: unless-stopped
+    # A change under way (check, reload, putting back) finishes before the stop
+    stop_grace_period: 2m
     environment:
       MODE: agent
       AGENT_TOKEN: ${AGENT_TOKEN:?AGENT_TOKEN in .env}

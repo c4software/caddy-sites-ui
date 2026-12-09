@@ -132,6 +132,8 @@ services:
   caddy-agent:
     image: ghcr.io/c4software/caddy-sites-ui:latest
     restart: unless-stopped
+    # A change under way (check, reload, putting back) finishes before the stop
+    stop_grace_period: 2m
     environment:
       MODE: agent
       AGENT_TOKEN: ${AGENT_TOKEN:?AGENT_TOKEN in .env}
@@ -231,8 +233,10 @@ Then run the agent and the central as in the compose file above, and for the age
    which still gives full control of Docker to whoever controls this container).
 5. In **Réglages**, pick which of your snippets the form uses. A site file is shown with the form when it only holds what the form writes: the chosen snippets, `request_body`, and a single `reverse_proxy`, `redir`, or `root` + `file_server`. Other files open in the text editor.
 
-The agent runs `caddy validate` with its own Caddy binary. If you use plugins (DNS providers,
-CrowdSec, rate limiting…), build the image on a Caddy image with the same modules:
+The agent runs `caddy validate` with its own Caddy binary: the published image's has the OVH DNS and
+CrowdSec modules besides the standard ones. A configuration that uses a module your Caddy lacks passes the
+check, then fails the reload, and the agent puts the previous files back. With other plugins (DNS providers,
+rate limiting…), build the image on a Caddy image with the same modules:
 
 ```sh
 docker build --build-arg CADDY_IMAGE=your/caddy-with-plugins:latest -t caddy-sites-ui .
@@ -372,7 +376,7 @@ already run. It gives that tool what it sees, at `GET /api/status`:
 - `ok`: no target down and no certificate in use that expires within the warning delay or has expired;
 - `down`: targets of enabled sites that do not answer the TCP check (none when `HEALTH_INTERVAL=0`). The checks
   go on for 15 minutes after a read; when the state is older than two intervals, the read checks first (a few
-  seconds at most), so poll at least every 15 minutes, with a timeout of 10 s;
+  seconds at most), so poll at least every 15 minutes, with a timeout of 25 s (the central waits up to 20 s for its agents);
 - `errors_5min`, `refused_5min`: server errors (5xx) and requests refused by Caddy over the last 5
   minutes, all hosts, from the access log; `errors` splits the 5xx by enabled site (`ready` is false while the history is still being read at startup);
 - `certs`: certificates in use, `state` `expiring` or `expired`, `not_after` in seconds.
@@ -386,11 +390,15 @@ Without a login of its own (see *Login*), poll it from inside (the Docker networ
 `127.0.0.1`), not through the public site. With one, send `Authorization: Bearer <token>` with a token from
 the settings page (*Jetons*, right *Supervision* is enough; see *Access tokens*).
 
-Home Assistant, with a REST sensor (`configuration.yaml`, or a package):
+Home Assistant, with a REST sensor (`configuration.yaml`, or a package; with several servers, one block per
+server on `/api/s/<server>/status`, for the `down`, `errors` and `certs` attributes):
 
 ```yaml
 rest:
-  - resource: http://127.0.0.1:8089/api/status
+  - resource: http://127.0.0.1:8080/api/status
+    headers:
+      Authorization: !secret caddy_status_token   # "Bearer <token>"
+    timeout: 25
     scan_interval: 60
     sensor:
       - name: Caddy cibles injoignables
@@ -591,13 +599,9 @@ Layout:
 [`tests/stack/`](tests/stack/README.md) is a Docker test stack, started by hand only: two Caddy servers with their
 agents, the central and an OpenID Connect provider (Dex).
 
-CI (`.github/workflows/build.yml`) runs Clippy and the tests, then builds the image and publishes it to
-`ghcr.io/c4software/caddy-sites-ui`. Tags:
-- `latest` and a date for each build of `main`;
-- the commit hash;
-- `X.Y.Z` for each `vX.Y.Z` tag.
-
-Pull requests build the image without publishing it. A daily check rebuilds when the Caddy base image
-changes, and a weekly build picks up Alpine fixes.
+CI (`.github/workflows/build.yml`) runs Clippy and the tests on each push and pull request. A `vX.Y.Z` tag
+builds the image (`linux/amd64`) and publishes it to `ghcr.io/c4software/caddy-sites-ui` as `X.Y.Z`,
+`latest` and the date. A daily check rebuilds the last tag when the Caddy base image changes, and a weekly
+build picks up Alpine fixes.
 
 IP geolocation by [DB-IP](https://db-ip.com) (CC BY 4.0). MIT licence.

@@ -54,6 +54,8 @@ impl Keys {
             return Ok(Keys { key });
         }
         let key = random::<32>().to_vec();
+        // Said: without a volume for this folder, sessions and tokens go with each new container
+        eprintln!("auth: new session key in {} (keep this folder in a volume: tokens and sessions live there)", dir.display());
         if let Err(e) = write_private(&path, &b64(&key)) {
             eprintln!("auth: session key not kept ({e}): sessions end when the server stops");
         }

@@ -157,8 +157,9 @@ async fn stopped(closing: tokio::sync::watch::Sender<bool>) {
     closing.send_replace(true);
     // A request that never ends (a client that stops reading) does not hold the stop up
     tokio::spawn(async {
-        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-        eprintln!("stopped: requests still running after 60 s");
-        std::process::exit(0);
+        // Longer than a change at its slowest (check, reload, putting back: 105 s)
+        tokio::time::sleep(std::time::Duration::from_secs(120)).await;
+        eprintln!("stopped: requests still running after 120 s");
+        std::process::exit(1);
     });
 }
