@@ -33,22 +33,21 @@ pub struct App {
     pub ui: broadcast::Sender<(&'static str, Arc<String>)>,
     /// Last value sent for each named event that is only sent on change
     last: Mutex<HashMap<&'static str, String>>,
-    /// Configuration files as last read, kept while they do not change
-    conf: Mutex<Option<ConfCache>>,
-    /// Changed with the settings: a parse begun with the old ones is not kept
-    conf_gen: std::sync::atomic::AtomicU64,
+    /// Configuration files as last read, kept while neither they nor the
+    /// snippet roles change
+    conf: Mutex<Option<Arc<Conf>>>,
 }
 
 /// A configuration file as seen: path, size, inode, change time (s, ns)
 type ConfFile = (PathBuf, u64, u64, i64, i64);
 
-/// Snippets and sites parsed from the files, with the files' fingerprint
-struct ConfCache {
+/// Snippets and sites parsed from the files, with what they were read for:
+/// the files' fingerprint and the snippet roles
+struct Conf {
     key: Vec<ConfFile>,
-    generation: u64,
-    snippets: Snippets,
+    roles: Snippets,
     bodies: Arc<Bodies>,
-    sites: Option<Vec<sites::SiteInfo>>,
+    sites: Vec<sites::SiteInfo>,
 }
 
 impl App {
@@ -68,7 +67,6 @@ impl App {
             ui: broadcast::channel(64).0,
             last: Mutex::new(HashMap::new()),
             conf: Mutex::new(None),
-            conf_gen: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -96,53 +94,38 @@ impl App {
 
     /// Snippet roles of the form
     pub fn snippets(&self) -> Snippets {
-        self.snippets_for(&self.fingerprint()).0
+        self.settings.reading().roles.clone()
     }
 
     /// Body of every snippet, by name
     pub fn bodies(&self) -> Arc<Bodies> {
-        self.snippets_for(&self.fingerprint()).1
+        match self.conf() {
+            Ok(c) => c.bodies.clone(),
+            // Sites unreadable: the snippets still are
+            Err(_) => Arc::new(snippets::bodies(&self.cfg.conf_dir, &self.cfg.caddyfile)),
+        }
     }
 
-    /// Snippet roles and bodies for the files as fingerprinted, and the
-    /// settings generation they were read with: from the cache, or read and
-    /// parsed without holding it (other readers are not kept waiting)
-    fn snippets_for(&self, key: &[ConfFile]) -> (Snippets, Arc<Bodies>, u64) {
-        use std::sync::atomic::Ordering;
-        let generation = self.conf_gen.load(Ordering::SeqCst);
-        if let Some(c) = self.conf.locked().as_ref().filter(|c| c.key == key && c.generation == generation) {
-            return (c.snippets.clone(), c.bodies.clone(), generation);
-        }
-        let sn = self.settings.reading().roles.clone();
-        let bodies = Arc::new(snippets::bodies(&self.cfg.conf_dir, &self.cfg.caddyfile));
-        // Settings changed meanwhile: this parse is not kept
-        let mut cache = self.conf.locked();
-        if self.conf_gen.load(Ordering::SeqCst) == generation {
-            *cache = Some(ConfCache { key: key.to_vec(), generation, snippets: sn.clone(), bodies: bodies.clone(), sites: None });
-        }
-        drop(cache);
-        (sn, bodies, generation)
-    }
-
-    /// The site files, described (parsed again only when a file changed)
+    /// The site files, described
     pub fn site_list(&self) -> std::io::Result<Vec<sites::SiteInfo>> {
-        self.conf_now().map(|(_, list)| list)
+        self.conf().map(|c| c.sites.clone())
     }
 
-    /// Snippets and site files, from one look at the files
-    fn conf_now(&self) -> std::io::Result<(Snippets, Vec<sites::SiteInfo>)> {
+    /// Snippets and sites from one look at the files: as last read while
+    /// neither the files nor the roles changed, else read and parsed again
+    /// (without holding the cache: other readers are not kept waiting)
+    fn conf(&self) -> std::io::Result<Arc<Conf>> {
         let key = self.fingerprint();
-        let (sn, bodies, generation) = self.snippets_for(&key);
-        let same = |c: &&ConfCache| c.key == key && c.generation == generation;
-        if let Some(list) = self.conf.locked().as_ref().filter(same).and_then(|c| c.sites.clone()) {
-            return Ok((sn, list));
+        let roles = self.snippets();
+        if let Some(c) = self.conf.locked().as_ref().filter(|c| c.key == key && c.roles == roles) {
+            return Ok(c.clone());
         }
-        let list = sites::list(&self.cfg.sites_dir, &sn, &bodies)?;
-        self.logs.set_known(list.iter().flat_map(|s| s.hosts.iter().cloned()).collect());
-        if let Some(c) = self.conf.locked().as_mut().filter(|c| c.key == key && c.generation == generation) {
-            c.sites = Some(list.clone());
-        }
-        Ok((sn, list))
+        let bodies = Arc::new(snippets::bodies(&self.cfg.conf_dir, &self.cfg.caddyfile));
+        let sites = sites::list(&self.cfg.sites_dir, &roles, &bodies)?;
+        self.logs.set_known(sites.iter().flat_map(|s| s.hosts.iter().cloned()).collect());
+        let c = Arc::new(Conf { key, roles, bodies, sites });
+        *self.conf.locked() = Some(c.clone());
+        Ok(c)
     }
 
     /// Name, size, inode and change time of every configuration file: any
@@ -159,16 +142,10 @@ impl App {
         key
     }
 
-    /// Forgets the files as read: the settings they are described with changed
-    fn forget_conf(&self) {
-        self.conf_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        *self.conf.locked() = None;
-    }
-
     /// Site files and the form's snippet roles
     pub fn sites_value(&self) -> std::io::Result<Value> {
-        let (sn, list) = self.conf_now()?;
-        Ok(json!({ "sites": list, "roles": sn }))
+        let c = self.conf()?;
+        Ok(json!({ "sites": c.sites, "roles": c.roles }))
     }
 
     /// Targets of the enabled sites
@@ -254,7 +231,6 @@ impl App {
         crate::util::fs::write_owned(&self.cfg.conf_dir.join(settings::FILE), json.as_bytes(), &self.cfg.sites_dir)
             .map_err(|e| internal("Réglages non enregistrés", e))?;
         *self.settings.writing() = saved;
-        self.forget_conf();
         Ok(())
     }
 
@@ -270,7 +246,6 @@ impl App {
         ops.push(caddy::Op::Write(self.cfg.conf_dir.join(settings::FILE), json));
         self.caddy.apply(ops).await?;
         *self.settings.writing() = saved;
-        self.forget_conf();
         Ok(())
     }
 

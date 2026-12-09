@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AccessProfile {
     /// Snippet name, used as `import <snippet>`
     pub snippet: String,
@@ -13,7 +13,7 @@ pub struct AccessProfile {
 
 /// Snippet names used by the form. All optional: an empty name hides the
 /// matching option (and Caddy's automatic HTTPS does the rest).
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Snippets {
     /// Imported by every site when HSTS is on (certificate, headers, log, HSTS)
