@@ -5,7 +5,7 @@
 use crate::util::fs::write_owned;
 use crate::config::{Config, Snippets};
 use crate::domain::caddyfile::snippets::render_access;
-use crate::domain::settings::{Roles, Saved};
+use crate::domain::settings::Saved;
 use crate::domain::{settings, sites};
 use crate::config::AccessProfile;
 
@@ -41,7 +41,7 @@ pub fn bootstrap(admin: &str, email: &str, log_path: &str, sites_subdir: &str) -
         block = crate::domain::blocks::DEFAULT_SNIPPET,
     );
     let saved = Saved {
-        roles: Roles {
+        roles: Snippets {
             tls_no_hsts: "base".into(),
             access: vec![AccessProfile { snippet: "local".into(), label: "Réseau local".into() }],
             ..Default::default()
@@ -84,7 +84,7 @@ pub fn init_conf(cfg: &Config) -> anyhow::Result<()> {
             streaming: true,
             ..Default::default()
         };
-        let sn: Snippets = b.saved.clone().into();
+        let sn = b.saved.roles.clone();
         spec.check(&sn).map_err(|e| anyhow::anyhow!("UI_HOST: {e}"))?;
         write_owned(&cfg.sites_dir.join("caddy-ui.caddy"), spec.render(&sn).as_bytes(), &cfg.conf_dir)?;
     }

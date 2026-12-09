@@ -5,7 +5,7 @@ use crate::domain::caddyfile::snippets;
 use crate::agent::app::{read_conf, App};
 use crate::http::error::{bad, ok, ApiResult};
 use crate::infra::caddy::Op;
-use crate::config::AccessProfile;
+use crate::config::{AccessProfile, Snippets};
 use crate::domain::settings;
 use axum::extract::{Path, State};
 use axum::Json;
@@ -27,7 +27,7 @@ pub async fn get(State(app): Shared) -> ApiResult {
     })))
 }
 
-pub async fn put_roles(State(app): Shared, Json(roles): Json<settings::Roles>) -> ApiResult {
+pub async fn put_roles(State(app): Shared, Json(roles): Json<Snippets>) -> ApiResult {
     let mut saved = app.saved();
     saved.roles = roles;
     app.save_settings(saved)?;

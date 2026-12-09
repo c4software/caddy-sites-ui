@@ -113,7 +113,7 @@ impl App {
         if let Some(c) = self.conf.locked().as_ref().filter(|c| c.key == key && c.generation == generation) {
             return (c.snippets.clone(), c.bodies.clone(), generation);
         }
-        let sn: Snippets = self.settings.reading().clone().into();
+        let sn = self.settings.reading().roles.clone();
         let bodies = Arc::new(snippets::bodies(&self.cfg.conf_dir, &self.cfg.caddyfile));
         // Settings changed meanwhile: this parse is not kept
         let mut cache = self.conf.locked();

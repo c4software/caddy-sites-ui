@@ -3,17 +3,17 @@
 //! (see `crate::domain::blocks`)
 
 use crate::agent::app::{read_conf, App};
+use crate::config::Snippets;
 use crate::domain::caddyfile::snippets;
 use crate::domain::blocks::{self, Block};
 use crate::infra::caddy::Op;
 use crate::http::error::{bad, ApiError};
-use crate::domain::settings;
 use crate::util::time::now_secs;
 use serde::Serialize;
 use serde_json::json;
 
 /// Base snippets of the form, each once
-fn base_snippets(r: &settings::Roles) -> Vec<String> {
+fn base_snippets(r: &Snippets) -> Vec<String> {
     let mut v: Vec<String> = [&r.tls, &r.tls_no_hsts].into_iter().filter(|b| !b.is_empty()).cloned().collect();
     v.dedup();
     v

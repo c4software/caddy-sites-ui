@@ -13,7 +13,8 @@ pub struct AccessProfile {
 
 /// Snippet names used by the form. All optional: an empty name hides the
 /// matching option (and Caddy's automatic HTTPS does the rest).
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Snippets {
     /// Imported by every site when HSTS is on (certificate, headers, log, HSTS)
     pub tls: String,

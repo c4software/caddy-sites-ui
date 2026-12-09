@@ -5,23 +5,12 @@
 //! The roles are saved in a JSON file next to the Caddyfile; environment
 //! variables only give the first values.
 
-use crate::config::{AccessProfile, Snippets};
+use crate::config::Snippets;
 use crate::domain::caddyfile::snippets::ok_snippet_name;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub const FILE: &str = "caddy-sites-ui.json";
-
-/// Which snippet plays which role in the site form
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Roles {
-    pub tls: String,
-    pub tls_no_hsts: String,
-    pub sso: String,
-    pub public: String,
-    pub access: Vec<AccessProfile>,
-}
 
 /// Everything the settings page saves, in caddy-sites-ui.json
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -29,7 +18,8 @@ pub struct Roles {
 pub struct Saved {
     /// At the top level of the file (its first format)
     #[serde(flatten)]
-    pub roles: Roles,
+    /// Which snippet plays which role in the site form
+    pub roles: Snippets,
     /// Snippet of the blocked addresses
     #[serde(default = "block_snippet")]
     pub block_snippet: String,
@@ -43,11 +33,16 @@ fn block_snippet() -> String {
 
 impl Default for Saved {
     fn default() -> Saved {
-        Saved { roles: Roles::default(), block_snippet: block_snippet(), blocks: vec![] }
+        Saved { roles: Snippets::default(), block_snippet: block_snippet(), blocks: vec![] }
     }
 }
 
 impl Saved {
+    /// The environment's roles, nothing blocked
+    pub fn with_roles(roles: &Snippets) -> Saved {
+        Saved { roles: roles.clone(), ..Default::default() }
+    }
+
     /// A deleted snippet no longer plays any role
     pub fn forget_snippet(&mut self, name: &str) {
         let r = &mut self.roles;
@@ -60,36 +55,6 @@ impl Saved {
     }
 }
 
-impl From<&Snippets> for Saved {
-    fn from(s: &Snippets) -> Saved {
-        Saved { roles: Roles::from(s), ..Default::default() }
-    }
-}
-
-impl From<Saved> for Snippets {
-    fn from(s: Saved) -> Snippets {
-        s.roles.into()
-    }
-}
-
-impl From<&Snippets> for Roles {
-    fn from(s: &Snippets) -> Roles {
-        Roles {
-            tls: s.tls.clone(),
-            tls_no_hsts: s.tls_no_hsts.clone(),
-            sso: s.sso.clone(),
-            public: s.public.clone(),
-            access: s.access.clone(),
-        }
-    }
-}
-
-impl From<Roles> for Snippets {
-    fn from(s: Roles) -> Snippets {
-        Snippets { tls: s.tls, tls_no_hsts: s.tls_no_hsts, sso: s.sso, public: s.public, access: s.access }
-    }
-}
-
 /// Saved settings, or the environment's when there is no file yet
 pub fn load(conf_dir: &Path, defaults: &Snippets) -> Saved {
     let path = conf_dir.join(FILE);
@@ -98,11 +63,11 @@ pub fn load(conf_dir: &Path, defaults: &Snippets) -> Saved {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("settings: {} unreadable ({e}), using the environment", path.display());
-                Saved::from(defaults)
+                Saved::with_roles(defaults)
             }
         },
         Err(_) => {
-            let env = Saved::from(defaults);
+            let env = Saved::with_roles(defaults);
             match check(&env) {
                 Ok(()) => env,
                 Err(e) => {
