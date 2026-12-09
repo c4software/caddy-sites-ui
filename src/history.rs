@@ -7,7 +7,7 @@
 //! history. A change made by hand since the last version is recorded too,
 //! when the page changes the file again.
 
-use crate::sync::Locked;
+use crate::util::sync::Locked;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -44,10 +44,6 @@ pub struct History {
     /// Owner given to the files written
     owner_of: PathBuf,
     lock: Mutex<()>,
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
 impl History {
@@ -129,8 +125,6 @@ impl History {
         }
     }
 
-
-
     /// Records a change applied to a file: content before (none: no file) and after (none: deleted)
     pub fn record_key(&self, key: &str, before: Option<State>, after: Option<State>) -> std::io::Result<()> {
         if !self.valid(key) {
@@ -142,14 +136,14 @@ impl History {
             Ok(list) => list,
             Err(e) if e.kind() == std::io::ErrorKind::Other || e.kind() == std::io::ErrorKind::InvalidData => {
                 let store = self.store(key);
-                let aside = store.with_extension(format!("json.bad-{}", now_ms()));
+                let aside = store.with_extension(format!("json.bad-{}", crate::util::time::now_ms()));
                 eprintln!("history: {key}: {e}, kept as {}", aside.display());
                 std::fs::rename(&store, &aside)?;
                 Vec::new()
             }
             Err(e) => return Err(e),
         };
-        let mut id = now_ms();
+        let mut id = crate::util::time::now_ms();
         let mut push = |list: &mut Vec<Version>, content: Option<String>, off: bool, source: &str| {
             if let Some(last) = list.last() {
                 id = id.max(last.id + 1);
@@ -176,7 +170,7 @@ impl History {
         }
         std::fs::create_dir_all(&self.dir)?;
         let json = serde_json::to_string(&list).map_err(std::io::Error::other)?;
-        crate::caddy::write_owned(&self.store(key), json.as_bytes(), &self.owner_of)
+        crate::util::fs::write_owned(&self.store(key), json.as_bytes(), &self.owner_of)
     }
 
     /// Files with a history, most recently changed first: (key, last version id, versions)

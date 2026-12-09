@@ -1,10 +1,10 @@
 //! Statistics page of a site: requests per hour by class, response times,
 //! most requested paths, clients and countries.
 
-use crate::sync::Locked;
+use crate::util::sync::Locked;
 use super::Shared;
-use crate::app::{bad, internal, ApiResult};
-use crate::{logs, stats};
+use crate::http::error::{bad, internal, ApiResult};
+use crate::stats;
 use axum::extract::{Path, Query, State};
 use axum::Json;
 use serde::Deserialize;
@@ -17,14 +17,9 @@ pub struct Period {
     hours: Option<i64>,
 }
 
-/// Host of a site address, as requests name it: no scheme, port nor path
-fn host_of(address: &str) -> String {
-    logs::host_name(crate::certs::without_scheme(address).split('/').next().unwrap_or_default())
-}
-
 /// Hosts of a site, as requests name them, each once
 pub(super) fn hosts_of(site: &crate::sites::SiteInfo) -> Vec<String> {
-    let mut hosts: Vec<String> = site.hosts.iter().map(|h| host_of(h)).collect();
+    let mut hosts: Vec<String> = site.hosts.iter().map(|h| crate::util::net::address_host(h)).collect();
     hosts.sort();
     hosts.dedup();
     hosts
@@ -36,7 +31,7 @@ pub async fn site(State(app): Shared, Path(name): Path<String>, Query(p): Query<
     let hosts = hosts_of(&site);
     let max = app.cfg.backlog_days.max(1) as i64 * 24;
     let hours = p.hours.unwrap_or(24).clamp(1, max);
-    let now = crate::app::now() as i64;
+    let now = crate::util::time::now_secs() as i64;
     // Statistics read under the lock, the answer built after
     let (r, ips, names) = {
         let agg = app.logs.agg.locked();

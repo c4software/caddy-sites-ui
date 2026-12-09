@@ -4,38 +4,18 @@
 //! kind of cookie signed too (one kind is never taken for the other).
 //! A new key ends every session.
 
-use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
-use base64::Engine;
 use hmac::{Hmac, KeyInit, Mac};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use sha2::Sha256;
+use crate::util::crypto::{b64, random, unb64};
+use crate::util::fs::write_private;
 use std::path::Path;
 
 type HmacSha256 = Hmac<Sha256>;
 
 /// Shortest SESSION_SECRET accepted
 const MIN_SECRET: usize = 32;
-
-/// Random bytes from the system
-pub fn random<const N: usize>() -> [u8; N] {
-    let mut b = [0u8; N];
-    getrandom::getrandom(&mut b).expect("system random source");
-    b
-}
-
-/// Random token, base64url
-pub fn token() -> String {
-    B64.encode(random::<32>())
-}
-
-pub fn b64(bytes: &[u8]) -> String {
-    B64.encode(bytes)
-}
-
-pub fn unb64(s: &str) -> Option<Vec<u8>> {
-    B64.decode(s.trim_end_matches('=')).ok()
-}
 
 pub struct Keys {
     key: Vec<u8>,
@@ -92,20 +72,6 @@ impl Keys {
         self.mac(kind, payload).verify_slice(&unb64(sig)?).ok()?;
         serde_json::from_slice(&unb64(payload)?).ok()
     }
-}
-
-/// Written once, readable by this user only
-pub fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension(format!("tmp-{}", b64(&random::<6>())));
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
-    f.write_all(text.as_bytes())?;
-    f.sync_all()?;
-    std::fs::rename(&tmp, path)
 }
 
 /// Value of a cookie in the request headers

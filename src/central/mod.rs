@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use crate::sync::ReadWrite;
+use crate::util::sync::ReadWrite;
 
 /// Seconds between two checks of the agents
 const CHECK_EVERY: u64 = 15;
@@ -118,12 +118,12 @@ impl Central {
 
     /// A request: the checks go on (or start again)
     pub fn touch(&self) {
-        self.used.last.store(crate::tokens::now(), std::sync::atomic::Ordering::Relaxed);
+        self.used.last.store(crate::util::time::now_secs(), std::sync::atomic::Ordering::Relaxed);
         self.used.wake.notify_one();
     }
 
     fn in_use(&self) -> bool {
-        self.used.open.load(std::sync::atomic::Ordering::Relaxed) > 0 || crate::tokens::now().saturating_sub(self.used.last.load(std::sync::atomic::Ordering::Relaxed)) < IN_USE
+        self.used.open.load(std::sync::atomic::Ordering::Relaxed) > 0 || crate::util::time::now_secs().saturating_sub(self.used.last.load(std::sync::atomic::Ordering::Relaxed)) < IN_USE
     }
 
     /// The agents not checked lately (nobody used the central), checked
@@ -156,17 +156,17 @@ impl Central {
                 let api = v["api"].as_u64().unwrap_or(0);
                 // Shown and given to MCP agents: a version, nothing an agent taken over could write in
                 seen.version = v["version"].as_str().filter(|x| x.len() <= 32 && x.bytes().all(|b| b.is_ascii_alphanumeric() || b".+-_".contains(&b))).unwrap_or("?").to_string();
-                seen.incompatible = api != u64::from(crate::agent::API);
+                seen.incompatible = api != u64::from(crate::http::protocol::API);
                 seen.read_only = v["read_only"].as_bool().unwrap_or(false);
                 // An agent named otherwise: addresses swapped, said once
                 if let Some(other) = v["server"].as_str().filter(|n| !n.is_empty() && *n != s.cfg.name) {
                     if seen.last_ok == 0 {
-                        eprintln!("central: {} answers as « {} » (AGENT_NAME): SERVERS swapped?", s.cfg.name, crate::app::loggable(other));
+                        eprintln!("central: {} answers as « {} » (AGENT_NAME): SERVERS swapped?", s.cfg.name, crate::util::text::loggable(other));
                     }
                 }
                 seen.online = !seen.incompatible;
-                seen.error = if seen.incompatible { format!("version incompatible : agent {} (protocole {api}), central {} (protocole {})", seen.version, env!("CARGO_PKG_VERSION"), crate::agent::API) } else { String::new() };
-                seen.last_ok = crate::tokens::now();
+                seen.error = if seen.incompatible { format!("version incompatible : agent {} (protocole {api}), central {} (protocole {})", seen.version, env!("CARGO_PKG_VERSION"), crate::http::protocol::API) } else { String::new() };
+                seen.last_ok = crate::util::time::now_secs();
             }
             Err(e) => {
                 seen.incompatible = false;
@@ -268,7 +268,7 @@ async fn status(axum::extract::State(c): axum::extract::State<Arc<Central>>, req
             }
         }
     }
-    let mut out = json!({ "ok": ok, "servers": servers, "ts": crate::tokens::now() });
+    let mut out = json!({ "ok": ok, "servers": servers, "ts": crate::util::time::now_secs() });
     for (sum, key) in sums.iter().zip(SUMMED) {
         out[key] = json!(sum);
     }
@@ -290,9 +290,9 @@ pub fn api_router(c: Arc<Central>) -> Router<Arc<Central>> {
         .layer(axum::middleware::from_fn_with_state(c, guard))
         // Configuration and logs are not kept by a cache (the browser's, a proxy's)
         // Never run as a page, whatever an agent answers
-        .layer(axum::middleware::map_response(|mut r: Response| async move {
+        .layer(axum::middleware::map_response(|r: Response| async move {
+            let mut r = crate::http::security::uncached(r);
             let h = r.headers_mut();
-            h.insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
             h.insert(axum::http::header::X_CONTENT_TYPE_OPTIONS, axum::http::HeaderValue::from_static("nosniff"));
             h.insert(axum::http::header::CONTENT_SECURITY_POLICY, axum::http::HeaderValue::from_static("default-src 'none'; sandbox"));
             r
@@ -301,7 +301,7 @@ pub fn api_router(c: Arc<Central>) -> Router<Arc<Central>> {
 
 /// The page's own checks, as on the agent (which checks them again)
 async fn guard(axum::extract::State(c): axum::extract::State<Arc<Central>>, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
-    if let Some(no) = crate::api::refused_origin(&req) {
+    if let Some(no) = crate::http::security::refused_origin(&req) {
         return no;
     }
     // Nobody used it lately: what is known of the agents may be old, checked again
@@ -655,7 +655,7 @@ mod tests {
                 return ([(axum::http::header::CONTENT_TYPE, "text/html")], "<script>alert(1)</script>").into_response();
             }
             if path == "/api/ping" {
-                return Json(json!({ "api": crate::agent::API, "version": "t" })).into_response();
+                return Json(json!({ "api": crate::http::protocol::API, "version": "t" })).into_response();
             }
             let headers: serde_json::Map<String, Value> = req.headers().iter().map(|(k, v)| (k.to_string(), json!(v.to_str().unwrap_or("")))).collect();
             Json(json!({ "path": path, "query": req.uri().query(), "headers": headers })).into_response()
@@ -694,14 +694,14 @@ mod tests {
             .header("x-forwarded-for", "1.2.3.4")
             .body(Body::empty())
             .unwrap();
-        req.extensions_mut().insert(crate::auth::User::named("élise"));
+        req.extensions_mut().insert(crate::http::protocol::User::named("élise"));
         let v = body_of(r.clone().oneshot(req).await.unwrap()).await;
         let h = &v["headers"];
         assert_eq!(v["path"], "/api/echo");
         assert_eq!(v["query"], "x=1%2F2");
         assert!(h.get("cookie").is_none() && h.get("x-forwarded-for").is_none());
         assert_eq!(h["authorization"], format!("Bearer {AGENT}b"));
-        assert_eq!(h["x-csu-user"], crate::agent::encode("élise"));
+        assert_eq!(h["x-csu-user"], crate::util::text::url_encode("élise"));
         // A page from an agent is never served as one
         let res = r.clone().oneshot(HttpRequest::builder().uri("/api/s/a/html").body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(res.headers()["content-type"], "text/plain; charset=utf-8");

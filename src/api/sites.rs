@@ -1,7 +1,8 @@
 //! Site files: list, create, edit, enable/disable, delete, preview.
 
 use super::Shared;
-use crate::app::{bad, internal, ok, ApiError, ApiResult, App};
+use crate::app::App;
+use crate::http::error::{bad, internal, ok, ApiError, ApiResult};
 use crate::caddy::Op;
 use crate::sites;
 use axum::extract::{Path, State};
@@ -10,18 +11,13 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-
 #[derive(Deserialize)]
 pub struct SiteBody {
     name: Option<String>,
     spec: Option<sites::SiteSpec>,
     raw: Option<String>,
-    #[serde(default = "yes")]
+    #[serde(default = "crate::sites::yes")]
     enabled: bool,
-}
-
-fn yes() -> bool {
-    true
 }
 
 fn check_name(name: &str) -> Result<(), ApiError> {

@@ -1,9 +1,11 @@
 //! Traffic read from the access log: client addresses, last requests,
 //! per-host counters.
 
-use crate::sync::Locked;
+use crate::util::sync::Locked;
 use super::Shared;
-use crate::app::{now, ApiResult, App};
+use crate::app::App;
+use crate::http::error::ApiResult;
+use crate::util::time::now;
 use crate::logs;
 use axum::extract::{Query, State};
 use axum::Json;
@@ -12,7 +14,6 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-
 
 #[derive(Deserialize)]
 pub struct Since {
@@ -60,7 +61,7 @@ pub fn recent_events(app: &App, hosts: &[String]) -> Value {
         .recent
         .iter()
         .rev()
-        .filter(|e| hosts.is_empty() || hosts.iter().any(|h| logs::host_name(&e.host) == *h))
+        .filter(|e| hosts.is_empty() || hosts.iter().any(|h| crate::util::net::host_name(&e.host) == *h))
         .take(logs::RECENT_SENT)
         .collect();
     events.reverse();
@@ -128,11 +129,11 @@ pub async fn search(State(app): Shared, Query(q): Query<SearchQuery>) -> ApiResu
         limit: q.limit.unwrap_or(1000).clamp(1, crate::search::MAX_LIMIT),
     };
     if !(s.from.is_finite() && s.to.is_finite() && s.from >= 0.0 && s.from < s.to) {
-        return Err(crate::app::bad("Période invalide"));
+        return Err(crate::http::error::bad("Période invalide"));
     }
     // Held by the reading itself: a closed page does not free it before the reading stops
     let Ok(one) = SEARCHING.try_acquire() else {
-        return Err(crate::app::bad("Une recherche est déjà en cours, réessayez dans un instant"));
+        return Err(crate::http::error::bad("Une recherche est déjà en cours, réessayez dans un instant"));
     };
     // Set when this request is dropped (page closed): the reading stops
     struct StopOnDrop(Arc<AtomicBool>);
@@ -150,7 +151,7 @@ pub async fn search(State(app): Shared, Query(q): Query<SearchQuery>) -> ApiResu
         logs.search(&s, &flag, SEARCH_BUDGET)
     })
     .await
-    .map_err(|e| crate::app::internal("Recherche interrompue", e))?;
+    .map_err(|e| crate::http::error::internal("Recherche interrompue", e))?;
     drop(stop);
     Ok(Json(json!({ "events": events, "total": total, "partial": cut, "ms": started.elapsed().as_millis() as u64 })))
 }

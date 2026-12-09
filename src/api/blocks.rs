@@ -2,7 +2,9 @@
 //! makes the block snippet apply to every site (see `crate::blocks`).
 
 use super::Shared;
-use crate::app::{bad, ok, now, read_conf, ApiError, ApiResult, App};
+use crate::app::{read_conf, App};
+use crate::http::error::{bad, ok, ApiError, ApiResult};
+use crate::util::time::now_secs;
 use crate::blocks::{self, Block};
 use crate::caddy::Op;
 use crate::settings;
@@ -108,7 +110,7 @@ pub struct BlockBody {
 pub async fn add(State(app): Shared, Json(b): Json<BlockBody>) -> ApiResult {
     let ip = blocks::normalize(&b.ip).map_err(bad)?;
     let reason: String = b.reason.trim().chars().take(200).collect();
-    let t = now() as i64;
+    let t = now_secs() as i64;
     let until = match b.hours {
         None | Some(0) => None,
         Some(h) if h <= blocks::MAX_HOURS => Some(t + h as i64 * 3600),
@@ -197,7 +199,7 @@ pub async fn setup(State(app): Shared) -> ApiResult {
 
 /// Takes out the blocks that expired; called every minute
 pub async fn expire(app: &App) {
-    let t = now() as i64;
+    let t = now_secs() as i64;
     if !app.saved().blocks.iter().any(|b| b.until.is_some_and(|u| u <= t)) {
         return;
     }

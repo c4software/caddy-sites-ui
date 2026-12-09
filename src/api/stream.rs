@@ -3,7 +3,8 @@
 
 use super::Shared;
 use super::traffic::{host_stats, recent_events};
-use crate::app::{ApiResult, App};
+use crate::app::App;
+use crate::http::error::ApiResult;
 use axum::extract::State;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::Json;

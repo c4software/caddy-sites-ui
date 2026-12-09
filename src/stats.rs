@@ -131,14 +131,6 @@ fn top(map: HashMap<String, u64>, total: u64) -> Vec<(String, u64)> {
     v
 }
 
-/// Whether a site address covers a host of the log (`*.example.com` one label)
-pub fn covers(site: &str, host: &str) -> bool {
-    match site.strip_prefix("*.") {
-        Some(base) => host.split_once('.').is_some_and(|(l, rest)| !l.is_empty() && rest == base),
-        None => site == host,
-    }
-}
-
 impl Detail {
     /// `keep`: hosts of the sites, never pushed out by others
     pub fn add(&mut self, host: &str, r: &Request, keep: &dyn Fn(&str) -> bool) {
@@ -239,7 +231,7 @@ impl Detail {
                 *into.entry(k.clone()).or_default() += v;
             }
         };
-        let mut seen: Vec<&String> = self.hosts.keys().filter(|h| hosts.iter().any(|s| covers(s, h))).collect();
+        let mut seen: Vec<&String> = self.hosts.keys().filter(|h| hosts.iter().any(|s| crate::util::net::covers(s, h))).collect();
         seen.sort();
         for host in seen {
             let hours = &self.hosts[host];

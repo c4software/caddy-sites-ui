@@ -103,7 +103,7 @@ pub async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response
             return StatusCode::FORBIDDEN.into_response();
         }
     }
-    let given = crate::auth::bearer(headers).to_string();
+    let given = crate::http::security::bearer(headers).to_string();
     match app.tokens.check(&given) {
         Some(g) if g.scope.mcp() => {}
         Some(_) => return unauthorized("ce jeton n'ouvre que /api/status : donnez-lui des droits MCP dans Réglages › Jetons"),
@@ -178,7 +178,7 @@ pub async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response
             let start = std::time::Instant::now();
             let res = call(&app, &grant, tool, &args).await;
             let entry = crate::mcplog::Entry {
-                t: crate::tokens::now(),
+                t: crate::util::time::now_secs(),
                 token: grant.name.clone(),
                 tool: tool.to_string(),
                 args: crate::mcplog::summary(&args),
@@ -346,7 +346,7 @@ fn server_of(app: &App, grant: &Grant, args: &Value) -> Result<String, Fail> {
     let names = || if open.is_empty() { "aucun pour ce jeton".to_string() } else { open.join(", ") };
     match (arg_str(args, "server").filter(|s| !s.is_empty()), open.as_slice()) {
         (Some(n), _) if open.contains(&n) => Ok(n.to_string()),
-        (Some(n), _) => Err(Fail::Params(format!("serveur inconnu : {} (serveurs : {})", crate::app::loggable(n), names()))),
+        (Some(n), _) => Err(Fail::Params(format!("serveur inconnu : {} (serveurs : {})", crate::util::text::loggable(n), names()))),
         (None, [one]) => Ok(one.to_string()),
         (None, _) => Err(Fail::Params(format!("argument server attendu (serveurs : {})", names()))),
     }
@@ -367,10 +367,6 @@ fn site_name(args: &Value) -> Result<String, Fail> {
         return Err(Fail::Params("nom de site invalide".into()));
     }
     Ok(n.to_string())
-}
-
-fn enc(s: &str) -> String {
-    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
 }
 
 async fn call(app: &Arc<App>, grant: &Grant, tool: &str, args: &Value) -> Result<Value, Fail> {
@@ -420,7 +416,7 @@ fn from_server(srv: &str, r: Result<Value, Fail>) -> Result<Value, Fail> {
 async fn on_server(app: &Arc<App>, grant: &Grant, tool: &str, args: &Value, srv: &str, hours: u64, limit: usize, host: &str) -> Result<Value, Fail> {
     let srv = srv.to_string();
     if CHANGES.contains(&tool) {
-        eprintln!("mcp: {tool} {} on {srv} by {}", crate::app::loggable(args.get("name").or(args.get("ip")).and_then(Value::as_str).unwrap_or("")), crate::app::loggable(&grant.name));
+        eprintln!("mcp: {tool} {} on {srv} by {}", crate::util::text::loggable(args.get("name").or(args.get("ip")).and_then(Value::as_str).unwrap_or("")), crate::util::text::loggable(&grant.name));
     }
     match tool {
         "status" => api(app, grant, &srv, Method::GET, "/api/status", None).await,
@@ -441,22 +437,22 @@ async fn on_server(app: &Arc<App>, grant: &Grant, tool: &str, args: &Value, srv:
         }
         "site_stats" => api(app, grant, &srv, Method::GET, &format!("/api/stats/{}?hours={hours}", site_name(args)?), None).await.map(untrusted),
         "recent_requests" => {
-            let v = api(app, grant, &srv, Method::GET, &format!("/api/recent?host={}", enc(host)), None).await?;
+            let v = api(app, grant, &srv, Method::GET, &format!("/api/recent?host={}", crate::util::text::url_encode(host)), None).await?;
             let mut events: Vec<Value> = v["events"].as_array().cloned().unwrap_or_default();
             events.sort_by(|a, b| b["ts"].as_f64().partial_cmp(&a["ts"].as_f64()).unwrap_or(std::cmp::Ordering::Equal));
             events.truncate(limit);
             Ok(untrusted(Value::Array(events)))
         }
         "search_logs" => {
-            let from = crate::app::now() - hours as f64 * 3600.0;
-            let q = enc(arg_str(args, "q").unwrap_or(""));
-            let cls = enc(arg_str(args, "class").unwrap_or(""));
-            api(app, grant, &srv, Method::GET, &format!("/api/search?from={from}&host={}&q={q}&cls={cls}&limit={limit}", enc(host)), None).await.map(untrusted)
+            let from = crate::util::time::now() - hours as f64 * 3600.0;
+            let q = crate::util::text::url_encode(arg_str(args, "q").unwrap_or(""));
+            let cls = crate::util::text::url_encode(arg_str(args, "class").unwrap_or(""));
+            api(app, grant, &srv, Method::GET, &format!("/api/search?from={from}&host={}&q={q}&cls={cls}&limit={limit}", crate::util::text::url_encode(host)), None).await.map(untrusted)
         }
         "list_certificates" => api(app, grant, &srv, Method::GET, "/api/certs", None).await,
         "list_blocks" => api(app, grant, &srv, Method::GET, "/api/blocks", None).await,
         "history" => {
-            let file = arg_str(args, "file").map(|f| format!("?file={}", enc(f))).unwrap_or_default();
+            let file = arg_str(args, "file").map(|f| format!("?file={}", crate::util::text::url_encode(f))).unwrap_or_default();
             api(app, grant, &srv, Method::GET, &format!("/api/history{file}"), None).await
         }
         "create_site" => {
@@ -522,7 +518,7 @@ async fn api(app: &Arc<App>, grant: &Grant, server: &str, method: Method, uri: &
         .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
         .map_err(|e| Fail::Tool(e.to_string()))?;
     // Named in the server's log as the author of a change
-    req.extensions_mut().insert(crate::auth::User::named(&format!("mcp:{}", grant.name)));
+    req.extensions_mut().insert(crate::http::protocol::User::named(&format!("mcp:{}", grant.name)));
     req.extensions_mut().insert(FromMcp);
     let router = crate::central::api_router(app.clone()).with_state(app.clone());
     let res = match router.oneshot(req).await {

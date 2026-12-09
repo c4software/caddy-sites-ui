@@ -28,6 +28,7 @@ mod docker;
 mod geo;
 mod health;
 mod history;
+mod http;
 mod logs;
 mod mcp;
 mod mcplog;
@@ -35,8 +36,8 @@ mod search;
 mod settings;
 mod sites;
 mod stats;
-mod sync;
 mod tokens;
+mod util;
 mod web;
 
 use std::sync::Arc;

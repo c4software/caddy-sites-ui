@@ -16,8 +16,11 @@ pub mod password;
 pub mod session;
 
 use crate::central::Central as App;
+use crate::http::protocol::User;
+use crate::http::security::{no_store, same_origin};
+use crate::util::net::Range;
 use crate::config::Config;
-use crate::sync::Locked;
+use crate::util::sync::Locked;
 use axum::extract::{Form, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::Next;
@@ -82,21 +85,6 @@ pub struct Auth {
     pub logouts: tokio::sync::watch::Sender<u64>,
 }
 
-/// The user of a request, for the handlers: name, session end and id
-#[derive(Clone)]
-pub struct User {
-    pub name: String,
-    pub end: u64,
-    pub id: String,
-}
-
-impl User {
-    /// A user of no session (the MCP token)
-    pub fn named(name: &str) -> User {
-        User { name: name.to_string(), end: u64::MAX, id: String::new() }
-    }
-}
-
 #[derive(Serialize, Deserialize)]
 struct Session {
     /// User
@@ -153,7 +141,7 @@ impl Auth {
         for h in [a.public_url.as_deref().and_then(|u| url::Url::parse(u).ok()).and_then(|u| u.host_str().map(str::to_string)), Some(cfg.ui_host.clone())].into_iter().flatten() {
             hosts.push(h);
         }
-        let mut hosts: Vec<String> = hosts.iter().map(|h| crate::logs::host_name(h).trim_end_matches('.').to_string()).filter(|h| !h.is_empty()).collect();
+        let mut hosts: Vec<String> = hosts.iter().map(|h| crate::util::net::host_name(h).trim_end_matches('.').to_string()).filter(|h| !h.is_empty()).collect();
         hosts.dedup();
         let revoked_file = dir.join("logouts.json");
         let revoked = std::fs::read_to_string(&revoked_file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
@@ -190,7 +178,7 @@ impl Auth {
     /// The user of a session cookie still valid
     pub fn user(&self, headers: &HeaderMap) -> Option<User> {
         let s: Session = self.keys.open(SESSION_KIND, session::cookie(headers, &self.cookie_name(""))?)?;
-        let valid = s.e > crate::app::now() as u64 && s.m == self.fingerprint && !self.revoked.locked().contains_key(&s.j);
+        let valid = s.e > crate::util::time::now_secs() && s.m == self.fingerprint && !self.revoked.locked().contains_key(&s.j);
         valid.then_some(User { name: s.u, end: s.e, id: s.j })
     }
 
@@ -200,14 +188,14 @@ impl Auth {
     }
 
     fn revoke(&self, user: &User) {
-        let now = crate::app::now() as u64;
+        let now = crate::util::time::now_secs();
         {
             // Written under the lock: two logouts never write over each other
             let mut r = self.revoked.locked();
             r.retain(|_, end| *end > now);
             r.insert(user.id.clone(), user.end);
             let json = serde_json::to_string(&*r).unwrap_or_default();
-            if let Err(e) = session::write_private(&self.revoked_file, &json) {
+            if let Err(e) = crate::util::fs::write_private(&self.revoked_file, &json) {
                 eprintln!("auth: logout not kept on disk ({e}): the session works again after a restart");
             }
         }
@@ -216,7 +204,7 @@ impl Auth {
 
     fn login_response(&self, user: &str, next: &str) -> Response {
         let max_age = self.hours * 3600;
-        let s = Session { u: user.to_string(), m: self.fingerprint.clone(), e: crate::app::now() as u64 + max_age, j: session::token() };
+        let s = Session { u: user.to_string(), m: self.fingerprint.clone(), e: crate::util::time::now_secs() + max_age, j: crate::util::crypto::token() };
         let mut r = Redirect::to(next).into_response();
         r.headers_mut().append(header::SET_COOKIE, self.set_cookie("", &self.keys.seal(SESSION_KIND, &s), max_age));
         r.headers_mut().append(header::SET_COOKIE, self.set_cookie("-login", "", 0));
@@ -259,7 +247,7 @@ impl Auth {
     /// ALLOWED_HOSTS). Not any other name, which a page of another site
     /// could make point here (DNS rebinding).
     fn host_allowed(&self, host: &str) -> bool {
-        let name = crate::logs::host_name(host);
+        let name = crate::util::net::host_name(host);
         let name = name.trim_end_matches('.');
         if name.is_empty() {
             return false;
@@ -269,7 +257,7 @@ impl Auth {
 
     /// Resolves when the session of `user` ends: its end, or a logout
     pub async fn ended(&self, user: &User) {
-        let wait = user.end.saturating_sub(crate::app::now() as u64).min(400 * 86400);
+        let wait = user.end.saturating_sub(crate::util::time::now_secs()).min(400 * 86400);
         let mut logouts = self.logouts.subscribe();
         let revoked = async {
             // A logout between the request's check and the subscription
@@ -290,15 +278,9 @@ impl Auth {
     }
 }
 
-/// Whether the request carries `Authorization: Bearer <token>` (constant time)
-/// The bearer token given, empty without one
-pub fn bearer(headers: &HeaderMap) -> &str {
-    headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("").trim()
-}
-
 /// A server's /api/status without a session: any token (an MCP one reads the same through its status tool)
 pub fn status_bearer(tokens: &crate::tokens::Store, headers: &HeaderMap) -> Option<crate::tokens::Grant> {
-    tokens.check(bearer(headers))
+    tokens.check(crate::http::security::bearer(headers))
 }
 
 /// /api/status (all the token's servers), or /api/s/<a server>/status: what
@@ -325,20 +307,6 @@ fn local_next(next: Option<&str>) -> String {
     }
 }
 
-/// Asked by this site: a cross-site form cannot log in or out. A header
-/// that cannot be read counts as another site.
-pub fn same_origin(headers: &HeaderMap) -> bool {
-    if let Some(site) = headers.get("sec-fetch-site") {
-        return site.to_str().is_ok_and(|s| s == "same-origin" || s == "none");
-    }
-    let Some(origin) = headers.get(header::ORIGIN) else { return true };
-    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
-    match (origin.to_str().ok(), host) {
-        (Some(o), Some(h)) => o.split_once("://").is_some_and(|(_, oh)| oh.eq_ignore_ascii_case(h)),
-        _ => false,
-    }
-}
-
 /// Every request: let in, sent to the login, or refused
 pub async fn gate(State(app): State<Arc<App>>, mut req: Request, next: Next) -> Response {
     let auth = &app.auth;
@@ -346,7 +314,7 @@ pub async fn gate(State(app): State<Arc<App>>, mut req: Request, next: Next) -> 
     // Asked by a name that is not this page's: refused in every mode (HTTP/2 gives it in the URI)
     let host = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()).or(req.uri().host()).unwrap_or("");
     if path != "/healthz" && !auth.host_allowed(host) {
-        eprintln!("auth: refused, unknown host {}", crate::app::loggable(host));
+        eprintln!("auth: refused, unknown host {}", crate::util::text::loggable(host));
         return (StatusCode::MISDIRECTED_REQUEST, "Nom d'hôte inconnu : ajoutez-le à ALLOWED_HOSTS\n").into_response();
     }
     if open_path(path) {
@@ -375,23 +343,13 @@ pub async fn gate(State(app): State<Arc<App>>, mut req: Request, next: Next) -> 
             next.run(req).await
         }
         None if path == "/api" || path.starts_with("/api/") => {
-            (StatusCode::UNAUTHORIZED, [(header::CACHE_CONTROL, "no-store")], Json(json!({ "error": "Connexion nécessaire", "detail": "" }))).into_response()
+            crate::http::security::refuse_uncached(StatusCode::UNAUTHORIZED, "Connexion nécessaire")
         }
         None => {
             let here = req.uri().path_and_query().map(|p| p.as_str()).unwrap_or("/");
-            Redirect::to(&format!("/auth/login?next={}", enc(here))).into_response()
+            Redirect::to(&format!("/auth/login?next={}", crate::util::text::url_encode(here))).into_response()
         }
     }
-}
-
-fn enc(s: &str) -> String {
-    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
-}
-
-/// Nothing of the login is kept by a cache
-async fn no_store(mut r: Response) -> Response {
-    r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    r
 }
 
 pub fn router() -> Router<Arc<App>> {
@@ -427,7 +385,7 @@ async fn login_page(State(app): State<Arc<App>>, Query(q): Query<LoginQuery>, he
                     r
                 }
                 Err(e) => {
-                    eprintln!("auth: OIDC: {}", crate::app::loggable(&e.detail));
+                    eprintln!("auth: OIDC: {}", crate::util::text::loggable(&e.detail));
                     error_redirect(e.code, &next)
                 }
             };
@@ -439,7 +397,7 @@ async fn login_page(State(app): State<Arc<App>>, Query(q): Query<LoginQuery>, he
 /// Back to the login page with an error code (the page has the words: no
 /// text from the request or the provider is shown)
 fn error_redirect(code: &str, next: &str) -> Response {
-    Redirect::to(&format!("/auth/login?error={}&next={}", enc(code), enc(next))).into_response()
+    Redirect::to(&format!("/auth/login?error={}&next={}", crate::util::text::url_encode(code), crate::util::text::url_encode(next))).into_response()
 }
 
 #[derive(Deserialize)]
@@ -447,36 +405,6 @@ struct LoginForm {
     user: String,
     password: String,
     next: Option<String>,
-}
-
-/// An address range `ip/bits` (an address alone: all its bits)
-#[derive(Clone, Copy, Debug)]
-struct Range(std::net::IpAddr, u8);
-
-impl Range {
-    fn parse(s: &str) -> Option<Range> {
-        let (ip, bits) = s.trim().split_once('/').map_or((s.trim(), None), |(i, b)| (i, Some(b)));
-        let ip: std::net::IpAddr = ip.parse().ok()?;
-        let max = if ip.is_ipv4() { 32 } else { 128 };
-        let bits = match bits {
-            Some(b) => b.parse().ok().filter(|b| *b <= max)?,
-            None => max,
-        };
-        Some(Range(ip, bits))
-    }
-
-    fn contains(&self, ip: std::net::IpAddr) -> bool {
-        let wide = |ip: std::net::IpAddr| match ip {
-            std::net::IpAddr::V4(v) => (u128::from(u32::from(v)), 32),
-            std::net::IpAddr::V6(v) => (u128::from(v), 128),
-        };
-        let ((a, la), (b, lb)) = (wide(self.0), wide(ip));
-        if la != lb {
-            return false;
-        }
-        let shift = la - u32::from(self.1);
-        self.1 == 0 || a >> shift == b >> shift
-    }
 }
 
 /// Proxies whose X-Forwarded-For is believed (TRUSTED_PROXIES): by default
@@ -495,7 +423,7 @@ fn trusted_proxies(list: &[String]) -> anyhow::Result<Vec<Range>> {
 /// (Caddy), the first address of X-Forwarded-For from the right that is no
 /// trusted proxy (one added by the proxies, not by the client)
 fn client_ip(proxies: &[Range], peer: Option<std::net::SocketAddr>, headers: &HeaderMap) -> std::net::IpAddr {
-    let peer = peer.map(|p| crate::logs::unmapped(p.ip())).unwrap_or(std::net::IpAddr::from([0, 0, 0, 0]));
+    let peer = peer.map(|p| crate::util::net::unmapped(p.ip())).unwrap_or(std::net::IpAddr::from([0, 0, 0, 0]));
     let proxy = proxies.iter().any(|r| r.contains(peer));
     let chain: Vec<std::net::IpAddr> = headers
         .get_all("x-forwarded-for")
@@ -503,7 +431,7 @@ fn client_ip(proxies: &[Range], peer: Option<std::net::SocketAddr>, headers: &He
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(','))
         .filter_map(|v| v.trim().parse().ok())
-        .map(crate::logs::unmapped)
+        .map(crate::util::net::unmapped)
         .collect();
     let forwarded = chain.iter().rev().find(|ip| !proxies.iter().any(|r| r.contains(**ip))).or(chain.first()).copied();
     let ip = if proxy { forwarded.unwrap_or(peer) } else { peer };
@@ -558,7 +486,7 @@ async fn login(
         tokio::time::sleep(Duration::from_secs(1)).await;
         return error_redirect("password", &next);
     }
-    eprintln!("auth: {} logged in", crate::app::loggable(&user));
+    eprintln!("auth: {} logged in", crate::util::text::loggable(&user));
     app.auth.login_response(&user, &next)
 }
 
@@ -575,7 +503,7 @@ async fn callback(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Que
         return StatusCode::NOT_FOUND.into_response();
     };
     if let Some(e) = q.error {
-        eprintln!("auth: OIDC provider refused: {}", crate::app::loggable(&e));
+        eprintln!("auth: OIDC provider refused: {}", crate::util::text::loggable(&e));
         return error_redirect("refused", "/");
     }
     let (Some(code), Some(state)) = (q.code, q.state) else {
@@ -584,11 +512,11 @@ async fn callback(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Que
     let pending = session::cookie(&headers, &auth.cookie_name("-login"));
     match o.finish(&auth.keys, pending, &code, &state).await {
         Ok((user, next)) => {
-            eprintln!("auth: {} logged in", crate::app::loggable(&user));
+            eprintln!("auth: {} logged in", crate::util::text::loggable(&user));
             auth.login_response(&user, &local_next(Some(&next)))
         }
         Err(e) => {
-            eprintln!("auth: OIDC login refused: {}", crate::app::loggable(&e.detail));
+            eprintln!("auth: OIDC login refused: {}", crate::util::text::loggable(&e.detail));
             error_redirect(e.code, "/")
         }
     }
@@ -602,7 +530,7 @@ async fn logout(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     }
     if let Some(u) = app.auth.user(&headers) {
         app.auth.revoke(&u);
-        eprintln!("auth: {} logged out", crate::app::loggable(&u.name));
+        eprintln!("auth: {} logged out", crate::util::text::loggable(&u.name));
     }
     let mut r = Redirect::to("/auth/login?out=1").into_response();
     r.headers_mut().append(header::SET_COOKIE, app.auth.set_cookie("", "", 0));
@@ -631,20 +559,6 @@ mod tests {
         for bad in ["https://evil", "//evil", "/\\evil", "/auth/logout", "x", "/a\nb", "/é", "/a b"] {
             assert_eq!(local_next(Some(bad)), "/", "{bad}");
         }
-        let mut h = HeaderMap::new();
-        assert!(same_origin(&h));
-        h.insert(header::HOST, "ui.example.com".parse().unwrap());
-        h.insert(header::ORIGIN, "https://evil.example.com".parse().unwrap());
-        assert!(!same_origin(&h));
-        h.insert(header::ORIGIN, "https://ui.example.com".parse().unwrap());
-        assert!(same_origin(&h));
-        h.insert(header::ORIGIN, HeaderValue::from_bytes(b"https://\xc3\xa9").unwrap());
-        assert!(!same_origin(&h));
-        h.insert("sec-fetch-site", "cross-site".parse().unwrap());
-        assert!(!same_origin(&h));
-        let mut b = HeaderMap::new();
-        b.insert(header::AUTHORIZATION, "Bearer s3cret".parse().unwrap());
-        assert_eq!((bearer(&b), bearer(&HeaderMap::new())), ("s3cret", ""));
     }
 
     #[test]
@@ -659,7 +573,6 @@ mod tests {
         assert_eq!(from("172.20.1.2"), ip("203.0.113.9"));
         assert_eq!(from("192.168.1.5"), ip("192.168.1.5"));
         assert!(trusted_proxies(&["NONE".into()]).unwrap().is_empty() && trusted_proxies(&["x".into()]).is_err() && trusted_proxies(&["none".into(), "10.0.0.1".into()]).is_err());
-        assert!(Range::parse("::/0").unwrap().contains(ip("2001:db8::1")) && !Range::parse("10.0.0.0/8").unwrap().contains(ip("::1")));
     }
 
     #[test]

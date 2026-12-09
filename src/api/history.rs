@@ -2,7 +2,7 @@
 //! file, restoration (applied like any change: validated, reloaded or put back).
 
 use super::Shared;
-use crate::app::{bad, ok, ApiResult};
+use crate::http::error::{bad, ok, ApiResult};
 use crate::caddy::Op;
 use crate::history::{self, Version};
 use axum::extract::{Query, State};

@@ -3,11 +3,12 @@
 //! over TLS: as OpenID Connect Core 3.1.3.7 allows, TLS stands for its
 //! signature; its issuer, audience, expiry and nonce are checked.
 
-use super::session::{b64, token, unb64, Keys};
+use super::session::Keys;
+use crate::util::crypto::{b64, digest, token, unb64};
+use crate::util::time::now_secs as now;
 use crate::config::OidcConfig;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 
 /// Kind of the signed cookie of a login under way
@@ -132,7 +133,7 @@ impl Oidc {
     pub async fn start(&self, keys: &Keys, next: String) -> Result<(String, String), Fail> {
         let m = self.meta().await?;
         let p = Pending { state: token(), nonce: token(), verifier: token(), next, exp: now() + PENDING_SECS };
-        let challenge = b64(&Sha256::digest(p.verifier.as_bytes()));
+        let challenge = b64(&digest(&p.verifier));
         let query = [
             ("response_type", "code"),
             ("client_id", &self.cfg.client_id),
@@ -163,7 +164,7 @@ impl Oidc {
         let mut form = vec![("grant_type", "authorization_code".to_string()), ("code", code.to_string()), ("redirect_uri", self.redirect_uri.clone()), ("code_verifier", p.verifier.clone())];
         let mut req = self.agent.post(&m.token_endpoint);
         if basic {
-            let enc = |s: &str| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
+            let enc = crate::util::text::url_encode;
             let pair = format!("{}:{}", enc(&self.cfg.client_id), enc(&self.cfg.client_secret));
             req = req.set("Authorization", &format!("Basic {}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, pair)));
         } else {
@@ -195,7 +196,7 @@ impl Oidc {
                     }
                 }
                 Ok(_) => eprintln!("auth: OIDC userinfo for another subject, ignored"),
-                Err(e) => eprintln!("auth: OIDC userinfo: {}", crate::app::loggable(&e.to_string())),
+                Err(e) => eprintln!("auth: OIDC userinfo: {}", crate::util::text::loggable(&e.to_string())),
             }
         }
         let groups = strings(&claims[&self.cfg.groups_claim]);
@@ -316,10 +317,6 @@ fn http_err(e: ureq::Error) -> String {
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tokio::task::spawn_blocking(f).await.map_err(|e| e.to_string())?
-}
-
-fn now() -> u64 {
-    crate::app::now() as u64
 }
 
 #[cfg(test)]

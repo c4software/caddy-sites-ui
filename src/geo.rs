@@ -1,7 +1,7 @@
 //! IP geolocation with the free DB-IP "IP to City Lite" database (CC BY 4.0),
 //! downloaded at startup and refreshed each month.
 
-use crate::sync::ReadWrite;
+use crate::util::sync::ReadWrite;
 use flate2::read::GzDecoder;
 use maxminddb::{geoip2, Mmap, Reader};
 use serde::Serialize;
@@ -81,7 +81,7 @@ impl Geo {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir)?;
         }
-        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_secs();
+        let now = crate::util::time::now_secs();
         // This month's file appears in the first days of the month: fall back
         // to the previous one
         let mut last_err = None;

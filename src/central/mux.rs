@@ -35,8 +35,8 @@ const BUDGET: usize = 32 << 20;
 type Item = (Event, Option<tokio::sync::OwnedSemaphorePermit>);
 
 pub async fn events(State(c): State<Arc<Central>>, req: Request) -> Response {
-    let user = req.extensions().get::<crate::auth::User>().cloned();
-    let who = user.as_ref().map(|u| crate::agent::encode(&u.name));
+    let user = req.extensions().get::<crate::http::protocol::User>().cloned();
+    let who = user.as_ref().map(|u| crate::util::text::url_encode(&u.name));
     // Few events waiting for a slow page: an agent cannot fill the central's memory
     let (tx, rx) = mpsc::channel::<Item>(64);
     let budget = Arc::new(tokio::sync::Semaphore::new(BUDGET));
@@ -113,7 +113,7 @@ async fn read(c: &Central, s: &Server, who: Option<&str>, tx: &mpsc::Sender<Item
     }
     let mut req = axum::http::Request::get(format!("{}/api/events", s.cfg.url)).header(header::AUTHORIZATION, format!("Bearer {}", s.cfg.token.0)).header(header::ACCEPT, "text/event-stream");
     if let Some(w) = who {
-        req = req.header(crate::agent::USER_HEADER, w);
+        req = req.header(crate::http::protocol::USER_HEADER, w);
     }
     let req = req.body(Body::empty()).map_err(|e| e.to_string())?;
     let res = match tokio::time::timeout(Duration::from_secs(30), c.client.request(req)).await {
@@ -146,7 +146,7 @@ async fn read(c: &Central, s: &Server, who: Option<&str>, tx: &mpsc::Sender<Item
             let event = if event.is_empty() { "req".to_string() } else { event };
             // One hello per stream: the large one
             if !accepted(&event, &data) || (event == "hello" && std::mem::replace(&mut said_hello, true)) {
-                eprintln!("central: event {} of {} dropped ({} bytes): not one the page takes", crate::app::loggable(&event), name, data.len());
+                eprintln!("central: event {} of {} dropped ({} bytes): not one the page takes", crate::util::text::loggable(&event), name, data.len());
                 continue;
             }
             let held = tokio::select! {

@@ -3,30 +3,12 @@
 
 use crate::config::Config;
 use crate::history::{self, History};
-use std::os::unix::fs::MetadataExt;
+use crate::util::fs::write_owned;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::process::Command;
 use tokio::sync::Mutex;
-
-/// Atomic write (unique temporary file + rename), owned like `owner_of`
-pub fn write_owned(path: &std::path::Path, content: &[u8], owner_of: &std::path::Path) -> std::io::Result<()> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static N: AtomicU64 = AtomicU64::new(0);
-    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let tmp = path.with_file_name(format!(".{name}.{}-{}.tmp-ui", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-    if let Err(e) = std::fs::write(&tmp, content) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    if let Ok(meta) = std::fs::metadata(owner_of) {
-        let _ = std::os::unix::fs::chown(&tmp, Some(meta.uid()), Some(meta.gid()));
-    }
-    std::fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
-}
 
 pub enum Op {
     Write(PathBuf, String),
@@ -114,8 +96,8 @@ impl Caddy {
         let caddyfile = self.cfg.caddyfile.to_string_lossy().to_string();
         let user = running_as_root().then_some(NOBODY);
         let json = self.exec(&["adapt", "--config", &caddyfile, "--adapter", "caddyfile"], user).await?;
-        let file = std::env::temp_dir().join(format!("caddy-sites-ui-{}.json", crate::auth::session::token()));
-        crate::auth::session::write_private(&file, &String::from_utf8_lossy(&json)).map_err(|e| format!("configuration adaptée non écrite : {e}"))?;
+        let file = std::env::temp_dir().join(format!("caddy-sites-ui-{}.json", crate::util::crypto::token()));
+        crate::util::fs::write_private(&file, &String::from_utf8_lossy(&json)).map_err(|e| format!("configuration adaptée non écrite : {e}"))?;
         // Removed however this ends (it holds Caddy's expanded {$VAR})
         let _gone = Removed(file.clone());
         let path = file.to_string_lossy().to_string();

@@ -3,17 +3,18 @@
 //! last 5 minutes, certificates that expire. Read-only: this tool sends
 //! nothing, the monitoring tool polls this and decides when to warn.
 
-use crate::sync::Locked;
+use crate::util::sync::Locked;
 use super::stats::hosts_of;
 use super::Shared;
-use crate::app::{internal, now, ApiResult};
+use crate::http::error::{internal, ApiResult};
+use crate::util::time::now_secs;
 use axum::extract::State;
 use axum::Json;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
 pub async fn get(State(app): Shared) -> ApiResult {
-    let t = now() as i64;
+    let t = now_secs() as i64;
     let list = app.site_list().map_err(|e| internal("sites illisibles", e))?;
 
     // Targets that do not answer, with the enabled sites using them. Checked
@@ -57,7 +58,7 @@ pub async fn get(State(app): Shared) -> ApiResult {
             let n: u64 = agg
                 .hosts
                 .iter()
-                .filter(|(h, _)| hosts.iter().any(|s| crate::stats::covers(s, h)))
+                .filter(|(h, _)| hosts.iter().any(|s| crate::util::net::covers(s, h)))
                 .map(|(_, m)| m.range(from..).map(|(_, b)| b.errors).sum::<u64>())
                 .sum();
             if n > 0 {

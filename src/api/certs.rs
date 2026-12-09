@@ -1,7 +1,8 @@
 //! Certificates of the sites: which one serves each host, until when.
 
 use super::Shared;
-use crate::app::{internal, ApiResult, App};
+use crate::app::App;
+use crate::http::error::{internal, ApiResult};
 use crate::certs;
 use axum::extract::State;
 use axum::Json;
@@ -42,7 +43,7 @@ pub fn certs_view(app: &App, list: &[crate::sites::SiteInfo]) -> CertsView {
     // Per certificate (index in `all`): the hosts it serves
     let mut serves: Vec<Vec<Served>> = (0..all.len()).map(|_| Vec::new()).collect();
     let mut missing = Vec::new();
-    let now = crate::app::now() as i64;
+    let now = crate::util::time::now_secs() as i64;
     for s in list.iter().filter(|s| s.enabled) {
         for host in s.hosts.iter().filter_map(|h| certs::tls_host(h)) {
             let served = Served { site: s.name.clone(), host: host.clone() };

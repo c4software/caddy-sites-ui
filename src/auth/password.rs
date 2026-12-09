@@ -3,7 +3,6 @@
 
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
-use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 pub enum Stored {
@@ -31,14 +30,14 @@ impl Stored {
     pub fn verify(&self, given: &str) -> bool {
         match self {
             Stored::Hash(h) => PasswordHash::new(h).is_ok_and(|ph| Argon2::default().verify_password(given.as_bytes(), &ph).is_ok()),
-            Stored::Plain(p) => Sha256::digest(p.as_bytes()).ct_eq(&Sha256::digest(given.as_bytes())).into(),
+            Stored::Plain(p) => crate::util::crypto::digest(p).ct_eq(&crate::util::crypto::digest(given)).into(),
         }
     }
 }
 
 /// Argon2id hash of a password, as AUTH_PASSWORD_HASH takes it
 pub fn hash(password: &str) -> anyhow::Result<String> {
-    let salt = SaltString::encode_b64(&super::session::random::<16>()).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let salt = SaltString::encode_b64(&crate::util::crypto::random::<16>()).map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(Argon2::default().hash_password(password.as_bytes(), &salt).map_err(|e| anyhow::anyhow!("{e}"))?.to_string())
 }
 

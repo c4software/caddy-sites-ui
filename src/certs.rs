@@ -94,18 +94,6 @@ pub fn scan(data_dir: &Path) -> Option<Vec<Cert>> {
     Some(out)
 }
 
-/// Whether a certificate name covers a host (`*.example.com` covers one label)
-pub fn covers(name: &str, host: &str) -> bool {
-    let (name, host) = (name.to_ascii_lowercase(), host.to_ascii_lowercase());
-    if name == host {
-        return true;
-    }
-    match name.strip_prefix("*.") {
-        Some(base) => host.split_once('.').is_some_and(|(label, rest)| !label.is_empty() && label != "*" && rest == base),
-        None => false,
-    }
-}
-
 /// Index of the certificate Caddy serves for a host
 pub fn for_host(certs: &[Cert], host: &str, now: i64) -> Option<usize> {
     // A valid certificate before an expired one left on disk; then, as Caddy,
@@ -114,18 +102,9 @@ pub fn for_host(certs: &[Cert], host: &str, now: i64) -> Option<usize> {
     certs
         .iter()
         .enumerate()
-        .filter(|(_, c)| c.names.iter().any(|n| covers(n, host)))
+        .filter(|(_, c)| c.names.iter().any(|n| crate::util::net::covers(n, host)))
         .max_by_key(|(_, c)| (c.not_after > now, exact(c), c.not_after))
         .map(|(i, _)| i)
-}
-
-/// A site address without its scheme (any case)
-pub fn without_scheme(address: &str) -> &str {
-    let a = address.trim();
-    match a.find("://") {
-        Some(i) if a[..i].eq_ignore_ascii_case("https") || a[..i].eq_ignore_ascii_case("http") => &a[i + 3..],
-        _ => a,
-    }
 }
 
 /// Host of a site address that gets a certificate: no scheme http://, no port 80
@@ -134,7 +113,7 @@ pub fn tls_host(address: &str) -> Option<String> {
         return None;
     }
     // A path matcher after the host (example.com/api) is not part of it
-    let a = without_scheme(address).split('/').next().unwrap_or_default();
+    let a = crate::util::net::authority(address);
     let (host, port) = match a.rsplit_once(':') {
         Some((h, p)) if !h.contains(':') || h.ends_with(']') => (h, Some(p)),
         _ => (a, None),
@@ -148,16 +127,6 @@ pub fn tls_host(address: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn wildcards() {
-        assert!(covers("app.example.com", "APP.example.com"));
-        assert!(covers("*.example.com", "app.example.com"));
-        assert!(!covers("*.example.com", "a.b.example.com"));
-        assert!(!covers("*.example.com", "example.com"));
-        assert!(covers("*.example.com", "*.example.com"));
-        assert!(!covers("app.example.com", "other.example.com"));
-    }
 
     #[test]
     fn site_hosts() {

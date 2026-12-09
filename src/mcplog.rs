@@ -2,7 +2,7 @@
 //! and how it ended. Kept in STATE_DIR/mcp-log.jsonl (0600, one line per
 //! call, the last MAX kept), read by the settings page.
 
-use crate::sync::Locked;
+use crate::util::sync::Locked;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -186,7 +186,7 @@ impl Log {
 
     fn rewrite(&self, all: &VecDeque<Entry>) -> std::io::Result<()> {
         let text: String = all.iter().filter_map(|e| serde_json::to_string(e).ok()).map(|l| l + "\n").collect();
-        crate::auth::session::write_private(&self.path, &text)
+        crate::util::fs::write_private(&self.path, &text)
     }
 
     fn append(&self, line: &str) -> std::io::Result<()> {
@@ -209,7 +209,7 @@ mod tests {
 
     #[test]
     fn kept_and_cut() {
-        let dir = std::env::temp_dir().join(format!("csu-mcplog-{}-{}", std::process::id(), crate::auth::session::token()));
+        let dir = std::env::temp_dir().join(format!("csu-mcplog-{}-{}", std::process::id(), crate::util::crypto::token()));
         let log = Log::load(&dir);
         let e = |i: usize, write: bool| Entry { t: i as u64, token: "Claude".into(), tool: "x".into(), args: "{}".into(), write, ok: true, error: None, ms: 1 };
         for i in 0..2 * MAX + 5 {
@@ -244,7 +244,7 @@ mod tests {
         assert_eq!(short_n("ab\u{1b}", 2), "ab");
         assert!(error_text("refused: Bearer csu_x").contains("masqué"));
         // Bounded names
-        let dir = std::env::temp_dir().join(format!("csu-mcplog-n-{}-{}", std::process::id(), crate::auth::session::token()));
+        let dir = std::env::temp_dir().join(format!("csu-mcplog-n-{}-{}", std::process::id(), crate::util::crypto::token()));
         let log = Log::load(&dir);
         log.add(Entry { t: 0, token: "t".into(), tool: "x".repeat(10_000), args: String::new(), write: false, ok: false, error: None, ms: 0 });
         assert!(log.recent(1, false)[0].tool.chars().count() <= MAX_NAME + 1);

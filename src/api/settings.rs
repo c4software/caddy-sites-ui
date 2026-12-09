@@ -1,7 +1,8 @@
 //! Settings page: snippet roles, access restrictions, snippets as text.
 
 use super::Shared;
-use crate::app::{bad, ok, read_conf, ApiResult, App};
+use crate::app::{read_conf, App};
+use crate::http::error::{bad, ok, ApiResult};
 use crate::caddy::Op;
 use crate::config::AccessProfile;
 use crate::settings;
@@ -9,7 +10,6 @@ use axum::extract::{Path, State};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
-
 
 fn discover(app: &App) -> Vec<settings::SnippetInfo> {
     settings::discover(&app.cfg.conf_dir, &app.cfg.caddyfile)

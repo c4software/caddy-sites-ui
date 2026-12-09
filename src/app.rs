@@ -1,15 +1,13 @@
-//! State shared by the HTTP handlers and the background workers, and the
-//! error type of the API.
+//! State shared by the HTTP handlers and the background workers.
 
-use crate::sync::{Locked, ReadWrite};
+use crate::http::error::{bad, internal, ApiError};
+use crate::util::sync::{Locked, ReadWrite};
 use crate::caddy::{self, Caddy};
 use crate::config::{Config, Snippets};
 use crate::geo::Geo;
 use crate::logs::Logs;
 use crate::{health, settings, sites};
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -246,7 +244,7 @@ impl App {
     pub fn save_settings(&self, saved: settings::Saved) -> Result<(), ApiError> {
         settings::check(&saved).map_err(bad)?;
         let json = serde_json::to_string_pretty(&saved).map_err(|e| internal("Réglages illisibles", e))? + "\n";
-        write_text(&self.cfg.conf_dir.join(settings::FILE), &json, &self.cfg.sites_dir)
+        crate::util::fs::write_owned(&self.cfg.conf_dir.join(settings::FILE), json.as_bytes(), &self.cfg.sites_dir)
             .map_err(|e| internal("Réglages non enregistrés", e))?;
         *self.settings.writing() = saved;
         self.forget_conf();
@@ -280,49 +278,9 @@ pub fn read_conf(path: &Path) -> Result<String, ApiError> {
     std::fs::read_to_string(path).map_err(|e| internal("Lecture du fichier impossible", e))
 }
 
-/// Atomic write of a text file, owned like `owner_of`
-pub fn write_text(path: &Path, content: &str, owner_of: &Path) -> std::io::Result<()> {
-    caddy::write_owned(path, content.as_bytes(), owner_of)
-}
-
-pub fn now() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64()
-}
-
-// ---------------------------------------------------------------- errors
-
-/// Status, message for the page, technical detail
-pub struct ApiError(pub StatusCode, pub String, pub String);
-
-pub type ApiResult = Result<Json<Value>, ApiError>;
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        (self.0, Json(json!({ "error": self.1, "detail": self.2 }))).into_response()
-    }
-}
-
-pub fn bad(msg: impl Into<String>) -> ApiError {
-    ApiError(StatusCode::BAD_REQUEST, msg.into(), String::new())
-}
-
 /// Targets of the enabled sites of a list
 pub fn upstreams_of(list: &[sites::SiteInfo]) -> Vec<String> {
     list.iter().filter(|s| s.enabled).flat_map(|s| s.features.upstreams.iter().cloned()).collect()
-}
-
-/// Text from outside (a request, a provider) as one line of the server's
-/// log: control characters replaced, length bounded
-pub fn loggable(s: &str) -> String {
-    s.chars().take(200).map(|c| if c.is_control() { '?' } else { c }).collect()
-}
-
-pub fn internal(msg: &str, e: impl std::fmt::Display) -> ApiError {
-    ApiError(StatusCode::INTERNAL_SERVER_ERROR, msg.into(), e.to_string())
-}
-
-pub fn ok() -> ApiResult {
-    Ok(Json(json!({ "ok": true })))
 }
 
 impl From<caddy::Failure> for ApiError {

@@ -2,7 +2,7 @@
 //! included) at startup, then new lines as they come, across rotations.
 //! Keeps per-IP and per-site statistics and sends each request to the browsers.
 
-use crate::sync::Locked;
+use crate::util::sync::Locked;
 use crate::config::Config;
 use crate::geo::Geo;
 use flate2::read::GzDecoder;
@@ -22,30 +22,6 @@ const MAX_IPS: usize = 100_000;
 const MAX_HOSTS: usize = 2_000;
 const MAX_HOSTS_PER_IP: usize = 32;
 const MAX_LINE: usize = 64 * 1024;
-
-/// Cuts a string to `max` bytes on a character boundary
-fn cut(mut s: String, max: usize) -> String {
-    if s.len() > max {
-        let mut n = max;
-        while !s.is_char_boundary(n) {
-            n -= 1;
-        }
-        s.truncate(n);
-        s.push('…');
-    }
-    s
-}
-
-/// Host header without port, IPv6 literals kept whole
-pub fn host_name(h: &str) -> String {
-    let h = h.trim();
-    let name = if let Some(rest) = h.strip_prefix('[') {
-        rest.split(']').next().unwrap_or("")
-    } else {
-        h.rsplit_once(':').filter(|(_, p)| p.chars().all(|c| c.is_ascii_digit())).map(|(n, _)| n).unwrap_or(h)
-    };
-    cut(name.to_lowercase(), 253)
-}
 
 /// Calls `f` with each line of a reader until it returns false; a bad byte
 /// or an endless line skips that line only, without holding it in memory
@@ -240,14 +216,6 @@ fn rotated_name(file: &str, stem: &str, name: &str) -> bool {
     caddy || logrotate
 }
 
-/// An IPv4 address written as IPv6 (::ffff:a.b.c.d) as the IPv4 one
-pub fn unmapped(ip: IpAddr) -> IpAddr {
-    match ip {
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
-        ip => ip,
-    }
-}
-
 /// local: private networks; tailscale: CGNAT range and Tailscale IPv6; else public
 pub fn kind(ip: &IpAddr) -> &'static str {
     match &unmapped(*ip) {
@@ -335,7 +303,9 @@ pub struct Logs {
     geo: Arc<Geo>,
 }
 
-use crate::app::now;
+use crate::util::net::{host_name, unmapped};
+use crate::util::text::cut;
+use crate::util::time::now;
 
 impl Logs {
     pub fn new(cfg: Arc<Config>, geo: Arc<Geo>) -> Logs {
@@ -348,7 +318,7 @@ impl Logs {
     pub fn set_known(&self, addresses: Vec<String>) {
         let names = addresses
             .iter()
-            .map(|a| host_name(crate::certs::without_scheme(a).split('/').next().unwrap_or_default()))
+            .map(|a| crate::util::net::address_host(a))
             .filter(|h| !h.is_empty() && !h.contains('*'))
             .collect();
         *self.known.locked() = Arc::new(names);
@@ -777,11 +747,7 @@ mod tests {
 
     #[test]
     fn hosts() {
-        assert_eq!(host_name("Example.COM:443"), "example.com");
-        assert_eq!(host_name("[2001:db8::1]:443"), "2001:db8::1");
-        assert_eq!(host_name("a.example.com"), "a.example.com");
         assert_eq!(kind(&"::ffff:192.168.1.5".parse().unwrap()), "local");
-        assert_eq!(cut("é".repeat(10), 5), "éé…");
     }
 
     #[test]

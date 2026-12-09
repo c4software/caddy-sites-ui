@@ -4,10 +4,11 @@
 //! which gives as much), their SHA-256 only (each is shown once, when made). MCP_TOKEN and STATUS_TOKEN from the environment work too, unless
 //! the page turns them off.
 
+use crate::util::crypto::digest;
+use crate::util::time::now_secs as now;
 use crate::config::Config;
-use crate::sync::{Locked, ReadWrite};
+use crate::util::sync::{Locked, ReadWrite};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
@@ -112,10 +113,6 @@ pub struct Store {
     dir: PathBuf,
 }
 
-pub fn digest(token: &str) -> [u8; 32] {
-    Sha256::digest(token.as_bytes()).into()
-}
-
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -129,10 +126,6 @@ fn unhex(s: &str) -> Option<[u8; 32]> {
         *o = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()?;
     }
     Some(out)
-}
-
-pub fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 /// A name for the page: trimmed, one line, not too long
@@ -214,7 +207,7 @@ impl Tokens {
                 eprintln!("tokens: {} unreadable: every token refused", path.display());
                 return Tokens { broken: true, ..Tokens::default() };
             };
-            t.tokens.push(Token { id: crate::auth::session::token()[..12].to_string(), name: "MCP".into(), scope, servers: None, created: old.changed, sha256: sha, secret: None, digest: d });
+            t.tokens.push(Token { id: crate::util::crypto::token()[..12].to_string(), name: "MCP".into(), scope, servers: None, created: old.changed, sha256: sha, secret: None, digest: d });
         }
         if let Err(e) = t.save(dir) {
             eprintln!("tokens: {OLD_FILE} not taken into {FILE} ({e}): every token refused");
@@ -229,7 +222,7 @@ impl Tokens {
 
     fn save(&self, dir: &Path) -> std::io::Result<()> {
         let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        crate::auth::session::write_private(&dir.join(FILE), &text)
+        crate::util::fs::write_private(&dir.join(FILE), &text)
     }
 }
 
@@ -315,8 +308,8 @@ impl Store {
     /// A new token; a file that could not be read is replaced, with the
     /// environment's tokens off (to be turned back on on purpose)
     pub fn create(&self, name: String, scope: Scope, servers: Option<Vec<String>>) -> std::io::Result<(String, String)> {
-        let token = format!("csu_{}", crate::auth::session::token());
-        let id = crate::auth::session::token()[..12].to_string();
+        let token = format!("csu_{}", crate::util::crypto::token());
+        let id = crate::util::crypto::token()[..12].to_string();
         let d = digest(&token);
         let k = Token { id: id.clone(), name, scope, servers, created: now(), sha256: hex(&d), secret: None, digest: d };
         let mut t = self.state.writing();

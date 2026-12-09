@@ -12,12 +12,12 @@ mod status;
 pub mod stream;
 mod traffic;
 
-use crate::app::{ApiError, App};
+use crate::app::App;
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use axum::routing::{get, post, put};
 use axum::Router;
 use std::sync::Arc;
@@ -33,24 +33,6 @@ const TRAFFIC: [&str; 3] = ["/api/ips", "/api/recent", "/api/search"];
 /// Largest request body (a site file, a snippet)
 const MAX_BODY: usize = 1 << 20;
 
-fn refuse(status: StatusCode, msg: &str) -> Response {
-    ApiError(status, msg.into(), String::new()).into_response()
-}
-
-/// Asked by another site (browsers say so): refused, reads included (a log
-/// search costs; the page never asks across sites). A change without the
-/// page's header: refused. Here and at the central, in front of the agents
-pub fn refused_origin(req: &Request) -> Option<Response> {
-    if req.headers().get("sec-fetch-site").and_then(|v| v.to_str().ok()).is_some_and(|v| v != "same-origin" && v != "none") {
-        return Some(refuse(StatusCode::FORBIDDEN, "Requête venant d'un autre site"));
-    }
-    let read = req.method() == Method::GET || req.method() == Method::HEAD;
-    if !read && req.headers().get("x-requested-by").map(|v| v != "caddy-sites-ui").unwrap_or(true) {
-        return Some(refuse(StatusCode::FORBIDDEN, "En-tête x-requested-by manquant"));
-    }
-    None
-}
-
 /// Changes need the `x-requested-by` header: a cross-site form cannot send
 /// it without a CORS preflight, which this server never accepts. They run
 /// one at a time, from reading the files to saving the settings, in a task
@@ -58,7 +40,7 @@ pub fn refused_origin(req: &Request) -> Option<Response> {
 /// writing a file and putting it back. The body is read before waiting for
 /// the others, so that a slow client cannot hold them up.
 async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
-    if let Some(no) = refused_origin(&req) {
+    if let Some(no) = crate::http::security::refused_origin(&req) {
         return no;
     }
     if req.method() == Method::GET || req.method() == Method::HEAD {
@@ -77,17 +59,17 @@ async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Respons
     let (parts, body) = req.into_parts();
     let bytes = match tokio::time::timeout(Duration::from_secs(15), axum::body::to_bytes(body, MAX_BODY)).await {
         Ok(Ok(b)) => b,
-        Ok(Err(_)) => return refuse(StatusCode::PAYLOAD_TOO_LARGE, "Requête trop grande ou interrompue"),
-        Err(_) => return refuse(StatusCode::REQUEST_TIMEOUT, "Requête trop lente"),
+        Ok(Err(_)) => return crate::http::error::refuse(StatusCode::PAYLOAD_TOO_LARGE, "Requête trop grande ou interrompue"),
+        Err(_) => return crate::http::error::refuse(StatusCode::REQUEST_TIMEOUT, "Requête trop lente"),
     };
     // Who changed what, in the server's log (the central's user, a login or an MCP token)
-    let who = parts.extensions.get::<crate::auth::User>().map_or_else(|| "page".to_string(), |u| u.name.clone());
+    let who = parts.extensions.get::<crate::http::protocol::User>().map_or_else(|| "page".to_string(), |u| u.name.clone());
     let what = format!("{} {}", parts.method, parts.uri.path());
     let req = Request::from_parts(parts, Body::from(bytes));
     tokio::spawn(async move {
         let _one = app.edit.lock().await;
         let res = next.run(req).await;
-        eprintln!("change: {} by {}: {}", crate::app::loggable(&what), crate::app::loggable(&who), res.status().as_u16());
+        eprintln!("change: {} by {}: {}", crate::util::text::loggable(&what), crate::util::text::loggable(&who), res.status().as_u16());
         if res.status().is_success() {
             app.notify_sites();
             app.health.now.notify_one();
@@ -95,7 +77,7 @@ async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Respons
         res
     })
     .await
-    .unwrap_or_else(|_| refuse(StatusCode::INTERNAL_SERVER_ERROR, "Modification interrompue"))
+    .unwrap_or_else(|_| crate::http::error::refuse(StatusCode::INTERNAL_SERVER_ERROR, "Modification interrompue"))
 }
 
 pub fn router(app: Arc<App>) -> Router<Arc<App>> {
@@ -126,10 +108,7 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
         .route("/api/search", get(traffic::search))
         .layer(middleware::from_fn_with_state(app, guard))
         // Configuration and logs are not kept by a cache (the browser's, a proxy's)
-        .layer(middleware::map_response(|mut r: Response| async move {
-            r.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
-            r
-        }))
+        .layer(middleware::map_response(crate::http::security::no_store))
 }
 
 #[cfg(test)]

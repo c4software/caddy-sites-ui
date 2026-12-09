@@ -2,9 +2,9 @@
 //! changed and revoked here; those of the environment may be turned off.
 
 type Shared = State<std::sync::Arc<super::Central>>;
-use crate::app::{bad, internal, ok, ApiError, ApiResult};
+use crate::http::error::{bad, internal, ok, ApiError, ApiResult};
 use crate::mcp::FromMcp;
-use crate::sync::ReadWrite;
+use crate::util::sync::ReadWrite;
 use crate::tokens::{clean_name, Refused, Scope};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -95,7 +95,7 @@ pub async fn create(State(app): Shared, agent: Option<Extension<FromMcp>>, Json(
         return Err(bad(WIDE));
     }
     let (id, token) = app.tokens.create(name.clone(), scope, on.clone()).map_err(not_saved)?;
-    eprintln!("tokens: {} ({scope:?}{}) made on the settings page", crate::app::loggable(&name), on_text(&on));
+    eprintln!("tokens: {} ({scope:?}{}) made on the settings page", crate::util::text::loggable(&name), on_text(&on));
     Ok(Json(json!({ "id": id, "token": token })))
 }
 
@@ -114,7 +114,7 @@ fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<serde_json::
 }
 
 fn on_text(on: &Option<Vec<String>>) -> String {
-    on.as_ref().map(|l| format!(" on {}", crate::app::loggable(&l.join(", ")))).unwrap_or_default()
+    on.as_ref().map(|l| format!(" on {}", crate::util::text::loggable(&l.join(", ")))).unwrap_or_default()
 }
 
 pub async fn edit(State(app): Shared, agent: Option<Extension<FromMcp>>, Path(id): Path<String>, Json(b): Json<EditBody>) -> ApiResult {
@@ -142,7 +142,7 @@ pub async fn edit(State(app): Shared, agent: Option<Extension<FromMcp>>, Path(id
             Ok(())
         })
         .map_err(refused)?;
-    eprintln!("tokens: {}{what} changed on the settings page", crate::app::loggable(&id));
+    eprintln!("tokens: {}{what} changed on the settings page", crate::util::text::loggable(&id));
     ok()
 }
 
@@ -158,7 +158,7 @@ pub async fn revoke(State(app): Shared, agent: Option<Extension<FromMcp>>, Path(
             Ok(())
         })
         .map_err(refused)?;
-    eprintln!("tokens: {} revoked on the settings page", crate::app::loggable(&id));
+    eprintln!("tokens: {} revoked on the settings page", crate::util::text::loggable(&id));
     ok()
 }
 

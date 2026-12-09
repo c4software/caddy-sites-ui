@@ -253,7 +253,7 @@ pub struct SiteSpec {
     pub locations: Vec<Location>,
 }
 
-fn yes() -> bool {
+pub fn yes() -> bool {
     true
 }
 

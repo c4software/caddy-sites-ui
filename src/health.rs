@@ -4,7 +4,7 @@
 //! placeholders (`{…}`), Unix sockets, and loopback addresses (they are
 //! Caddy's own, not this container's).
 
-use crate::sync::Locked;
+use crate::util::sync::Locked;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -23,7 +23,7 @@ const PARALLEL: usize = 16;
 
 /// Loopback or unspecified (0.0.0.0, ::): this container, not Caddy's
 fn local_ip(ip: std::net::IpAddr) -> bool {
-    let ip = crate::logs::unmapped(ip);
+    let ip = crate::util::net::unmapped(ip);
     ip.is_loopback() || ip.is_unspecified()
 }
 
@@ -92,7 +92,6 @@ pub fn address(upstream: &str) -> Option<(String, u16)> {
     Some((host, port))
 }
 
-
 /// One check: Ok, or why it failed. `local`: also connect to
 /// loopback and unspecified addresses (tests only)
 async fn probe_addrs(host: &str, port: u16, local: bool) -> Result<(), String> {
@@ -137,7 +136,7 @@ impl Checks {
         .buffered(PARALLEL)
         .collect()
         .await;
-        let t = crate::app::now() as u64;
+        let t = crate::util::time::now_secs();
         let mut state = self.state.locked();
         let before: HashMap<String, bool> = state.iter().map(|(k, v)| (k.clone(), v.ok)).collect();
         let mut next = HashMap::new();
@@ -173,17 +172,17 @@ impl Checks {
 
     /// Seconds since the last check (all of them when there was none)
     pub fn age(&self) -> u64 {
-        (crate::app::now() as u64).saturating_sub(self.checked.load(Ordering::Relaxed))
+        (crate::util::time::now_secs()).saturating_sub(self.checked.load(Ordering::Relaxed))
     }
 
     /// A monitoring tool asked for the state: the checks go on for a while
     pub fn asked(&self) {
-        self.asked.store(crate::app::now() as u64, Ordering::Relaxed);
+        self.asked.store(crate::util::time::now_secs(), Ordering::Relaxed);
     }
 
     /// Checks are needed while a page is open, or a monitoring tool asked lately
     pub fn wanted(&self, pages: usize) -> bool {
-        pages > 0 || (crate::app::now() as u64).saturating_sub(self.asked.load(Ordering::Relaxed)) < WATCHED
+        pages > 0 || (crate::util::time::now_secs()).saturating_sub(self.asked.load(Ordering::Relaxed)) < WATCHED
     }
 
     pub fn snapshot(&self) -> HashMap<String, Health> {

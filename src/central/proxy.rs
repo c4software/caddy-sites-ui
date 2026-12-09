@@ -38,7 +38,7 @@ fn ok_rest(rest: &str) -> bool {
 
 pub async fn handle(State(c): State<Arc<Central>>, Path((server, _)): Path<(String, String)>, req: Request) -> Response {
     let Some(s) = c.server(&server).filter(|_| crate::config::ok_server_name(&server)).cloned() else {
-        return fail(StatusCode::NOT_FOUND, format!("Serveur inconnu : {}", crate::app::loggable(&server)));
+        return fail(StatusCode::NOT_FOUND, format!("Serveur inconnu : {}", crate::util::text::loggable(&server)));
     };
     // From the path as sent, not as decoded: an encoded / or ? stays what it is
     let prefix = format!("/api/s/{server}");
@@ -64,7 +64,7 @@ pub async fn relay(c: &Arc<Central>, s: Arc<Server>, rest: &str, req: Request) -
         return fail(StatusCode::BAD_GATEWAY, format!("{name} injoignable : {why}"));
     }
     let (parts, body) = req.into_parts();
-    let user = parts.extensions.get::<crate::auth::User>().cloned();
+    let user = parts.extensions.get::<crate::http::protocol::User>().cloned();
     let body = if parts.method == Method::GET || parts.method == Method::HEAD {
         Body::empty()
     } else {
@@ -83,7 +83,7 @@ pub async fn relay(c: &Arc<Central>, s: Arc<Server>, rest: &str, req: Request) -
     }
     out = out.header(header::AUTHORIZATION, format!("Bearer {}", s.cfg.token.0));
     if let Some(u) = &user {
-        out = out.header(crate::agent::USER_HEADER, crate::agent::encode(&u.name));
+        out = out.header(crate::http::protocol::USER_HEADER, crate::util::text::url_encode(&u.name));
     }
     let Ok(out) = out.body(body) else {
         return fail(StatusCode::BAD_REQUEST, "Requête invalide".into());
@@ -132,7 +132,7 @@ pub async fn relay(c: &Arc<Central>, s: Arc<Server>, rest: &str, req: Request) -
 
 /// A live stream relayed until the central stops, the page's session ends,
 /// or the agent says nothing for too long
-fn live(c: &Arc<Central>, user: Option<crate::auth::User>, body: Body) -> Body {
+fn live(c: &Arc<Central>, user: Option<crate::http::protocol::User>, body: Body) -> Body {
     use futures_util::StreamExt as _;
     let mut closing = c.closing.subscribe();
     let central = c.clone();

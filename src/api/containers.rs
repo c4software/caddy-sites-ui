@@ -2,7 +2,7 @@
 //! target to write for each, and the sites already pointing at them.
 
 use super::Shared;
-use crate::app::{internal, ApiResult};
+use crate::http::error::{internal, ApiResult};
 use crate::{docker, health};
 use axum::extract::State;
 use axum::Json;
