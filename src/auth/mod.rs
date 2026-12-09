@@ -354,7 +354,7 @@ pub async fn gate(State(app): State<Arc<App>>, mut req: Request, next: Next) -> 
     }
     // A status token: what it opens only, the login off too (a token of one
     // server reads that one's state, never all of them)
-    if req.method() == axum::http::Method::GET && (path == "/api/status" || path.starts_with("/api/s/")) {
+    if (req.method() == axum::http::Method::GET || req.method() == axum::http::Method::HEAD) && (path == "/api/status" || path.starts_with("/api/s/")) {
         if let Some(g) = status_bearer(&app.tokens, req.headers()) {
             if status_allowed(&app, path, &g) {
                 app.tokens.note_used(&g);

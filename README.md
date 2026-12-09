@@ -6,6 +6,11 @@ watches the traffic live. Single Rust binary, page embedded in it (Alpine.js wit
 Tailwind and Leaflet, all served by the binary: no CDN; Tailwind is compiled when the image
 is built, `scripts/css.sh` by hand). The interface is in French.
 
+One page drives one Caddy or several: the same image runs as an **agent** next to each Caddy (its files,
+logs and certificates, no page) and as the **central** (the page, the login, the tokens, the MCP server),
+which drives the agents. A single Caddy is one central and one agent; another server adds its Caddy and an
+agent (see [Several servers](#several-servers)). Coming from 0.x: [Migrating to 1.0](#migrating-to-10).
+
 ![Tour: dashboard, Ctrl+K, a site's page with its live requests, its feed and live map, then a site's form and its tabs](docs/tour.gif)
 
 ![Sites](docs/sites.png)
@@ -75,7 +80,10 @@ is built, `scripts/css.sh` by hand). The interface is in French.
   password from the environment; or none, behind Caddy's own protection as before (see *Login*).
 - **MCP server** for an agent: the state, sites, traffic, logs and certificates, and for a token with that right
   sites and blocks changed through the same checks (see *MCP server*).
-- **Access tokens** made, changed and revoked on the settings page, one per tool or agent (see *Access tokens*).
+- **Access tokens** made, changed and revoked on the settings page, one per tool or agent, for every server
+  or only some (see *Access tokens*).
+- **Several servers** from one page: a server selector, and an « all servers » view that puts the
+  dashboard, sites, request feed, certificates and map of every server together (see *Several servers*).
 - **Starts from nothing**: on an empty directory it writes a working `Caddyfile`, a
   `snippets.caddy` with a base snippet (JSON access log, headers) and a “private networks only”
   restriction.
@@ -87,14 +95,19 @@ is built, `scripts/css.sh` by hand). The interface is in French.
 | ![Map](docs/map.png) | ![Graph](docs/graph.png) |
 | ![Dashboard](docs/dashboard.png) | ![Site page](docs/site.png) |
 | ![Live map](docs/live.png) | ![Certificates](docs/certs.png) |
-| ![Ctrl+K](docs/palette.png) | |
+| ![Ctrl+K](docs/palette.png) | ![All servers](docs/servers.png) |
 
 ## Deploy
 
 ### New installation
 
 Create an empty directory, put this `docker-compose.yml` in it (also in
-[`examples/`](examples/docker-compose.yml)), then run `docker compose up -d`:
+[`examples/`](examples/docker-compose.yml)), give the agent a token, then start it:
+
+```sh
+echo "AGENT_TOKEN=$(openssl rand -hex 32)" > .env
+docker compose up -d
+```
 
 ```yaml
 services:
@@ -102,45 +115,75 @@ services:
     image: caddy:2-alpine
     restart: unless-stopped
     depends_on:
-      caddy-ui:
-        condition: service_healthy   # the Caddyfile exists once the UI is up
+      caddy-agent:
+        condition: service_healthy
     ports:
       - "80:80"
       - "443:443"
       - "443:443/udp"
     volumes:
       - ./conf:/etc/caddy
-      - ./config:/config         # admin socket, shared with the UI
+      - ./config:/config         # admin socket shared with the agent
       - ./data:/data             # certificates
       - ./logs:/var/log/caddy    # JSON access log
+
+  caddy-agent:
+    image: ghcr.io/c4software/caddy-sites-ui:latest
+    restart: unless-stopped
+    environment:
+      MODE: agent
+      AGENT_TOKEN: ${AGENT_TOKEN:?AGENT_TOKEN in .env}
+      AGENT_NAME: local
+      CADDY_ADMIN: unix//config/admin.sock
+      # Written into the first Caddyfile (Let's Encrypt account)
+      ACME_EMAIL: you@example.com
+      # Suggested suffix for new sites
+      BASE_DOMAIN: example.com
+      # Optional: a site for the page, reachable from private networks only
+      UI_HOST: caddy.example.com
+      UI_UPSTREAM: caddy-ui:8080
+      # Map centre
+      HOME_NAME: Home
+      HOME_LAT: "48.8566"
+      HOME_LON: "2.3522"
+    # No port published: only the central reaches it, on this Docker network
+    volumes:
+      - ./conf:/etc/caddy
+      - ./config:/config
+      - ./logs:/logs:ro
+      - ./data:/caddy-data:ro    # certificates (never the keys)
+      - ./geo:/geo               # DB-IP database, downloaded monthly
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      start_period: 5s
 
   caddy-ui:
     image: ghcr.io/c4software/caddy-sites-ui:latest
     restart: unless-stopped
     environment:
-      CADDY_ADMIN: unix//config/admin.sock
-      ACME_EMAIL: you@example.com      # written into the first Caddyfile
-      BASE_DOMAIN: example.com         # suggested suffix for new sites
-      UI_HOST: caddy.example.com       # optional: a site for this page, private networks only
-      HOME_NAME: Home                  # map centre
-      HOME_LAT: "48.8566"
-      HOME_LON: "2.3522"
+      MODE: central
+      # The agents: name=http://host:port, each with SERVER_TOKEN_<NAME>
+      SERVERS: local=http://caddy-agent:8080
+      SERVER_TOKEN_LOCAL: ${AGENT_TOKEN:?AGENT_TOKEN in .env}
+      # Names the page is reached by (besides addresses and localhost)
+      ALLOWED_HOSTS: caddy.example.com
     ports:
-      - "127.0.0.1:8080:8080"          # direct access, keep it local
+      # Direct access before UI_HOST works; keep it on localhost
+      - "127.0.0.1:8080:8080"
     volumes:
-      - ./conf:/etc/caddy
-      - ./config:/config
-      - ./logs:/logs:ro
-      - ./data:/caddy-data:ro          # certificates (never the keys)
-      - ./geo:/geo                     # DB-IP database, downloaded monthly
-      - ./state:/state                 # session key, logouts (never shared with Caddy)
+      - ./state:/state           # tokens, session key, logouts, MCP journal
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
       interval: 10s
       start_period: 5s
 ```
 
-On first start the UI writes:
+Two containers of the same image: `caddy-agent` (`MODE=agent`) sits next to Caddy with its files, and
+`caddy-ui` (`MODE=central`) is the page, which reaches the agent on the Docker network with the token of
+`.env`. The agent publishes no port.
+
+On first start the agent writes:
 
 ```
 conf/
@@ -154,9 +197,9 @@ conf/
 Open `https://caddy.example.com` from your local network (or `http://127.0.0.1:8080` on the
 server), then create sites with **Nouveau site**. Each one becomes `conf/sites/<name>.caddy`.
 
-The page has no login of its own. Keep it on a private network, or put a login in front of it.
-To do that, add a snippet with `forward_auth` or `basic_auth` in **Réglages**, choose it as the
-login brick, then turn on “Connexion obligatoire” for the UI site.
+The page has no login of its own unless you give it one (see *Login*). Without one, keep it on a private
+network, or put a login in front of it: add a snippet with `forward_auth` or `basic_auth` in **Réglages**,
+choose it as the login brick, then turn on “Connexion obligatoire” for the UI site.
 
 ### Existing Caddy
 
@@ -167,10 +210,10 @@ import snippets.caddy      # optional, any *.caddy next to the Caddyfile is read
 import sites/*.caddy
 ```
 
-Then:
+Then run the agent and the central as in the compose file above, and for the agent:
 
 1. Mount the Caddyfile directory read-write, and the access log directory read-only.
-2. Give the UI access to Caddy's admin endpoint (a shared unix socket, or `localhost:2019` in the same network namespace).
+2. Give the agent access to Caddy's admin endpoint (a shared unix socket, or `localhost:2019` in the same network namespace).
 3. Have your sites log in JSON (`log { output file … ; format json }`), usually from a shared snippet.
 4. Optionally, mount Caddy's data directory read-only at `/caddy-data` for the certificates view.
    Blocking addresses needs the block snippet imported by your base snippets and `order abort first` in
@@ -182,14 +225,74 @@ Then:
    which still gives full control of Docker to whoever controls this container).
 5. In **Réglages**, pick which of your snippets the form uses. A site file is shown with the form when it only holds what the form writes: the chosen snippets, `request_body`, and a single `reverse_proxy`, `redir`, or `root` + `file_server`. Other files open in the text editor.
 
-The UI runs `caddy validate` with its own Caddy binary. If you use plugins (DNS providers,
+The agent runs `caddy validate` with its own Caddy binary. If you use plugins (DNS providers,
 CrowdSec, rate limiting…), build the image on a Caddy image with the same modules:
 
 ```sh
 docker build --build-arg CADDY_IMAGE=your/caddy-with-plugins:latest -t caddy-sites-ui .
 ```
 
-Also give the UI the same environment as Caddy, for placeholders such as `{$DNS_API_TOKEN}`.
+Also give the agent the same environment as Caddy, for placeholders such as `{$DNS_API_TOKEN}`.
+
+### Several servers
+
+Each other server runs its Caddy and an agent; the central reaches the agents over a private network
+(a VPN such as Tailscale or WireGuard, or a LAN). On that server, the compose file above without `caddy-ui`,
+the agent's port published on the private address only:
+
+```yaml
+  caddy-agent:
+    image: ghcr.io/c4software/caddy-sites-ui:latest
+    environment:
+      MODE: agent
+      AGENT_TOKEN: ${AGENT_TOKEN:?AGENT_TOKEN in .env}   # its own: one token per agent
+      AGENT_NAME: vps
+      CADDY_ADMIN: unix//config/admin.sock
+      # … the rest as above
+    ports:
+      - "100.80.1.2:8080:8080"   # the private address only, never 0.0.0.0
+```
+
+and on the central, one more entry in `SERVERS` with its token:
+
+```yaml
+      SERVERS: local=http://caddy-agent:8080,vps=http://100.80.1.2:8080
+      SERVER_TOKEN_LOCAL: ${AGENT_TOKEN}
+      SERVER_TOKEN_VPS: ${VPS_AGENT_TOKEN}
+```
+
+`SERVER_TOKEN_<NAME>` is the name in upper case, `-` as `_`. The central speaks plain HTTP to the agents,
+with the agent's token as a bearer and the user's name for the agents' change log: use a network that is
+encrypted and private, never the Internet. An agent answers only with its token (`/healthz` aside), the
+central checks each one every 15 s (`/api/ping`, version included) and shows one that does not answer.
+
+The page has a server selector (also in the address, `?s=<name>`). Sites, settings, snippets, blocks and
+history stay each server's own: a change is made on one server. **Tous les serveurs** (`?s=*`) is for
+reading: the dashboard adds up the servers and has a card for each, the sites, request feed (live), certificates
+and map show every server's, each marked with its own; opening a site goes to its server. Ctrl+K finds the sites
+of every server. The MCP server and the tokens are the central's (see *Access tokens* and *MCP server*).
+
+![Sites of every server](docs/sites-servers.png)
+
+### Migrating to 1.0
+
+1.0 splits the old single container in two. Without `MODE`, the container stops at once and says so.
+With the compose file of 0.x (`caddy` and `caddy-ui`):
+
+1. Rename the `caddy-ui` service to `caddy-agent`, add `MODE: agent` and `AGENT_TOKEN` (from `.env`), keep its
+   volumes except `./state`, and point Caddy's `depends_on` to it.
+2. Add a `caddy-ui` service with `MODE: central`, `SERVERS: local=http://caddy-agent:8080`,
+   `SERVER_TOKEN_LOCAL` (the same token), the `./state:/state` volume and the published port. Keeping the
+   name `caddy-ui` keeps the site of the page (`UI_UPSTREAM`, `caddy-ui:8080`) as it is.
+3. Move the page's settings to the central: `OIDC_*`, `AUTH_*`, `PUBLIC_URL`, `SESSION_*`, `TRUSTED_PROXIES`,
+   `MCP_TOKEN`, `MCP_WRITE`, `STATUS_TOKEN`, `ALLOWED_HOSTS` (add the page's own name to it: the central does
+   not read the sites' hosts). Everything about Caddy stays on the agent (`CONF_DIR`, `CADDY_*`, `LOG_*`,
+   `GEO_DIR`, `HEALTH_INTERVAL`, `DOCKER_HOST`, `BASE_DOMAIN`, `HOME_*`, `ACME_EMAIL`, `UI_HOST`, `SNIPPET_*`…);
+   the agent says in its log which of the page's settings it ignores.
+
+The central takes the state of 0.x as it is (`./state`: tokens, session key, logouts, MCP journal): sessions,
+tokens and monitoring keep working. With one server, `/api/status` answers as before; MCP tools take an
+optional `server` argument.
 
 ## Settings page
 
@@ -239,6 +342,11 @@ already run. It gives that tool what it sees, at `GET /api/status`:
 - `errors_5min`, `refused_5min`: server errors (5xx) and requests refused by Caddy over the last 5
   minutes, all hosts, from the access log; `errors` splits the 5xx by enabled site (`ready` is false while the history is still being read at startup);
 - `certs`: certificates in use, `state` `expiring` or `expired`, `not_after` in seconds.
+
+With several servers, `/api/status` gives each one's under `servers` (by name; one that does not answer is
+`{"ok": false, "error": …}`), with `ok` false when one is not, and the counts added up (`targets_down`,
+`errors_5min`, `refused_5min`, `certs_expiring`). `/api/s/<server>/status` is one server's, in the form above.
+A token limited to one server reads that one's at `/api/status`.
 
 Without a login of its own (see *Login*), poll it from inside (the Docker network, or a port published on
 `127.0.0.1`), not through the public site. With one, send `Authorization: Bearer <token>` with a token from
@@ -302,7 +410,7 @@ the pages lead to the login and the API answers 401. Open without one: the login
 no data), `/healthz` for the container's healthcheck, `/mcp` and `/api/status` with an access token. Each change is logged with its author (`change: PUT /api/sites/app by alice: 200`).
 
 In every mode, the page answers only to the names it knows: an IP address, `localhost`, a name without a dot
-(a container), `PUBLIC_URL`, `UI_HOST`, `ALLOWED_HOSTS` and the sites' own hosts; any other `Host` gets 421. A web
+(a container), `PUBLIC_URL`, `UI_HOST` and `ALLOWED_HOSTS`; any other `Host` gets 421. A web
 page cannot then reach it through a name of its own pointed here (DNS rebinding). Site text typed in the editor
 may import snippets only, not files, and may not use `{file.…}`. Whatever its form, the text is read
 (imports, snippets, `{$VAR}`) by `caddy adapt` as the `nobody` user, which cannot read the session key or this
@@ -322,7 +430,11 @@ a name and its rights:
 | `write` (*Agent MCP · modification*) | also the tools that change sites (form's fields) and blocks |
 | `raw` (*Agent MCP · texte Caddyfile*) | also a site's Caddyfile text: as much power as the admin |
 
-Tokens are kept in `tokens.json` of `STATE_DIR` (0600, beside the session key, which gives as much) and compared
+With several servers, a token opens all of them (those added later too) or only some, chosen when it is made
+and changed in its line: limited to one, it sees and changes that one only, for MCP (the others are unknown
+to it) and for `/api/status`.
+
+Tokens are kept in `tokens.json` of `STATE_DIR` of the central (0600, beside the session key, which gives as much) and compared
 by their SHA-256; the page shows one again on demand, with the `claude mcp add` or `curl` command. The list shows
 when each was made and last used (since the start); rights change and a token is revoked from there, at once. `MCP_TOKEN` (with `MCP_WRITE`) and `STATUS_TOKEN` from the environment work as well
 and are listed with them; the page can turn them off. A file that cannot be read refuses every token until the
@@ -338,7 +450,8 @@ token opens it, `/mcp` does not exist.
 Read tools: `status`, `overview`, `list_sites`, `get_site` (with its Caddyfile text), `site_stats`,
 `recent_requests`, `search_logs`, `list_certificates`, `list_blocks`, `history`. With the `write` right, also:
 `create_site`, `update_site`, `set_site_enabled`, `delete_site`, `block_ip`, `unblock_ip`; sites are given with the
-form's fields (`spec`), and with `raw` also as Caddyfile text. Each tool is a request to the API, with
+form's fields (`spec`), and with `raw` also as Caddyfile text. With several servers, `list_servers` gives them and each other tool takes
+a `server` argument (required when the token opens more than one). Each tool is a request to the API, with
 its checks: a site Caddy refuses is put back and the tool says why. Changes are logged with `mcp:<token name>` as their author.
 
 The settings page (tab *MCP*) shows whether the server is on and through which tokens, the tools each right
@@ -358,8 +471,16 @@ claude mcp add --transport http caddy https://caddy-ui.example.com/mcp --header 
 
 ## Environment
 
+`MODE` is required. The central reads the page's settings (login, sessions, tokens, `ALLOWED_HOSTS`,
+`PUBLIC_URL`, `TRUSTED_PROXIES`, `LISTEN`, `STATE_DIR`); the agent reads all the others.
+
 | Variable | Default | |
 |---|---|---|
+| `MODE` | | `agent` (next to each Caddy) or `central` (the page) |
+| `AGENT_TOKEN` | | agent: the token the central gives (32 printable characters at least, `openssl rand -hex 32`) |
+| `AGENT_NAME` | | agent: its name, shown in the page's version line |
+| `SERVERS` | | central: the agents, `name=http://host:port,…` (lower case, digits and `-`) |
+| `SERVER_TOKEN_<NAME>` | | central: each agent's `AGENT_TOKEN` |
 | `CONF_DIR` | `/etc/caddy` | Caddyfile directory (read-write) |
 | `CADDYFILE` | `Caddyfile` | |
 | `SITES_SUBDIR` | `sites` | site files `<name>.caddy`; disabled ones are `<name>.caddy.off` |
@@ -391,7 +512,7 @@ claude mcp add --transport http caddy https://caddy-ui.example.com/mcp --header 
 | `OIDC_ALLOW_HTTP` | `off` | accept a provider in plain http (tests only) |
 | `AUTH_USER`, `AUTH_PASSWORD_HASH`, `AUTH_PASSWORD` | | one user and its password, when OIDC is not set |
 | `SESSION_SECRET` | | key of the session cookies; none: a key kept in `STATE_DIR` |
-| `STATE_DIR` | `/state` (image), `CONF_DIR/.caddy-sites-ui` | session key and logouts; not a folder Caddy reads |
+| `STATE_DIR` | `/state` (image) | central: tokens, session key, logouts, MCP journal; not a folder Caddy reads |
 | `ALLOWED_HOSTS` | | other names the page answers to, comma-separated |
 | `SESSION_HOURS` | `168` | how long a login lasts |
 | `AUTH_INSECURE_COOKIES` | `off` | cookies without `Secure` (plain http, tests only) |
@@ -416,7 +537,8 @@ docker build -t caddy-sites-ui .
 ```
 
 Layout:
-- `src/`: `main.rs` starts the workers and the server; `app.rs` holds the shared state; `api/` the HTTP
+- `src/`: `main.rs` starts the agent or the central; `agent.rs` the agent's gate; `central/` the central (relay
+  to the agents, multiplexed event stream, tokens), `mcp.rs` and `auth/` its MCP server and login; `app.rs` holds the shared state; `api/` the HTTP
   handlers (sites, settings, traffic, event stream); `web.rs` serves the page; `caddy.rs` applies changes
   (write, `caddy validate`, reload, put back on failure); `sites.rs`, `settings.rs` read and write
   Caddyfiles; `logs.rs`, `geo.rs` follow the access log and locate addresses.

@@ -15,7 +15,7 @@
       </button>
     </template>
     <!-- All servers: the sites of one only -->
-    <div x-show="allMode" class="flex flex-wrap items-center gap-2 sm:border-l sm:border-neutral-800 sm:pl-2">
+    <div x-show="allMode" class="flex flex-wrap items-center gap-2">
       <button @click="serverFilter = ''" class="px-2.5 py-1 rounded-full text-xs border" :class="!serverFilter ? 'bg-sky-200 text-sky-950 border-sky-200' : 'border-sky-900 text-sky-300 hover:border-sky-700'">Tous les serveurs</button>
       <template x-for="srv in servers" :key="srv.name">
         <button @click="serverFilter = srv.name" class="px-2.5 py-1 rounded-full text-xs border" :class="serverFilter === srv.name ? 'bg-sky-200 text-sky-950 border-sky-200' : 'border-sky-900 text-sky-300 hover:border-sky-700'">
