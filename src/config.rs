@@ -130,7 +130,7 @@ pub struct AuthConfig {
     pub user: Option<String>,
     pub password_hash: Option<String>,
     pub password: Option<String>,
-    /// Signs the session cookies; none: a key kept in the configuration directory
+    /// Signs the session cookies; none: a key kept in STATE_DIR
     pub session_secret: Option<String>,
     pub session_hours: u64,
     /// Address of the page as the browser sees it (https://…), for the OIDC callback
@@ -139,7 +139,7 @@ pub struct AuthConfig {
     pub status_token: Option<String>,
     /// Cookies without the Secure flag (plain http, tests only)
     pub insecure_cookies: bool,
-    /// Names the page may be asked by, besides PUBLIC_URL, UI_HOST, the sites' hosts and addresses
+    /// Names the page may be asked by, besides PUBLIC_URL, UI_HOST (given to the central) and addresses
     pub allowed_hosts: Vec<String>,
     /// Proxies whose X-Forwarded-For is believed, for the limit of failed logins
     pub trusted_proxies: Vec<String>,

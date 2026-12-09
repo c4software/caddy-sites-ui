@@ -1,8 +1,7 @@
 //! Access tokens without a session: the MCP server (/mcp) and the state for
 //! supervision tools (/api/status). Made, changed and revoked on the settings
 //! page and kept in STATE_DIR/tokens.json (0600, beside the session key,
-//! which gives as much), so the page can show them again; compared by their
-//! SHA-256. MCP_TOKEN and STATUS_TOKEN from the environment work too, unless
+//! which gives as much), their SHA-256 only (each is shown once, when made). MCP_TOKEN and STATUS_TOKEN from the environment work too, unless
 //! the page turns them off.
 
 use crate::config::Config;

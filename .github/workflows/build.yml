@@ -66,6 +66,10 @@ jobs:
       - if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         run: git checkout "$(git describe --tags --abbrev=0 --match 'v*')"
 
+      # The version built, tag or rebuild alike: X.Y.Z gets the fixes of the base image too
+      - id: ver
+        run: v=$(git describe --tags --exact-match --match 'v*'); echo "v=${v#v}" >> "$GITHUB_OUTPUT"
+
       # arm64 built emulated
       - uses: docker/setup-qemu-action@v3
 
@@ -86,7 +90,7 @@ jobs:
           tags: |
             type=raw,value=latest
             type=raw,value={{date 'YYYYMMDD'}}
-            type=semver,pattern={{version}}
+            type=raw,value=${{ steps.ver.outputs.v }}
             type=ref,event=pr
           labels: |
             caddy-sites-ui.base=${{ needs.check.outputs.base }}

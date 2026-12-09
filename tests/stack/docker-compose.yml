@@ -3,6 +3,7 @@
 #
 #   cd tests/stack
 #   docker compose up -d --build
+#   ./sites.sh               # app and api on each server
 #   ./traffic.sh             # some requests on both servers
 #   open http://localhost:38090   (alice@example.com / test-password)
 #   docker compose down      # ./reset.sh to start again from nothing

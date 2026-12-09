@@ -39,7 +39,7 @@ agent (see [Several servers](#several-servers)). Coming from 0.x: [Migrating to 
 - **Target health**: every 30 s (and right after a change), a TCP connection to each target of the enabled
   sites, while a page is open or a monitoring tool reads `/api/status` (nothing runs when nobody looks); a target that does not answer shows red in the list and the sidebar, with the reason and since when,
   and a filter lists those sites. Loopback addresses, Unix sockets and placeholders are not checked (they are
-  Caddy's, not this container's): the container must reach the targets, e.g. on Caddy's Docker network.
+  Caddy's, not the agent's): the agent must reach the targets, e.g. on Caddy's Docker network.
 - **Certificates**: the certificates Caddy obtained (read from its data directory, mounted read-only),
   with the sites each one serves and the time left. A certificate whose renewal is late (less than a third of
   its validity left, when Caddy renews) shows amber, then red; domains without a certificate are listed.
@@ -205,7 +205,7 @@ conf/
 ```
 
 Open `https://caddy.example.com` from your local network (or `http://127.0.0.1:8080` on the
-server), then create sites with **Nouveau site**. Each one becomes `conf/sites/<name>.caddy`.
+server, in Chrome or Firefox: Safari refuses the session cookie over plain http), then create sites with **Nouveau site**. Each one becomes `conf/sites/<name>.caddy`.
 
 The page logs in as `admin` with that password (OIDC instead: see *Login*).
 
@@ -259,7 +259,7 @@ the agent's port published on the private address only:
       AGENT_TOKEN: ${AGENT_TOKEN:?AGENT_TOKEN in .env}   # its own: one token per agent
       AGENT_NAME: vps
       CADDY_ADMIN: unix//config/admin.sock
-      # … the rest as above
+      # … the rest as above, without UI_HOST and UI_UPSTREAM (the page is served by the central's server)
     ports:
       - "100.80.1.2:8080:8080"   # the private address only, never 0.0.0.0
 ```
@@ -322,7 +322,8 @@ of every server. The MCP server and the tokens are the central's (see *Access to
 With the compose file of 0.x (`caddy` and `caddy-ui`):
 
 1. Rename the `caddy-ui` service to `caddy-agent`, add `MODE: agent` and `AGENT_TOKEN` (from `.env`), keep its
-   volumes except `./state`, remove its `ports` (the central publishes the page now), and point Caddy's
+   volumes except `./state`, remove its `ports` (the central publishes the page now), add
+   `stop_grace_period: 2m` (a change under way finishes before the stop), and point Caddy's
    `depends_on` to it.
 2. Add a `caddy-ui` service with `MODE: central`, `SERVERS: local=http://caddy-agent:8080`,
    `SERVER_TOKEN_LOCAL` (the same token), the `./state:/state` volume, the published port, and a
@@ -332,7 +333,8 @@ With the compose file of 0.x (`caddy` and `caddy-ui`):
    `MCP_TOKEN`, `MCP_WRITE`, `STATUS_TOKEN`, `ALLOWED_HOSTS` (add the page's own name to it: the central does
    not read the sites' hosts). Everything about Caddy stays on the agent (`CONF_DIR`, `CADDY_*`, `LOG_*`,
    `GEO_DIR`, `HEALTH_INTERVAL`, `DOCKER_HOST`, `BASE_DOMAIN`, `HOME_*`, `ACME_EMAIL`, `UI_HOST`, `SNIPPET_*`…);
-   the agent says in its log which of the page's settings it ignores.
+   the agent names in its log the main ones it ignores (`OIDC_ISSUER`, `AUTH_USER`, `MCP_TOKEN`,
+   `STATUS_TOKEN`, `PUBLIC_URL`).
 
 Tokens are no longer shown again (copy them where they are used before the upgrade, or make new ones), and
 with several servers one that writes names its servers.
@@ -340,6 +342,10 @@ with several servers one that writes names its servers.
 The central runs as user 10001 rather than root: at its start it gives it its `STATE_DIR` (files included).
 Where it cannot (rootless container with a single user, `cap_drop: ALL`, NFS), run it as that user
 (`user: "10001:10001"`, a `STATE_DIR` it owns).
+
+Outside the published image (which sets `STATE_DIR=/state`), the central requires `STATE_DIR`: an installation
+that kept its state under `CONF_DIR/.caddy-sites-ui` moves `tokens.json`, `session.key`, `logouts.json` and
+`mcp-log.jsonl` there (`history/` stays with the agent).
 
 Without a login of the page's own (no `AUTH_USER`, no OIDC), MCP tokens now read only: give the central a login
 to keep the `write` and `raw` rights (see *Login*).
@@ -434,7 +440,7 @@ then an automation on these sensors (above 0 for a few minutes, above a threshol
 notification. Uptime Kuma (*HTTP(s) - Json Query*, `ok`) or Gatus (`[BODY].ok == true`) work the same way.
 
 Up to 0.3.0 the tool sent alerts itself (`ALERT_TELEGRAM_*`, `ALERT_WEBHOOK_URL`, `ALERTS`): these
-variables are now ignored, with a line in the log at startup.
+variables are now ignored, with a line in the agent's log at startup.
 
 ## Login
 
@@ -469,8 +475,8 @@ end), and when the login settings change
 the pages lead to the login and the API answers 401. Open without one: the login, the page's own files (code,
 no data), `/healthz` for the container's healthcheck, `/mcp` and `/api/status` with an access token. Each change is logged with its author (`change: PUT /api/sites/app by alice: 200`).
 
-In every mode, the page answers only to the names it knows: an IP address, `localhost`, a name without a dot
-(a container), `PUBLIC_URL` and `ALLOWED_HOSTS` of the central; any other `Host` gets 421. A web
+In every mode, the page answers only to the names it knows: an IP address, `localhost` and `*.localhost`, a name
+without a dot (a container), `PUBLIC_URL`, `ALLOWED_HOSTS` (and `UI_HOST` when given to the central); any other `Host` gets 421. A web
 page cannot then reach it through a name of its own pointed here (DNS rebinding). Site text typed in the editor
 may import snippets only, not files, and may not use `{file.…}`. Whatever its form, the text is read
 (imports, snippets, `{$VAR}`) by `caddy adapt` as the `nobody` user, which cannot read the session key or this
@@ -532,7 +538,7 @@ the risk but does not remove it. Give `write` only to an agent whose changes are
 For Claude Code:
 
 ```sh
-claude mcp add --transport http caddy https://caddy-ui.example.com/mcp --header "Authorization: Bearer <token>"
+claude mcp add --transport http caddy https://caddy.example.com/mcp --header "Authorization: Bearer <token>"
 ```
 
 ## Environment
@@ -593,14 +599,16 @@ and the API refuses any request a browser marks as coming from another site (`Se
 served with a Content-Security-Policy (its own files and the map tiles only; no `unsafe-eval`: Alpine runs in its CSP build),
 `X-Frame-Options: DENY` and `nosniff`. A settings change and the snippet it touches are one change: both are
 put back if Caddy refuses it. Files are written atomically and keep the owner of the directory they are in;
-the container runs as root for that `chown` and to reach Caddy's admin socket. On `docker stop`, a change
+the agent runs as root for that `chown` and to reach Caddy's admin socket; the central leaves root for user
+10001 at its start. On `docker stop`, a change
 being applied is finished first. The container's healthcheck reads `/healthz`.
 
 ## Build
 
 ```sh
 cargo test
-cargo run          # with CONF_DIR, LOG_DIR… pointing to a test directory
+MODE=agent AGENT_TOKEN=$(openssl rand -hex 32) cargo run   # CONF_DIR, LOG_DIR… pointing to a test directory
+# MODE=central with SERVERS, SERVER_TOKEN_<NAME> and STATE_DIR for the page (tests/stack runs both)
 docker build -t caddy-sites-ui .
 ```
 
@@ -622,6 +630,7 @@ agents, the central and an OpenID Connect provider (Dex).
 CI (`.github/workflows/build.yml`) runs Clippy and the tests on each push and pull request. A `vX.Y.Z` tag
 builds the image (`linux/amd64` and `linux/arm64`) and publishes it to `ghcr.io/c4software/caddy-sites-ui` as `X.Y.Z`,
 `latest` and the date. A daily check rebuilds the last tag when the Caddy base image changes, and a weekly
-build picks up Alpine fixes.
+build picks up Alpine fixes: both publish it again under the same tags (`X.Y.Z` included). `latest` is the last
+version tagged, never `main`.
 
 IP geolocation by [DB-IP](https://db-ip.com) (CC BY 4.0). MIT licence.
