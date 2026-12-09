@@ -34,11 +34,11 @@ pub struct Saved {
     #[serde(default = "block_snippet")]
     pub block_snippet: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub blocks: Vec<crate::blocks::Block>,
+    pub blocks: Vec<crate::domain::blocks::Block>,
 }
 
 fn block_snippet() -> String {
-    crate::blocks::DEFAULT_SNIPPET.to_string()
+    crate::domain::blocks::DEFAULT_SNIPPET.to_string()
 }
 
 impl Default for Saved {
@@ -118,10 +118,10 @@ pub fn check(saved: &Saved) -> Result<(), String> {
     if !ok_snippet_name(&saved.block_snippet) {
         return Err(format!("nom de snippet invalide : {}", saved.block_snippet));
     }
-    if saved.blocks.len() > crate::blocks::MAX_ENTRIES {
-        return Err(format!("trop d'adresses bloquées (au plus {})", crate::blocks::MAX_ENTRIES));
+    if saved.blocks.len() > crate::domain::blocks::MAX_ENTRIES {
+        return Err(format!("trop d'adresses bloquées (au plus {})", crate::domain::blocks::MAX_ENTRIES));
     }
-    if let Some(b) = saved.blocks.iter().find(|b| crate::blocks::normalize(&b.ip).as_deref() != Ok(b.ip.as_str())) {
+    if let Some(b) = saved.blocks.iter().find(|b| crate::domain::blocks::normalize(&b.ip).as_deref() != Ok(b.ip.as_str())) {
         return Err(format!("adresse bloquée invalide : {}", b.ip));
     }
     let s = &saved.roles;

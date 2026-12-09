@@ -1,11 +1,11 @@
 //! Blocked addresses: their state, written in the block snippet, the
 //! one-time setup that makes it apply to every site, and their expiry
-//! (see `crate::blocks`)
+//! (see `crate::domain::blocks`)
 
 use crate::agent::app::{read_conf, App};
 use crate::domain::caddyfile::snippets;
-use crate::blocks::{self, Block};
-use crate::caddy::Op;
+use crate::domain::blocks::{self, Block};
+use crate::infra::caddy::Op;
 use crate::http::error::{bad, ApiError};
 use crate::domain::settings;
 use crate::util::time::now_secs;

@@ -114,8 +114,7 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::http::Request as HttpRequest;
-    use tower::ServiceExt;
+    use crate::http::testing::send;
 
     fn app(tag: &str) -> (std::path::PathBuf, Router) {
         let (dir, r, _) = app_state(tag);
@@ -123,18 +122,9 @@ mod tests {
     }
 
     fn app_state(tag: &str) -> (std::path::PathBuf, Router, Arc<App>) {
-        let (dir, cfg) = crate::caddy::tests::fake(tag);
+        let (dir, cfg) = crate::infra::caddy::tests::fake(tag);
         let app = Arc::new(App::open(cfg));
         (dir, router(app.clone()).with_state(app.clone()), app)
-    }
-
-    async fn send(r: &Router, method: &str, path: &str, headers: &[(&str, &str)]) -> StatusCode {
-        let mut req = HttpRequest::builder().method(method).uri(path);
-        for (k, v) in headers {
-            req = req.header(*k, *v);
-        }
-        let body = if method == "GET" { Body::empty() } else { Body::from("{}") };
-        r.clone().oneshot(req.header("content-type", "application/json").body(body).unwrap()).await.unwrap().status()
     }
 
     #[tokio::test]

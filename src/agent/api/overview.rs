@@ -81,7 +81,7 @@ pub async fn get(State(app): Shared, Query(p): Query<Period>) -> ApiResult {
     let soonest = soonest.map(|c| json!({ "names": c.cert.names, "not_after": c.cert.not_after, "state": c.state }));
 
     let blocks = crate::agent::service::blocks::state(&app);
-    let figures = |r: &crate::stats::Report| {
+    let figures = |r: &crate::domain::stats::Report| {
         json!({
             "total": r.total, "bytes": r.bytes, "classes": r.classes,
             "p50": r.p50, "p90": r.p90,

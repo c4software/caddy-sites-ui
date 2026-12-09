@@ -44,7 +44,7 @@ pub struct Agg {
     pub recent: VecDeque<Event>,
     pub hosts: HashMap<String, BTreeMap<i64, Bucket>>,
     /// Per site and per hour, over the days of history kept
-    pub detail: crate::stats::Detail,
+    pub detail: crate::domain::stats::Detail,
 }
 
 /// Drops the `k` addresses seen least recently (exactly `k`, even when many
@@ -149,7 +149,7 @@ impl Logs {
         }
         if l.ts > now() - self.cfg.backlog_days as f64 * 86400.0 {
             let country = if kind == "public" { ev.cc.as_str() } else { kind };
-            let r = crate::stats::Request { ts: l.ts, status: l.status, ms: ev.ms, bytes: l.size, path: &ev.path, ip: &ev.ip, country };
+            let r = crate::domain::stats::Request { ts: l.ts, status: l.status, ms: ev.ms, bytes: l.size, path: &ev.path, ip: &ev.ip, country };
             agg.detail.add(&ev.host, &r, &keep);
         }
         if agg.recent.len() >= RECENT {
@@ -168,7 +168,7 @@ impl Logs {
     pub(super) fn locate_missing(&self) {
         // Looked up without the lock: the pages reading the statistics are not kept waiting
         let missing: Vec<String> = self.agg.locked().ips.values().filter(|s| s.kind == "public" && s.lat.is_none()).map(|s| s.ip.clone()).collect();
-        let found: Vec<(String, crate::geo::Place)> = missing
+        let found: Vec<(String, crate::infra::geo::Place)> = missing
             .into_iter()
             .filter_map(|key| {
                 let place = self.geo.lookup(key.parse::<IpAddr>().ok()?)?;

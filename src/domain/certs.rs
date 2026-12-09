@@ -171,7 +171,7 @@ mod tests {
     #[test]
     fn reads_a_certificate() {
         // Self-signed, CN=test.example.com, SAN test.example.com + 10.0.0.1, O=Test CA issuer
-        let pem = include_bytes!("../tests/data/test-cert.pem");
+        let pem = include_bytes!("../../tests/data/test-cert.pem");
         let c = parse(pem, "local").expect("parsed");
         assert_eq!(c.names, vec!["test.example.com", "10.0.0.1"]);
         assert_eq!(c.issuer, "Test CA");

@@ -628,11 +628,19 @@ docker build -t caddy-sites-ui .
 ```
 
 Layout:
-- `src/`: `main.rs` starts the agent or the central; `agent.rs` the agent's gate; `central/` the central (relay
-  to the agents, multiplexed event stream, tokens), `mcp.rs` and `auth/` its MCP server and login; `app.rs` holds the shared state; `api/` the HTTP
-  handlers (sites, settings, traffic, event stream); `web.rs` serves the page; `caddy.rs` applies changes
-  (write, `caddy validate`, reload, put back on failure); `sites.rs`, `settings.rs` read and write
-  Caddyfiles; `logs.rs`, `geo.rs` follow the access log and locate addresses.
+- `src/`: `main.rs` starts the agent or the central. Each layer only uses the ones below it:
+  - `agent/`: the agent: its gate, `app.rs` (shared state), `api/` (HTTP handlers), `service/` (what
+    handlers and background work share: blocks, certificates, traffic), `workers.rs`
+  - `central/`: the central: `router.rs`, `proxy.rs` and `mux.rs` (relay to the agents and their
+    merged event stream), `monitor.rs` (agents' state), `auth/` (login), `tokens/`, `mcp/`, `web.rs`
+    (the page); it never uses the agent's code
+  - `infra/`: the agent's links to the system: `caddy.rs` applies changes (write, `caddy validate`,
+    reload, put back on failure), `history.rs`, `logs/` (access log: parse, aggregate, follow, search),
+    `geo.rs`, `health.rs`, `docker.rs`, `bootstrap.rs`
+  - `domain/`: no I/O of its own: `caddyfile/` (Caddyfile reader, snippets), `sites/` (the form's
+    model, the text it writes, what a site does), `settings.rs`, `blocks.rs`, `certs.rs`, `stats.rs`
+  - `http/` (errors, request checks, the agent protocol), `util/` (time, files, text, addresses,
+    crypto), `config.rs` (environment)
 - `static/`: the page, a single-page app with real paths (`/sites`, `/flux/<site>`, `/carte`…).
   `index.html` is the shell and its routes; `views/*.html` the views, `views/parts/` fragments included
   with `x-include`; `js/state/` one part of the page state per domain, `js/views/` the map and the graph

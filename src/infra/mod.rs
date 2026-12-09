@@ -2,4 +2,9 @@
 //! geolocation, the checks of the targets
 
 pub mod bootstrap;
+pub mod caddy;
+pub mod docker;
+pub mod geo;
+pub mod health;
+pub mod history;
 pub mod logs;

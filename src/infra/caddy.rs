@@ -2,7 +2,7 @@
 //! Any failure puts the files back as they were (and reloads them).
 
 use crate::config::Config;
-use crate::history::{self, History};
+use crate::infra::history::{self, History};
 use crate::util::fs::write_owned;
 use std::path::PathBuf;
 use std::sync::Arc;

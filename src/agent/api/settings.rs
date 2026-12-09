@@ -4,7 +4,7 @@ use super::Shared;
 use crate::domain::caddyfile::snippets;
 use crate::agent::app::{read_conf, App};
 use crate::http::error::{bad, ok, ApiResult};
-use crate::caddy::Op;
+use crate::infra::caddy::Op;
 use crate::config::AccessProfile;
 use crate::domain::settings;
 use axum::extract::{Path, State};

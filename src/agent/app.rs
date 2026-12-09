@@ -3,12 +3,12 @@
 use crate::http::error::{bad, internal, ApiError};
 use crate::domain::caddyfile::{self, snippets, Bodies};
 use crate::util::sync::{Locked, ReadWrite};
-use crate::caddy::{self, Caddy};
+use crate::infra::caddy::{self, Caddy};
 use crate::config::{Config, Snippets};
-use crate::geo::Geo;
+use crate::infra::geo::Geo;
 use crate::infra::logs::Logs;
 use crate::domain::{settings, sites};
-use crate::health;
+use crate::infra::health;
 use axum::http::StatusCode;
 use serde_json::{json, Value};
 use std::collections::HashMap;

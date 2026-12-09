@@ -134,20 +134,7 @@ pub async fn relay(c: &Arc<Central>, s: Arc<Server>, rest: &str, req: Request) -
 /// or the agent says nothing for too long
 fn live(c: &Arc<Central>, user: Option<crate::http::protocol::User>, body: Body) -> Body {
     use futures_util::StreamExt as _;
-    let mut closing = c.closing.subscribe();
-    let central = c.clone();
-    let stop = async move {
-        let session = async {
-            match &user {
-                Some(u) => central.auth.ended(u).await,
-                None => std::future::pending().await,
-            }
-        };
-        tokio::select! {
-            _ = closing.wait_for(|c| *c) => {}
-            _ = session => {}
-        }
-    };
+    let stop = c.stream_end(user);
     let data = tokio_stream::StreamExt::timeout(body.into_data_stream(), STREAM_IDLE);
     let open = super::Open::new(c);
     let data = tokio_stream::StreamExt::map_while(data, move |r| {

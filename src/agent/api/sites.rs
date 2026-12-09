@@ -3,7 +3,7 @@
 use super::Shared;
 use crate::agent::app::App;
 use crate::http::error::{bad, internal, ok, ApiError, ApiResult};
-use crate::caddy::Op;
+use crate::infra::caddy::Op;
 use crate::domain::sites;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;

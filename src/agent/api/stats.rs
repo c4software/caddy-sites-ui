@@ -4,7 +4,7 @@
 use crate::util::sync::Locked;
 use super::Shared;
 use crate::http::error::{bad, internal, ApiResult};
-use crate::stats;
+use crate::domain::stats;
 use axum::extract::{Path, Query, State};
 use axum::Json;
 use serde::Deserialize;

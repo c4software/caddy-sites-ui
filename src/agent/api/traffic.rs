@@ -75,14 +75,14 @@ const SEARCH_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
 pub async fn search(State(app): Shared, Query(q): Query<SearchQuery>) -> ApiResult {
     let hosts: Vec<String> =
         q.host.unwrap_or_default().split(',').map(|h| h.trim().to_lowercase()).filter(|h| !h.is_empty()).collect();
-    let s = crate::search::Search {
+    let s = crate::infra::logs::search::Search {
         from: q.from,
         to: q.to.unwrap_or_else(|| now() + 1.0),
         hosts,
         q: q.q.trim().to_lowercase(),
         cls: q.cls,
         nolocal: q.nolocal,
-        limit: q.limit.unwrap_or(1000).clamp(1, crate::search::MAX_LIMIT),
+        limit: q.limit.unwrap_or(1000).clamp(1, crate::infra::logs::search::MAX_LIMIT),
     };
     if !(s.from.is_finite() && s.to.is_finite() && s.from >= 0.0 && s.from < s.to) {
         return Err(crate::http::error::bad("Période invalide"));

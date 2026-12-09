@@ -5,30 +5,20 @@
 //! the environment, or none (behind Caddy's forward_auth or an access
 //! list), and an MCP server at /mcp for AI agents.
 //!
-//! Layout:
-//! - `agent`, `central`: the two modes
-//! - `config`, `settings`: environment and what the settings page saves
-//! - `sites`, `caddy`: site files, Caddyfile reading, validate and reload
-//! - `logs`, `geo`: access log follower, IP geolocation
-//! - `app`: state shared by the API and the workers
-//! - `api`: HTTP handlers, `web`: the page
-//! - `auth`: login and sessions, `mcp`: the MCP server
+//! Layout, each layer using only those below it:
+//! - `agent`, `central`: the two modes (the central never uses the agent's code)
+//! - `infra`: Caddy, its files and logs, Docker, geolocation, target checks
+//! - `domain`: Caddyfile reading, site files, settings, blocks, certificates,
+//!   statistics
+//! - `http`: errors, request checks, the agent protocol; `util`: helpers;
+//!   `config`: the environment
 
 mod agent;
-mod blocks;
-mod caddy;
 mod central;
-mod certs;
 mod config;
-mod docker;
 mod domain;
-mod geo;
-mod health;
-mod history;
 mod http;
 mod infra;
-mod search;
-mod stats;
 mod util;
 
 use std::sync::Arc;

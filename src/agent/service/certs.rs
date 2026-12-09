@@ -1,7 +1,7 @@
 //! Certificates of the sites: which one serves each host, until when
 
 use crate::agent::app::App;
-use crate::certs;
+use crate::domain::certs;
 use serde::Serialize;
 
 /// A host of an enabled site

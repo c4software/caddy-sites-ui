@@ -115,6 +115,25 @@ impl Central {
         }
     }
 
+    /// Resolves when a live stream of this user ends: the central stops,
+    /// or the user's session ends (its end, a logout)
+    pub fn stream_end(self: &Arc<Self>, user: Option<crate::http::protocol::User>) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let mut closing = self.closing.subscribe();
+        let central = self.clone();
+        async move {
+            let session = async {
+                match &user {
+                    Some(u) => central.auth.ended(u).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                _ = closing.wait_for(|c| *c) => {}
+                _ = session => {}
+            }
+        }
+    }
+
     /// A request: the checks go on (or start again)
     pub fn touch(&self) {
         self.used.last.store(crate::util::time::now_secs(), std::sync::atomic::Ordering::Relaxed);

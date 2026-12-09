@@ -37,8 +37,8 @@ pub fn bootstrap(admin: &str, email: &str, log_path: &str, sites_subdir: &str) -
          # Réseau local seulement : connexion fermée pour les autres adresses\n\
          {}\n{}",
         render_access("local", &["private_ranges".to_string()]),
-        crate::blocks::render(crate::blocks::DEFAULT_SNIPPET, &[]),
-        block = crate::blocks::DEFAULT_SNIPPET,
+        crate::domain::blocks::render(crate::domain::blocks::DEFAULT_SNIPPET, &[]),
+        block = crate::domain::blocks::DEFAULT_SNIPPET,
     );
     let saved = Saved {
         roles: Roles {
@@ -118,7 +118,7 @@ mod tests {
         let b = bootstrap("unix//config/admin.sock", "", "/var/log/caddy/access.log", "sites");
         let nodes = parse(&b.caddyfile).unwrap();
         assert_eq!(nodes[0].children.as_ref().unwrap()[1].tokens, ["admin", "unix//config/admin.sock"]);
-        assert!(crate::blocks::abort_first(&b.caddyfile));
+        assert!(crate::domain::blocks::abort_first(&b.caddyfile));
         assert!(b.caddyfile.contains("import sites/*.caddy") && !b.caddyfile.contains("email"));
         let dir = std::env::temp_dir().join(format!("csu-boot-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

@@ -108,7 +108,7 @@ pub struct Config {
     /// Caddy's data directory, read-only: certificates
     pub caddy_data_dir: PathBuf,
     /// Docker API for container suggestions: unix:// socket or tcp:// socket proxy
-    pub docker: Option<crate::docker::Endpoint>,
+    pub docker: Option<crate::infra::docker::Endpoint>,
     /// Seconds between two checks of the targets; none: not checked
     pub health_interval: Option<u64>,
     pub base_domain: String,
@@ -305,7 +305,7 @@ impl Config {
             backlog_days: env("BACKLOG_DAYS", "7").parse().unwrap_or(7),
             geo_dir: (geo != "off").then(|| PathBuf::from(geo)),
             caddy_data_dir: PathBuf::from(env("CADDY_DATA_DIR", "/caddy-data")),
-            docker: crate::docker::endpoint(&env("DOCKER_HOST", "unix:///var/run/docker.sock")),
+            docker: crate::infra::docker::endpoint(&env("DOCKER_HOST", "unix:///var/run/docker.sock")),
             health_interval: match env("HEALTH_INTERVAL", "30").parse::<u64>() {
                 Ok(0) => None,
                 Ok(s) => Some(s.max(5)),

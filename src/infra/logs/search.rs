@@ -1,7 +1,7 @@
 //! Search in the access log files, for the feed over a period longer than
 //! the requests kept in memory.
 
-use crate::infra::logs::{status_class, Event};
+use super::{status_class, Event};
 use std::collections::VecDeque;
 
 /// Most requests returned at once

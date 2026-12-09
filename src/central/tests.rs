@@ -1,6 +1,7 @@
 //! The central with real agents in front of it, from end to end
 
 use super::*;
+use crate::http::testing::send;
 use super::router::api_router;
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
@@ -18,7 +19,7 @@ const AGENT: &str = "agent-token-0123456789abcdef0123456789";
 /// AGENT_READONLY: reads and previews answered, every change refused
 #[tokio::test]
 async fn agent_read_only() {
-    let (dir, cfg) = crate::caddy::tests::fake("agentro");
+    let (dir, cfg) = crate::infra::caddy::tests::fake("agentro");
     let mut acfg = (*cfg).clone();
     acfg.agent_token = Some(crate::config::Secret(AGENT.into()));
     acfg.agent_read_only = true;
@@ -73,7 +74,7 @@ async fn quiet_then_checked() {
 }
 
 async fn central_state(tag: &str) -> (std::path::PathBuf, Router, Arc<Central>, tokio::sync::oneshot::Sender<()>) {
-    let (dir, cfg) = crate::caddy::tests::fake(tag);
+    let (dir, cfg) = crate::infra::caddy::tests::fake(tag);
     let mut acfg = (*cfg).clone();
     acfg.agent_token = Some(crate::config::Secret(AGENT.into()));
     let acfg = Arc::new(acfg);
@@ -112,15 +113,6 @@ async fn merged_stream() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-async fn send(r: &Router, method: &str, path: &str, headers: &[(&str, &str)]) -> StatusCode {
-    let mut req = HttpRequest::builder().method(method).uri(path);
-    for (k, v) in headers {
-        req = req.header(*k, *v);
-    }
-    let body = if method == "GET" { Body::empty() } else { Body::from("{}") };
-    r.clone().oneshot(req.header("content-type", "application/json").body(body).unwrap()).await.unwrap().status()
-}
-
 async fn json_of(r: &Router, method: &str, path: &str) -> (StatusCode, Value) {
     let req = HttpRequest::builder().method(method).uri(path).header("x-requested-by", "caddy-sites-ui").body(Body::empty()).unwrap();
     let res = r.clone().oneshot(req).await.unwrap();
@@ -131,7 +123,7 @@ async fn json_of(r: &Router, method: &str, path: &str) -> (StatusCode, Value) {
 
 #[tokio::test]
 async fn agent_gate() {
-    let (dir, cfg) = crate::caddy::tests::fake("agentgate");
+    let (dir, cfg) = crate::infra::caddy::tests::fake("agentgate");
     let mut acfg = (*cfg).clone();
     acfg.agent_token = Some(crate::config::Secret(AGENT.into()));
     let acfg = Arc::new(acfg);
@@ -177,7 +169,7 @@ async fn relay() {
     drop(body);
     // Another token: never a 401 to the page (it would go to the login)
     c.servers[0].seen.writing().incompatible = false;
-    let mut bad = Central::new(Arc::new((*crate::caddy::tests::fake("relay-bad").1).clone()), crate::central::auth::Auth::new(&crate::caddy::tests::fake("relay-bad2").1).unwrap());
+    let mut bad = Central::new(Arc::new((*crate::infra::caddy::tests::fake("relay-bad").1).clone()), crate::central::auth::Auth::new(&crate::infra::caddy::tests::fake("relay-bad2").1).unwrap());
     let mut s0 = c.servers[0].cfg.clone();
     s0.token = crate::config::Secret("x".repeat(40));
     bad.servers = vec![Arc::new(Server { cfg: s0, seen: RwLock::new(Seen::default()), back: tokio::sync::Notify::new() })];
@@ -191,7 +183,7 @@ async fn relay() {
     let (s, v) = json_of(&r, "GET", "/api/s/local/sites").await;
     assert!(s == StatusCode::BAD_GATEWAY && v["error"].as_str().unwrap().contains("injoignable"), "{s} {v}");
     assert!(!c.servers[0].seen.reading().online);
-    for d in [dir, crate::caddy::tests::fake("relay-bad").0, crate::caddy::tests::fake("relay-bad2").0] {
+    for d in [dir, crate::infra::caddy::tests::fake("relay-bad").0, crate::infra::caddy::tests::fake("relay-bad2").0] {
         let _ = std::fs::remove_dir_all(&d);
     }
 }
@@ -342,7 +334,7 @@ async fn echo_central(tag: &str, password: bool) -> (std::path::PathBuf, Arc<Cen
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, Router::new().fallback(echo)).await.unwrap() });
-    let (dir, cfg) = crate::caddy::tests::fake(tag);
+    let (dir, cfg) = crate::infra::caddy::tests::fake(tag);
     let mut ccfg = (*cfg).clone();
     ccfg.servers = ["a", "b"].iter().map(|n| ServerCfg { name: n.to_string(), url: format!("http://{addr}"), token: crate::config::Secret(format!("{AGENT}{n}")) }).collect();
     if password {

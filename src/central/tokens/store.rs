@@ -335,7 +335,7 @@ mod tests {
     use super::*;
 
     fn store(tag: &str) -> (PathBuf, Store) {
-        let (dir, cfg) = crate::caddy::tests::fake(tag);
+        let (dir, cfg) = crate::infra::caddy::tests::fake(tag);
         let mut cfg = (*cfg).clone();
         cfg.mcp = crate::config::McpConfig { token: Some("m".repeat(40)), write: true, raw: false };
         cfg.auth.status_token = Some("s".repeat(40));
@@ -387,7 +387,7 @@ mod tests {
     /// With several servers, the environment's MCP token reads only (it names no server)
     #[test]
     fn env_token_several_servers() {
-        let (dir, cfg) = crate::caddy::tests::fake("tokens-env");
+        let (dir, cfg) = crate::infra::caddy::tests::fake("tokens-env");
         let mut cfg = (*cfg).clone();
         cfg.mcp.token = Some("m".repeat(40));
         cfg.mcp.write = true;

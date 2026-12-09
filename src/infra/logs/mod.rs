@@ -5,12 +5,13 @@
 mod agg;
 mod follower;
 mod parser;
+pub mod search;
 
 pub use agg::{Agg, Bucket};
 pub use parser::{kind, status_class, Event};
 
 use crate::config::Config;
-use crate::geo::Geo;
+use crate::infra::geo::Geo;
 use crate::util::sync::Locked;
 use parser::{line_ts, parse_line};
 use std::collections::HashMap;
@@ -67,13 +68,13 @@ impl Logs {
     /// Requests of the log files matching a search, newest first: at most
     /// `limit` of them, with how many matched in all, and whether the search
     /// stopped early (`stop` set, or `budget` spent)
-    pub fn search(&self, s: &crate::search::Search, stop: &AtomicBool, budget: Duration) -> (Vec<Event>, u64, bool) {
+    pub fn search(&self, s: &crate::infra::logs::search::Search, stop: &AtomicBool, budget: Duration) -> (Vec<Event>, u64, bool) {
         let started = std::time::Instant::now();
         // The caller checked from < to, both finite and not before 1970
         let since = SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs_f64(s.from.clamp(0.0, 1e11))).unwrap_or(SystemTime::UNIX_EPOCH);
         let mut files = self.rotated(since);
         files.push(self.cfg.log_dir.join(&self.cfg.log_file));
-        let mut found = crate::search::Found::new(s.limit);
+        let mut found = crate::infra::logs::search::Found::new(s.limit);
         let mut places: HashMap<String, Place> = HashMap::new();
         let mut cut = false;
         let mut n = 0u32;

@@ -1,9 +1,9 @@
 //! Blocked addresses: list, block, unblock, and the one-time setup that
-//! makes the block snippet apply to every site (see `crate::blocks`).
+//! makes the block snippet apply to every site (see `crate::domain::blocks`).
 
 use super::Shared;
 use crate::agent::service::blocks::{self as service, state, write};
-use crate::blocks::{self, Block};
+use crate::domain::blocks::{self, Block};
 use crate::http::error::{bad, ok, ApiResult};
 use crate::util::time::now_secs;
 use axum::extract::State;

@@ -3,8 +3,8 @@
 
 use super::Shared;
 use crate::http::error::{bad, ok, ApiResult};
-use crate::caddy::Op;
-use crate::history::{self, Version};
+use crate::infra::caddy::Op;
+use crate::infra::history::{self, Version};
 use axum::extract::{Query, State};
 use axum::Json;
 use serde::Deserialize;

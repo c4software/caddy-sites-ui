@@ -45,20 +45,7 @@ pub async fn events(State(c): State<Arc<Central>>, req: Request) -> Response {
     }
     drop(tx);
     let open = super::Open::new(&c);
-    let mut closing = c.closing.subscribe();
-    let central = c.clone();
-    let stop = async move {
-        let session = async {
-            match &user {
-                Some(u) => central.auth.ended(u).await,
-                None => std::future::pending().await,
-            }
-        };
-        tokio::select! {
-            _ = closing.wait_for(|c| *c) => {}
-            _ = session => {}
-        }
-    };
+    let stop = c.stream_end(user);
     let stream = futures_util::StreamExt::take_until(tokio_stream::wrappers::ReceiverStream::new(rx), Box::pin(stop));
     let stream = futures_util::StreamExt::map(stream, move |(e, _held)| {
         let _open = &open;
