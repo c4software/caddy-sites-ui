@@ -63,7 +63,9 @@ impl Range {
         let ip: IpAddr = ip.parse().ok()?;
         let max = if ip.is_ipv4() { 32 } else { 128 };
         let bits = match bits {
-            Some(b) => b.parse().ok().filter(|b| *b <= max)?,
+            // Digits only (no sign), as Caddy reads them
+            Some(b) if (1..=3).contains(&b.len()) && b.bytes().all(|c| c.is_ascii_digit()) => b.parse().ok().filter(|b| *b <= max)?,
+            Some(_) => return None,
             None => max,
         };
         Some(Range(ip, bits))
@@ -97,6 +99,7 @@ mod tests {
         let ip = |s: &str| s.parse::<IpAddr>().unwrap();
         assert_eq!(unmapped(ip("::ffff:192.0.2.1")), ip("192.0.2.1"));
         assert!(Range::parse("::/0").unwrap().contains(ip("2001:db8::1")) && !Range::parse("10.0.0.0/8").unwrap().contains(ip("::1")));
+        assert!(Range::parse("10.0.0.0/+8").is_none() && Range::parse("10.0.0.0/").is_none() && Range::parse("10.0.0.0/0008").is_none());
     }
 
     #[test]

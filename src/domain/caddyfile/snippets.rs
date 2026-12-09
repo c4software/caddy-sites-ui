@@ -3,7 +3,6 @@
 
 use super::{parse, Bodies, Node};
 use serde::Serialize;
-use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize)]
@@ -37,20 +36,7 @@ fn access_ranges(body: &[Node]) -> Option<Vec<String>> {
 }
 
 pub fn ok_range(r: &str) -> bool {
-    if r == "private_ranges" {
-        return true;
-    }
-    let (ip, prefix) = match r.split_once('/') {
-        Some((ip, p)) => (ip, Some(p)),
-        None => (r, None),
-    };
-    let Ok(addr) = ip.parse::<IpAddr>() else { return false };
-    let Some(prefix) = prefix else { return true };
-    let max = if addr.is_ipv4() { 32 } else { 128 };
-    !prefix.is_empty()
-        && prefix.len() <= 3
-        && prefix.chars().all(|c| c.is_ascii_digit())
-        && prefix.parse::<u8>().map(|p| p <= max).unwrap_or(false)
+    r == "private_ranges" || (r.trim() == r && crate::util::net::Range::parse(r).is_some())
 }
 
 pub fn ok_snippet_name(n: &str) -> bool {
