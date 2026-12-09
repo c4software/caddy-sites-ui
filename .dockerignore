@@ -1,3 +1,4 @@
 target
 .git
 static/css/tailwind.css
+tests/stack/run

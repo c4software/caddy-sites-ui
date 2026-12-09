@@ -51,8 +51,12 @@ fn servers(app: &super::Central, v: &serde_json::Value) -> Result<Option<Vec<Str
     Ok(Some(names))
 }
 
-fn scope(s: &str) -> Result<Scope, ApiError> {
-    Scope::parse(s).ok_or_else(|| bad("Droits inconnus : status, read, write ou raw"))
+fn scope(app: &super::Central, s: &str) -> Result<Scope, ApiError> {
+    let scope = Scope::parse(s).ok_or_else(|| bad("Droits inconnus : status, read, write ou raw"))?;
+    if scope.write() && app.auth.off() {
+        return Err(bad("Sans connexion propre à cette page (AUTH_USER ou OIDC), un jeton ne fait que lire : un jeton qui modifie pourrait créer un site menant à cette page, et l'ouvrir à tous"));
+    }
+    Ok(scope)
 }
 
 pub async fn list(State(app): Shared, agent: Option<Extension<FromMcp>>) -> ApiResult {
@@ -61,7 +65,7 @@ pub async fn list(State(app): Shared, agent: Option<Extension<FromMcp>>) -> ApiR
     let t = s.state.reading().clone();
     let tokens: Vec<_> = t.tokens.iter().map(|k| json!({ "id": k.id, "name": k.name, "scope": k.scope, "servers": k.servers, "created": k.created, "used": s.used(&k.id), "kept": k.secret.is_some() })).collect();
     let env: Vec<_> = s.env.iter().map(|e| json!({ "var": e.var, "scope": e.scope, "off": t.broken || t.env_off.iter().any(|v| v == e.var), "used": s.used(e.var) })).collect();
-    Ok(Json(json!({ "tokens": tokens, "env": env, "broken": t.broken, "mcp_on": s.mcp_on() })))
+    Ok(Json(json!({ "tokens": tokens, "env": env, "broken": t.broken, "mcp_on": s.mcp_on(), "read_only": app.auth.off() })))
 }
 
 #[derive(Deserialize)]
@@ -76,7 +80,7 @@ pub struct NewBody {
 pub async fn create(State(app): Shared, agent: Option<Extension<FromMcp>>, Json(b): Json<NewBody>) -> ApiResult {
     not_agent(&agent)?;
     let name = clean_name(&b.name).ok_or_else(|| bad("Nom du jeton manquant"))?;
-    let scope = scope(&b.scope)?;
+    let scope = scope(&app, &b.scope)?;
     let on = servers(&app, &b.servers)?;
     let (id, token) = app.tokens.create(name.clone(), scope, on.clone()).map_err(not_saved)?;
     eprintln!("tokens: {} ({scope:?}{}) made on the settings page", crate::app::loggable(&name), on_text(&on));
@@ -104,7 +108,7 @@ fn on_text(on: &Option<Vec<String>>) -> String {
 pub async fn edit(State(app): Shared, agent: Option<Extension<FromMcp>>, Path(id): Path<String>, Json(b): Json<EditBody>) -> ApiResult {
     not_agent(&agent)?;
     let name = b.name.as_deref().map(|n| clean_name(n).ok_or_else(|| bad("Nom du jeton manquant"))).transpose()?;
-    let scope = b.scope.as_deref().map(scope).transpose()?;
+    let scope = b.scope.as_deref().map(|x| scope(&app, x)).transpose()?;
     let on = b.servers.as_ref().map(|v| servers(&app, v)).transpose()?;
     let what = scope.map(|s| format!(" ({s:?})")).unwrap_or_default() + &on.as_ref().map(|o| if o.is_some() { on_text(o) } else { " on all servers".into() }).unwrap_or_default();
     app.tokens

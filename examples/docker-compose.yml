@@ -2,7 +2,10 @@
 #
 #   mkdir caddy && cd caddy && curl -O <this file>
 #   echo "AGENT_TOKEN=$(openssl rand -hex 32)" > .env
+#   echo "AUTH_PASSWORD_HASH='$(docker run --rm -i ghcr.io/c4software/caddy-sites-ui caddy-sites-ui hash-password)'" >> .env
 #   docker compose up -d
+#
+# (type the page's password, then Enter, for the second line)
 #
 # Two containers of the same image: the agent (MODE=agent) next to Caddy,
 # with its files, logs and certificates, and the page (MODE=central), which
@@ -73,6 +76,9 @@ services:
       SERVER_TOKEN_LOCAL: ${AGENT_TOKEN:?AGENT_TOKEN in .env}
       # Names the page is reached by (besides addresses and localhost)
       ALLOWED_HOSTS: caddy.example.com
+      # The page's login (or OIDC_*, see the README): it drives every server
+      AUTH_USER: admin
+      AUTH_PASSWORD_HASH: ${AUTH_PASSWORD_HASH:?AUTH_PASSWORD_HASH in .env}
     ports:
       # Direct access before UI_HOST works; keep it on localhost
       - "127.0.0.1:8080:8080"

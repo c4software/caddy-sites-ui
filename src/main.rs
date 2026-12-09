@@ -109,7 +109,12 @@ async fn central_main(cfg: Arc<config::Config>) -> anyhow::Result<()> {
         eprintln!("central: PUBLIC_URL, UI_HOST and ALLOWED_HOSTS empty: the page answers only to addresses, localhost and names without a dot (421 otherwise)");
     }
     if auth.off() {
-        eprintln!("auth: no login, and this page drives every server: protect it in front (Caddy forward_auth, access list)");
+        // Without a login, whatever reaches the central drives every server: said on purpose
+        anyhow::ensure!(
+            cfg.servers.len() < 2 || std::env::var("AUTH").is_ok_and(|v| v.trim() == "off"),
+            "aucune connexion (AUTH_USER ou OIDC_ISSUER) alors que cette page pilote plusieurs serveurs : tout ce qui joint le central les piloterait tous. Ajoutez une connexion, ou AUTH=off pour la laisser à un proxy devant (voir « Login » dans le README)"
+        );
+        eprintln!("auth: no login: protect this page in front (Caddy forward_auth, access list); MCP tokens only read");
     }
     let central = Arc::new(central::Central::new(cfg.clone(), auth));
     futures_util::future::join_all(central.servers.iter().map(|s| central.check(s))).await;

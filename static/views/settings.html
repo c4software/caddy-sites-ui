@@ -189,7 +189,7 @@
           </label>
           <label class="block w-full sm:w-auto max-w-full min-w-0"><span class="block text-xs text-neutral-400">Droits</span>
             <select x-model="newTok.scope" class="inp w-full sm:w-auto max-w-full min-w-0 mt-1">
-              <template x-for="s in SCOPES" :key="s[0]"><option :value="s[0]" x-text="s[1]"></option></template>
+              <template x-for="s in scopesShown()" :key="s[0]"><option :value="s[0]" x-text="s[1]"></option></template>
             </select>
           </label>
           <label x-show="multiServer" class="block w-full sm:w-auto max-w-full min-w-0"><span class="block text-xs text-neutral-400">Serveurs</span>
@@ -201,6 +201,7 @@
           <button @click="createToken()" class="btn-ok" :disabled="!newTok.name.trim()">Créer</button>
         </div>
         <p class="text-xs text-neutral-500" x-text="scopeHelp(newTok.scope)"></p>
+        <p x-show="tok && tok.read_only" class="text-xs text-amber-400">Sans connexion propre à cette page (AUTH_USER ou OIDC), les jetons ne font que lire : un jeton qui modifie pourrait créer un site menant à cette page et l'ouvrir à tous. Ceux qui avaient plus de droits lisent seulement.</p>
         <p x-show="multiServer" class="text-xs text-neutral-500">Limité à un serveur, le jeton ne voit et ne change que lui : MCP (les autres serveurs lui sont inconnus) et <code class="font-mono">/api/status</code> (l'état de ce serveur seul). « Tous les serveurs » couvre aussi ceux ajoutés plus tard.</p>
       </div>
 

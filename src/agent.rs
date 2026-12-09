@@ -29,9 +29,10 @@ pub async fn gate(State(app): State<Arc<App>>, mut req: Request, next: Next) -> 
     if req.uri().path() == "/healthz" {
         return next.run(req).await;
     }
-    let want = app.cfg.agent_token.as_ref().map(|t| t.0.as_bytes()).unwrap_or_default();
-    let given = crate::auth::bearer(req.headers()).as_bytes();
-    if want.is_empty() || !bool::from(given.ct_eq(want)) {
+    // Digests compared: the time taken says nothing of the token, not even its length
+    let want = app.cfg.agent_token.as_ref().map(|t| crate::tokens::digest(&t.0));
+    let given = crate::tokens::digest(crate::auth::bearer(req.headers()));
+    if !want.is_some_and(|w| bool::from(given.ct_eq(&w))) {
         return (StatusCode::UNAUTHORIZED, [(header::CACHE_CONTROL, "no-store")], Json(json!({ "error": "Jeton d'agent refusé", "detail": "" }))).into_response();
     }
     // The author of a change, as the central names it, for the log

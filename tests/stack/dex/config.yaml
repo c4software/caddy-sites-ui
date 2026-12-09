@@ -1,0 +1,27 @@
+# Test OpenID Connect provider (Dex): two users, password "test-password".
+# Reached as dex.localhost:5556 by the browser (127.0.0.1) and by the central
+# (an alias on the Docker network), so that both see the same issuer.
+issuer: http://dex.localhost:5556/dex
+storage:
+  type: memory
+web:
+  http: 0.0.0.0:5556
+oauth2:
+  skipApprovalScreen: true
+enablePasswordDB: true
+staticPasswords:
+  # Let in (OIDC_ALLOWED_USERS)
+  - email: alice@example.com
+    hash: "$2a$10$DyEt062TVpX.8qQRxqJSbeDpcFDhLjTMKn1XlytdObZKbWkwyyh5O"
+    username: alice
+    userID: "1111"
+  # Known to the provider, refused by the page
+  - email: bob@example.com
+    hash: "$2a$10$DyEt062TVpX.8qQRxqJSbeDpcFDhLjTMKn1XlytdObZKbWkwyyh5O"
+    username: bob
+    userID: "2222"
+staticClients:
+  - id: caddy-sites-ui
+    name: caddy-sites-ui
+    secret: test-client-secret
+    redirectURIs: ["http://localhost:38090/auth/callback"]

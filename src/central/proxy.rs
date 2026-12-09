@@ -113,14 +113,16 @@ pub async fn relay(c: &Arc<Central>, s: Arc<Server>, rest: &str, req: Request) -
     // JSON or the live stream, nothing a browser would run on the central's
     // origin (an agent taken over cannot serve a page there)
     let kind = res.headers().get(header::CONTENT_TYPE).map(|v| v.as_bytes().to_ascii_lowercase()).unwrap_or_default();
-    let stream = kind.starts_with(b"text/event-stream");
+    // The type itself, before its parameters; a stream only where the agent has one
+    let mime = kind.split(|&b| b == b';').next().unwrap_or_default().trim_ascii();
+    let stream = mime == b"text/event-stream" && rest == "/events";
     let mut back = Response::builder().status(status);
     for h in BACK {
         if let Some(v) = res.headers().get(&h) {
             back = back.header(h, v);
         }
     }
-    if !stream && !kind.starts_with(b"application/json") {
+    if !stream && mime != b"application/json" {
         back.headers_mut().map(|h| h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8")));
     }
     let body = Body::new(res.into_body());

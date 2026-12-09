@@ -1,0 +1,125 @@
+# Test stack: two Caddy servers, each with its agent, driven by one central
+# with an OpenID Connect login (Dex). Never started by CI or by the tests:
+#
+#   cd tests/stack
+#   docker compose up -d --build
+#   ./traffic.sh             # some requests on both servers
+#   open http://localhost:38090   (alice@example.com / test-password)
+#   docker compose down      # ./reset.sh to start again from nothing
+#
+# Test values only (tokens, client secret, passwords): never reuse them.
+name: csu-test
+
+x-agent: &agent
+  build: ../..
+  image: caddy-sites-ui:test
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+    interval: 5s
+    start_period: 5s
+
+services:
+  # Server « maison »: Caddy and its agent, as in examples/docker-compose.yml
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      caddy-agent:
+        condition: service_healthy
+    ports: ["127.0.0.1:38080:80"]
+    volumes:
+      - ./run/maison/conf:/etc/caddy
+      - ./run/maison/config:/config
+      - ./run/maison/data:/data
+      - ./run/maison/logs:/var/log/caddy
+
+  caddy-agent:
+    <<: *agent
+    environment:
+      MODE: agent
+      AGENT_TOKEN: test-agent-maison-0123456789abcdef0123
+      AGENT_NAME: maison
+      CADDY_ADMIN: unix//config/admin.sock
+      BASE_DOMAIN: maison.localhost
+      UI_HOST: caddy.localhost
+      UI_UPSTREAM: caddy-ui:8080
+      GEO_DIR: "off"
+    volumes:
+      - ./run/maison/conf:/etc/caddy
+      - ./run/maison/config:/config
+      - ./run/maison/logs:/logs:ro
+      - ./run/maison/data:/caddy-data:ro
+
+  # Server « vps »: another Caddy and its agent
+  caddy2:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      caddy-agent2:
+        condition: service_healthy
+    ports: ["127.0.0.1:38081:80"]
+    volumes:
+      - ./run/vps/conf:/etc/caddy
+      - ./run/vps/config:/config
+      - ./run/vps/data:/data
+      - ./run/vps/logs:/var/log/caddy
+
+  caddy-agent2:
+    <<: *agent
+    environment:
+      MODE: agent
+      AGENT_TOKEN: test-agent-vps-0123456789abcdef012345678
+      AGENT_NAME: vps
+      CADDY_ADMIN: unix//config/admin.sock
+      BASE_DOMAIN: vps.localhost
+      GEO_DIR: "off"
+    volumes:
+      - ./run/vps/conf:/etc/caddy
+      - ./run/vps/config:/config
+      - ./run/vps/logs:/logs:ro
+      - ./run/vps/data:/caddy-data:ro
+
+  # The page, driving both
+  caddy-ui:
+    <<: *agent
+    depends_on:
+      caddy-agent:
+        condition: service_healthy
+      caddy-agent2:
+        condition: service_healthy
+      dex:
+        condition: service_started
+    environment:
+      MODE: central
+      SERVERS: maison=http://caddy-agent:8080,vps=http://caddy-agent2:8080
+      SERVER_TOKEN_MAISON: test-agent-maison-0123456789abcdef0123
+      SERVER_TOKEN_VPS: test-agent-vps-0123456789abcdef012345678
+      OIDC_ISSUER: http://dex.localhost:5556/dex
+      OIDC_CLIENT_ID: caddy-sites-ui
+      OIDC_CLIENT_SECRET: test-client-secret
+      OIDC_ALLOWED_USERS: alice@example.com
+      OIDC_ALLOW_HTTP: "on"
+      PUBLIC_URL: http://localhost:38090
+      AUTH_INSECURE_COOKIES: "on"
+      ALLOWED_HOSTS: caddy.localhost
+    ports: ["127.0.0.1:38090:8080"]
+    volumes:
+      - ./run/state:/state
+
+  # OpenID Connect provider
+  dex:
+    image: ghcr.io/dexidp/dex:v2.41.1
+    restart: unless-stopped
+    command: ["dex", "serve", "/etc/dex/config.yaml"]
+    volumes: ["./dex:/etc/dex:ro"]
+    ports: ["127.0.0.1:5556:5556"]
+    networks:
+      default:
+        aliases: [dex.localhost]
+
+  # Targets for the test sites (answer on the ports the sites use)
+  targets:
+    image: busybox:1.37
+    restart: unless-stopped
+    command: ["sh", "-c", "mkdir -p /www && echo ok > /www/index.html && httpd -f -p 8080 -h /www"]

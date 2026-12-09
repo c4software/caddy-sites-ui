@@ -106,6 +106,8 @@ Create an empty directory, put this `docker-compose.yml` in it (also in
 
 ```sh
 echo "AGENT_TOKEN=$(openssl rand -hex 32)" > .env
+# the page's password (type it, then Enter)
+echo "AUTH_PASSWORD_HASH='$(docker run --rm -i ghcr.io/c4software/caddy-sites-ui caddy-sites-ui hash-password)'" >> .env
 docker compose up -d
 ```
 
@@ -171,6 +173,9 @@ services:
       SERVER_TOKEN_LOCAL: ${AGENT_TOKEN:?AGENT_TOKEN in .env}
       # Names the page is reached by (besides addresses and localhost)
       ALLOWED_HOSTS: caddy.example.com
+      # The page's login (or OIDC_*, see the README): it drives every server
+      AUTH_USER: admin
+      AUTH_PASSWORD_HASH: ${AUTH_PASSWORD_HASH:?AUTH_PASSWORD_HASH in .env}
     ports:
       # Direct access before UI_HOST works; keep it on localhost
       - "127.0.0.1:8080:8080"
@@ -200,9 +205,7 @@ conf/
 Open `https://caddy.example.com` from your local network (or `http://127.0.0.1:8080` on the
 server), then create sites with **Nouveau site**. Each one becomes `conf/sites/<name>.caddy`.
 
-The page has no login of its own unless you give it one (see *Login*). Without one, keep it on a private
-network, or put a login in front of it: add a snippet with `forward_auth` or `basic_auth` in **Réglages**,
-choose it as the login brick, then turn on “Connexion obligatoire” for the UI site.
+The page logs in as `admin` with that password (OIDC instead: see *Login*).
 
 ### Existing Caddy
 
@@ -264,6 +267,13 @@ and on the central, one more entry in `SERVERS` with its token:
       SERVER_TOKEN_VPS: ${VPS_AGENT_TOKEN}
 ```
 
+Mind what trusts what:
+- the agents must not reach the central: open the private network one way only, central → agent port (a
+  Tailscale ACL, a firewall), and publish the central on `127.0.0.1` or behind the Caddy that serves it;
+- the server whose Caddy serves the page holds the admin's TLS: its agent is as trusted as the central;
+- an agent taken over reaches its own server only: the central gives it no token of the others, refuses an
+  event it would send for another, and bounds what it may send.
+
 `SERVER_TOKEN_<NAME>` is the name in upper case, `-` as `_`. The central speaks plain HTTP to the agents,
 with the agent's token as a bearer and the user's name for the agents' change log: use a network that is
 encrypted and private, never the Internet. An agent answers only with its token (`/healthz` aside), the
@@ -294,6 +304,9 @@ With the compose file of 0.x (`caddy` and `caddy-ui`):
    not read the sites' hosts). Everything about Caddy stays on the agent (`CONF_DIR`, `CADDY_*`, `LOG_*`,
    `GEO_DIR`, `HEALTH_INTERVAL`, `DOCKER_HOST`, `BASE_DOMAIN`, `HOME_*`, `ACME_EMAIL`, `UI_HOST`, `SNIPPET_*`…);
    the agent says in its log which of the page's settings it ignores.
+
+Without a login of the page's own (no `AUTH_USER`, no OIDC), MCP tokens now read only: give the central a login
+to keep the `write` and `raw` rights (see *Login*).
 
 The central takes the state of 0.x as it is (`./state`: tokens, session key, logouts, MCP journal): sessions,
 tokens and monitoring keep working. With one server, `/api/status` answers as before; MCP tools take an
@@ -387,8 +400,10 @@ variables are now ignored, with a line in the log at startup.
 
 Three ways, chosen by the environment:
 
-- **None** (the default): the page has no login of its own; protect it in front of it, with Caddy
-  (`forward_auth` to an SSO, or an access list of private networks), as the first Caddyfile does.
+- **None**: the page has no login of its own; protect it in front of it, with Caddy (`forward_auth` to an SSO,
+  or an access list of private networks). Then whatever reaches the central directly (its Docker network, a
+  published port) drives every server, and the access tokens only read (a token that writes could make a site
+  leading to the page). With several servers the central starts so only with `AUTH=off` set, on purpose.
 - **OpenID Connect**: set `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `PUBLIC_URL` (the address
   of the page as the browser sees it); register `<PUBLIC_URL>/auth/callback` as the redirect URI at the provider.
   The code flow with PKCE is used; the ID token is read from the provider's token endpoint over TLS, and its
@@ -439,6 +454,9 @@ With several servers, a token opens all of them (those added later too) or only 
 and changed in its line: limited to one, it sees and changes that one only, for MCP (the others are unknown
 to it) and for `/api/status`.
 
+Without a login of the page's own, every token reads only (`write` and `raw` are refused, and those made before
+read only): see *Login*.
+
 Tokens are kept in `tokens.json` of `STATE_DIR` of the central (0600, beside the session key, which gives as much) and compared
 by their SHA-256; the page shows one again on demand, with the `claude mcp add` or `curl` command. The list shows
 when each was made and last used (since the start); rights change and a token is revoked from there, at once. `MCP_TOKEN` (with `MCP_WRITE`) and `STATUS_TOKEN` from the environment work as well
@@ -482,6 +500,7 @@ claude mcp add --transport http caddy https://caddy-ui.example.com/mcp --header 
 | Variable | Default | |
 |---|---|---|
 | `MODE` | | `agent` (next to each Caddy) or `central` (the page) |
+| `AUTH` | | central: `off` to run without a login of its own with several servers (see *Login*) |
 | `AGENT_TOKEN` | | agent: the token the central gives (32 printable characters at least, `openssl rand -hex 32`) |
 | `AGENT_NAME` | | agent: a name for its log and its `/api/info` (the page shows the central's names, `SERVERS`) |
 | `SERVERS` | | central: the agents, `name=http://host:port,…` (lower case, digits and `-`) |
@@ -552,6 +571,9 @@ Layout:
   with `x-include`; `js/state/` one part of the page state per domain, `js/views/` the map and the graph
   (drawn outside Alpine), `js/lib/` shared helpers. Debug builds read `static/` from disk: reload the page
   after an edit.
+
+[`tests/stack/`](tests/stack/README.md) is a Docker test stack, started by hand only: two Caddy servers with their
+agents, the central and an OpenID Connect provider (Dex).
 
 CI (`.github/workflows/build.yml`) runs Clippy and the tests, then builds the image and publishes it to
 `ghcr.io/c4software/caddy-sites-ui`. Tags:

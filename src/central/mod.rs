@@ -88,7 +88,8 @@ impl Central {
         match res {
             Ok(v) => {
                 let api = v["api"].as_u64().unwrap_or(0);
-                seen.version = v["version"].as_str().unwrap_or("").to_string();
+                // Shown and given to MCP agents: a version, nothing an agent taken over could write in
+                seen.version = v["version"].as_str().filter(|x| x.len() <= 32 && x.bytes().all(|b| b.is_ascii_alphanumeric() || b".+-_".contains(&b))).unwrap_or("?").to_string();
                 seen.incompatible = api != u64::from(crate::agent::API);
                 seen.online = !seen.incompatible;
                 seen.error = if seen.incompatible { format!("version incompatible : agent {} (protocole {api}), central {} (protocole {})", seen.version, env!("CARGO_PKG_VERSION"), crate::agent::API) } else { String::new() };
@@ -171,7 +172,7 @@ async fn status(axum::extract::State(c): axum::extract::State<Arc<Central>>, req
             Ok(v) => {
                 ok &= v["ok"].as_bool().unwrap_or(false);
                 for (sum, key) in sums.iter_mut().zip(SUMMED) {
-                    *sum += v[key].as_u64().unwrap_or(0);
+                    *sum = sum.saturating_add(v[key].as_u64().unwrap_or(0));
                 }
                 servers.insert(s.cfg.name.clone(), v);
             }
@@ -618,6 +619,16 @@ mod tests {
         assert!(body_of(res).await.get("servers").is_none());
         // Without a token: open, as the rest of the page
         assert!(body_of(go("/api/status", None).await.unwrap()).await["servers"]["a"].is_object());
+        // Without a login, a token only reads: none made to write, one already there reads only
+        let r2 = api_router(c.clone()).with_state(c.clone());
+        let req = HttpRequest::builder().method("POST").uri("/api/tokens").header("host", "localhost").header("content-type", "application/json").header("x-requested-by", "caddy-sites-ui");
+        let res = r2.oneshot(req.body(Body::from(r#"{"name":"w","scope":"write"}"#)).unwrap()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        let (_, writer) = c.tokens.create("w".into(), crate::tokens::Scope::Raw, None).unwrap();
+        let mcp = api_router(c.clone()).route("/mcp", axum::routing::any(crate::mcp::handle)).with_state(c.clone());
+        let req = HttpRequest::builder().method("POST").uri("/mcp").header("content-type", "application/json").header("authorization", format!("Bearer {writer}"));
+        let v = body_of(mcp.oneshot(req.body(Body::from(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)).unwrap()).await.unwrap()).await;
+        assert!(!v["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "create_site"));
         // MCP: a token whose servers are all gone lists no empty enum
         let (_, gone) = c.tokens.create("old".into(), crate::tokens::Scope::Read, Some(vec!["zz".into()])).unwrap();
         let mcp = api_router(c.clone()).route("/mcp", axum::routing::any(crate::mcp::handle)).with_state(c.clone());

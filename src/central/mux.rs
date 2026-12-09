@@ -25,13 +25,23 @@ const RETRY: Duration = Duration::from_secs(15);
 const AGAIN: Duration = Duration::from_secs(2);
 /// Largest event read from an agent (its `hello` holds the last requests and the sites)
 const MAX_EVENT: usize = 16 << 20;
+/// Largest of its other events (sites, statistics, a request)
+const MAX_OTHER: usize = 2 << 20;
+/// Bytes of events waiting for one page, all agents together: a slow page, or
+/// an agent sending much, holds the agents back instead of the central's memory
+const BUDGET: usize = 32 << 20;
+
+/// An event, and the share of the budget it holds until the page takes it
+type Item = (Event, Option<tokio::sync::OwnedSemaphorePermit>);
 
 pub async fn events(State(c): State<Arc<Central>>, req: Request) -> Response {
     let user = req.extensions().get::<crate::auth::User>().cloned();
     let who = user.as_ref().map(|u| crate::agent::encode(&u.name));
-    let (tx, rx) = mpsc::channel::<Event>(1024);
+    // Few events waiting for a slow page: an agent cannot fill the central's memory
+    let (tx, rx) = mpsc::channel::<Item>(64);
+    let budget = Arc::new(tokio::sync::Semaphore::new(BUDGET));
     for s in &c.servers {
-        tokio::spawn(follow(c.clone(), s.clone(), who.clone(), tx.clone()));
+        tokio::spawn(follow(c.clone(), s.clone(), who.clone(), tx.clone(), budget.clone()));
     }
     drop(tx);
     let mut closing = c.closing.subscribe();
@@ -49,7 +59,7 @@ pub async fn events(State(c): State<Arc<Central>>, req: Request) -> Response {
         }
     };
     let stream = futures_util::StreamExt::take_until(tokio_stream::wrappers::ReceiverStream::new(rx), Box::pin(stop));
-    let stream = futures_util::StreamExt::map(stream, Ok::<_, std::convert::Infallible>);
+    let stream = futures_util::StreamExt::map(stream, |(e, _held)| Ok::<_, std::convert::Infallible>(e));
     Sse::new(stream).keep_alive(KeepAlive::default()).into_response()
 }
 
@@ -64,14 +74,14 @@ fn state(server: &str, online: bool, error: &str) -> Event {
 }
 
 /// One agent's stream, opened again when it ends, until the page goes away
-async fn follow(c: Arc<Central>, s: Arc<Server>, who: Option<String>, tx: mpsc::Sender<Event>) {
+async fn follow(c: Arc<Central>, s: Arc<Server>, who: Option<String>, tx: mpsc::Sender<Item>, budget: Arc<tokio::sync::Semaphore>) {
     let name = s.cfg.name.clone();
     loop {
-        let wait = match read(&c, &s, who.as_deref(), &tx).await {
+        let wait = match read(&c, &s, who.as_deref(), &tx, &budget).await {
             Ok(()) if tx.is_closed() => return,
             Ok(()) => AGAIN,
             Err(e) => {
-                if tx.send(state(&name, false, &e)).await.is_err() {
+                if tx.send((state(&name, false, &e), None)).await.is_err() {
                     return;
                 }
                 RETRY
@@ -85,7 +95,7 @@ async fn follow(c: Arc<Central>, s: Arc<Server>, who: Option<String>, tx: mpsc::
 }
 
 /// Reads the agent's stream and sends its events on; Ok when it ended
-async fn read(c: &Central, s: &Server, who: Option<&str>, tx: &mpsc::Sender<Event>) -> Result<(), String> {
+async fn read(c: &Central, s: &Server, who: Option<&str>, tx: &mpsc::Sender<Item>, budget: &Arc<tokio::sync::Semaphore>) -> Result<(), String> {
     let name = &s.cfg.name;
     // Seen down at its last check: not waited for
     if let Some(why) = s.seen.read().ok().filter(|x| x.incompatible || (!x.online && !x.error.is_empty())).map(|x| x.error.clone()) {
@@ -104,7 +114,7 @@ async fn read(c: &Central, s: &Server, who: Option<&str>, tx: &mpsc::Sender<Even
     if !res.status().is_success() {
         return Err(format!("réponse {}", res.status()));
     }
-    if tx.send(state(name, true, "")).await.is_err() {
+    if tx.send((state(name, true, ""), None)).await.is_err() {
         return Ok(());
     }
     let mut body = Body::new(res.into_body()).into_data_stream();
@@ -126,7 +136,11 @@ async fn read(c: &Central, s: &Server, who: Option<&str>, tx: &mpsc::Sender<Even
             if !accepted(&event, &data) {
                 continue;
             }
-            if tx.send(wrap(name, &event, &data)).await.is_err() {
+            let held = tokio::select! {
+                p = budget.clone().acquire_many_owned(data.len().clamp(1, BUDGET) as u32) => p.ok(),
+                _ = tx.closed() => return Ok(()),
+            };
+            if tx.send((wrap(name, &event, &data), held)).await.is_err() {
                 return Ok(());
             }
         }
@@ -137,7 +151,7 @@ async fn read(c: &Central, s: &Server, who: Option<&str>, tx: &mpsc::Sender<Even
 /// an event line cannot be split here), not `server` (the central's own), and
 /// one JSON value as data, so that an agent speaks for itself only
 fn accepted(event: &str, data: &str) -> bool {
-    event != "server" && event.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') && serde_json::from_str::<serde::de::IgnoredAny>(data).is_ok()
+    (event == "hello" || data.len() <= MAX_OTHER) && event != "server" && event.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') && serde_json::from_str::<serde::de::IgnoredAny>(data).is_ok()
 }
 
 /// Server-Sent Events, read as they come in pieces
@@ -191,7 +205,7 @@ impl Parser {
 
 #[cfg(test)]
 mod tests {
-    use super::{accepted, Parser};
+    use super::{accepted, Parser, MAX_OTHER};
 
     #[test]
     fn agent_speaks_for_itself() {
@@ -199,6 +213,8 @@ mod tests {
         assert!(!accepted("server", r#"{"online":false}"#));
         assert!(!accepted("sites", r#"null,"server":"a","d":{"sites":[]}"#));
         assert!(!accepted("a\rb", "{}") && !accepted("sites", ""));
+        let big = format!("[{}0]", "0,".repeat(MAX_OTHER / 2));
+        assert!(accepted("hello", &big) && !accepted("req", &big));
     }
 
     #[test]
