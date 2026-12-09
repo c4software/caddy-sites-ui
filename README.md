@@ -252,37 +252,9 @@ every machine on it).
 
 Flows between the servers (arrows point from who opens the connection):
 
-```mermaid
-flowchart LR
-  user(["Admin browser"])
-  ai(["AI agent / monitoring"])
+![Flows between the central and the agents](docs/flows.png)
 
-  subgraph main["Server A: serves the page"]
-    caddyA["Caddy :443<br/>(login: OIDC or password)"]
-    central["caddy-ui<br/>MODE=central<br/>tokens, rights, change log"]
-    agentA["caddy-agent<br/>MODE=agent, name local"]
-    caddyA -->|"page, /api, /mcp"| central
-    central -->|"HTTP + local token"| agentA
-    agentA -->|"admin socket, files, access log"| caddyA
-  end
-
-  subgraph vps["Server B"]
-    agentB["caddy-agent<br/>MODE=agent, name vps"]
-    caddyB["Caddy :443"]
-    agentB -->|"admin socket, files, access log"| caddyB
-  end
-
-  subgraph watched["Server C: watched only"]
-    agentC["caddy-agent<br/>AGENT_READONLY=on"]
-    caddyC["Caddy"]
-    agentC -->|"reads only"| caddyC
-  end
-
-  user -->|HTTPS| caddyA
-  ai -->|"HTTPS + Bearer token"| caddyA
-  central ==>|"private network, one way:<br/>HTTP + vps token, :8080"| agentB
-  central ==>|"private network, one way:<br/>HTTP + its own token"| agentC
-```
+<sub>Source: [docs/flows.svg](docs/flows.svg).</sub>
 
 - The browser and AI clients only talk to the central, through the Caddy that serves the page.
 - The central opens every connection to the agents: requests are relayed to `/api/s/{server}/…`, and the

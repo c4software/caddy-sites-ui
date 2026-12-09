@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" font-family="Inter, 'DejaVu Sans', sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#27272a"/>
+    </marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#059669"/>
+    </marker>
+    <style>
+      .t { font-size: 20px; fill: #18181b; font-weight: 600; }
+      .s { font-size: 15px; fill: #52525b; }
+      .l { font-size: 14px; fill: #3f3f46; }
+      .lg { font-size: 14px; fill: #047857; font-weight: 600; }
+      .h { font-size: 17px; fill: #3f3f46; font-weight: 700; letter-spacing: .5px; }
+      .box { fill: #fff; stroke: #a1a1aa; stroke-width: 1.5; }
+      .key { fill: #ecfdf5; stroke: #10b981; stroke-width: 2; }
+      .line { stroke: #27272a; stroke-width: 2; fill: none; }
+      .priv { stroke: #059669; stroke-width: 3; fill: none; }
+    </style>
+  </defs>
+  <rect width="1600" height="900" fill="#fafafa"/>
+
+  <!-- Clients -->
+  <rect x="30" y="150" width="190" height="80" rx="40" class="box"/>
+  <text x="125" y="186" text-anchor="middle" class="t">Browser</text>
+  <text x="125" y="208" text-anchor="middle" class="s">admin, logged in</text>
+  <rect x="30" y="300" width="190" height="80" rx="40" class="box"/>
+  <text x="125" y="336" text-anchor="middle" class="t">AI / monitoring</text>
+  <text x="125" y="358" text-anchor="middle" class="s">Bearer token</text>
+
+  <!-- Server A -->
+  <rect x="290" y="60" width="560" height="780" rx="16" fill="#f4f4f5" stroke="#d4d4d8" stroke-width="1.5"/>
+  <text x="310" y="94" class="h">SERVER A · serves the page</text>
+
+  <rect x="340" y="140" width="460" height="110" rx="10" class="box"/>
+  <text x="570" y="182" text-anchor="middle" class="t">Caddy :443</text>
+  <text x="570" y="206" text-anchor="middle" class="s">TLS · page site (OIDC or password login)</text>
+  <text x="570" y="228" text-anchor="middle" class="s">its sites</text>
+
+  <rect x="450" y="330" width="350" height="150" rx="10" class="key"/>
+  <text x="625" y="368" text-anchor="middle" class="t">caddy-ui · MODE=central</text>
+  <text x="625" y="394" text-anchor="middle" class="s">login, tokens and rights, change log</text>
+  <text x="625" y="416" text-anchor="middle" class="s">relays /api/s/{server}/…</text>
+  <text x="625" y="438" text-anchor="middle" class="s">merges the live events</text>
+  <text x="625" y="460" text-anchor="middle" class="s">holds every agent's token</text>
+
+  <rect x="340" y="580" width="460" height="110" rx="10" class="box"/>
+  <text x="570" y="622" text-anchor="middle" class="t">caddy-agent · local</text>
+  <text x="570" y="646" text-anchor="middle" class="s">MODE=agent, own token</text>
+  <text x="570" y="668" text-anchor="middle" class="s">reaches its own Caddy only</text>
+
+  <!-- clients -> Caddy A -->
+  <path d="M220 190 H300 V170 H336" class="line" marker-end="url(#a)"/>
+  <text x="232" y="180" class="l">HTTPS</text>
+  <path d="M220 340 H310 V225 H336" class="line" marker-end="url(#a)"/>
+  <text x="232" y="330" class="l">HTTPS</text>
+  <!-- Caddy A -> central -->
+  <path d="M625 250 V326" class="line" marker-end="url(#a)"/>
+  <text x="635" y="294" class="l">page, /api, /mcp</text>
+  <!-- central -> local agent -->
+  <path d="M625 480 V576" class="line" marker-end="url(#a)"/>
+  <text x="635" y="524" class="l">HTTP + token</text>
+  <text x="635" y="542" class="l">(Docker network)</text>
+  <!-- local agent -> Caddy A -->
+  <path d="M390 580 V254" class="line" marker-end="url(#a)"/>
+  <g transform="translate(410 415) rotate(-90)"><text class="l" text-anchor="middle">admin socket · files · log</text></g>
+
+  <!-- Private network -->
+  <rect x="900" y="60" width="150" height="780" rx="12" fill="#ecfdf5" stroke="#6ee7b7" stroke-dasharray="8 6"/>
+  <text x="975" y="94" text-anchor="middle" class="h" fill="#047857">PRIVATE</text>
+  <text x="975" y="116" text-anchor="middle" class="h" fill="#047857">NETWORK</text>
+  <text x="975" y="140" text-anchor="middle" class="s">tailnet, WireGuard</text>
+
+  <!-- Server B -->
+  <rect x="1100" y="60" width="470" height="360" rx="16" fill="#f4f4f5" stroke="#d4d4d8" stroke-width="1.5"/>
+  <text x="1120" y="94" class="h">SERVER B</text>
+  <rect x="1150" y="190" width="380" height="110" rx="10" class="box"/>
+  <text x="1340" y="232" text-anchor="middle" class="t">caddy-agent</text>
+  <text x="1340" y="256" text-anchor="middle" class="s">MODE=agent · port on the private</text>
+  <text x="1340" y="278" text-anchor="middle" class="s">address only, never 0.0.0.0</text>
+  <rect x="1150" y="330" width="380" height="60" rx="10" class="box"/>
+  <text x="1340" y="367" text-anchor="middle" class="t">Caddy :443 · its sites</text>
+  <path d="M1340 300 V326" class="line" marker-end="url(#a)"/>
+  <text x="1350" y="319" class="l">admin socket · files · log</text>
+
+  <!-- Server C -->
+  <rect x="1100" y="480" width="470" height="360" rx="16" fill="#f4f4f5" stroke="#d4d4d8" stroke-width="1.5"/>
+  <text x="1120" y="514" class="h">SERVER C · watched only</text>
+  <rect x="1150" y="590" width="380" height="110" rx="10" class="box"/>
+  <text x="1340" y="632" text-anchor="middle" class="t">caddy-agent</text>
+  <text x="1340" y="656" text-anchor="middle" class="s">AGENT_READONLY=on</text>
+  <text x="1340" y="678" text-anchor="middle" class="s">refuses and makes no change</text>
+  <rect x="1150" y="750" width="380" height="60" rx="10" class="box"/>
+  <text x="1340" y="787" text-anchor="middle" class="t">Caddy · its sites</text>
+  <path d="M1340 700 V746" class="line" marker-end="url(#a)"/>
+  <text x="1350" y="729" class="l">reads only</text>
+
+  <!-- central -> agents B and C -->
+  <path d="M800 370 H870 V245 H1146" class="priv" marker-end="url(#g)"/>
+  <path d="M800 440 H870 V645 H1146" class="priv" marker-end="url(#g)"/>
+  <text x="975" y="232" text-anchor="middle" class="lg">HTTP + B's token</text>
+  <text x="975" y="276" text-anchor="middle" class="lg">→ agent port only</text>
+  <text x="975" y="632" text-anchor="middle" class="lg">HTTP + C's token</text>
+  <text x="975" y="676" text-anchor="middle" class="lg">→ agent port only</text>
+  <text x="975" y="430" text-anchor="middle" class="s">one way:</text>
+  <text x="975" y="452" text-anchor="middle" class="s">agents never</text>
+  <text x="975" y="474" text-anchor="middle" class="s">open a connection</text>
+  <text x="975" y="496" text-anchor="middle" class="s">to the central</text>
+
+  <!-- Legend -->
+  <line x1="40" y1="790" x2="90" y2="790" class="line" marker-end="url(#a)"/>
+  <text x="100" y="795" class="l">opens the connection</text>
+  <line x1="40" y1="820" x2="90" y2="820" class="priv" marker-end="url(#g)"/>
+  <text x="100" y="825" class="l">central → agent</text>
+</svg>
