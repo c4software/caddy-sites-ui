@@ -9,6 +9,8 @@ import { isLight } from '../lib/theme.js';
 export const SINCE = [['1 h', 3600], ['1 j', 86400], ['3 j', 259200], ['7 j', 604800], ['Tout', 0]];
 const MAX_IPS = 20000;
 const MAX_FLYING = 40;
+/** Live map: one lasting trail per client of the feed's requests, redrawn this often */
+const TRAILS_EVERY = 500;
 
 function color(last) {
   const d = now() - last;
@@ -80,6 +82,9 @@ export const geomap = {
       .addTo(this.map)
       .bindTooltip(el('span', {}, h.name), { permanent: true, direction: 'right', offset: [10, 0], className: 'home-label' });
     this.recolorTimer = setInterval(() => this.recolor(), 30000);
+    // Trails of the live map follow the feed beside it: they stay while their request is listed
+    this.trails = new Map();
+    this.trailsTimer = setInterval(() => this.syncTrails(), TRAILS_EVERY);
     // The container may have been laid out after the map was created
     requestAnimationFrame(() => this.map?.invalidateSize());
     this.load();
@@ -87,6 +92,9 @@ export const geomap = {
 
   unmount() {
     clearInterval(this.recolorTimer);
+    clearInterval(this.trailsTimer);
+    this.trailsTimer = 0;
+    this.trails?.clear();
     if (this.onTheme) window.removeEventListener('themechange', this.onTheme);
     this.gen++;
     if (this.map) this.map.remove();
@@ -202,28 +210,71 @@ export const geomap = {
     this.map.once('moveend', () => this.markers.get(ev.ip) === m && m.openPopup());
   },
 
-  shoot(ev) {
-    // Towards the server that served it
+  /** Points of the arc from a client to the server that served it */
+  arc(ev) {
     const own = ev.server && this.ui.infoBy[ev.server];
     const home = (own && own.home) || this.ui.info.home;
     const from = L.latLng(ev.lat, ev.lon);
     const to = L.latLng(home.lat, home.lon);
-    const c = CLASSES[statusClass(ev.status)].color;
     const pts = [];
     const lift = Math.min(8, from.distanceTo(to) / 800000);
     for (let i = 0; i <= 24; i++) {
       const t = i / 24;
       pts.push([from.lat + (to.lat - from.lat) * t + Math.sin(Math.PI * t) * lift, from.lng + (to.lng - from.lng) * t]);
     }
+    return pts;
+  },
+
+  /**
+   * Live map: a lasting trail for each client (and server) of the requests the feed lists, coloured by its
+   * latest request, brighter when recent; it goes when its last request leaves the feed (filter, limit).
+   */
+  syncTrails() {
     const map = this.map;
-    const line = L.polyline(pts, { color: c, weight: 1.5, opacity: 0.7, className: 'arc', interactive: false }).addTo(map);
+    if (!map || !this.trails) return;
+    const ui = this.ui;
+    const want = new Map();
+    if (ui.view === 'direct' && !ui.feed.period) {
+      // The rows the list shows, newest first: the first row of a client is its latest request
+      for (const r of ui.feed.rows.slice(0, ui.LIVE_ROWS)) {
+        if (r.kind !== 'public' || r.lat == null) continue;
+        const key = `${r.ip}|${r.server || ''}`;
+        if (!want.has(key)) want.set(key, r);
+      }
+    }
+    for (const [key, t] of this.trails) {
+      if (!want.has(key)) { t.line.remove(); this.trails.delete(key); }
+    }
+    const t0 = now();
+    for (const [key, r] of want) {
+      const c = CLASSES[statusClass(r.status)].color;
+      // 0.7 for a request of the last minute, down to 0.25 after ten
+      const opacity = 0.25 + 0.45 * Math.max(0, 1 - (t0 - r.ts) / 600);
+      let t = this.trails.get(key);
+      if (!t) {
+        const line = L.polyline(this.arc(r), { color: c, weight: 1.5, opacity, className: 'arc', interactive: false, renderer: this.renderer }).addTo(map);
+        this.trails.set(key, (t = { line, c, opacity }));
+      } else if (t.c !== c || Math.abs(t.opacity - opacity) > 0.02) {
+        t.line.setStyle({ color: c, opacity });
+        t.c = c; t.opacity = opacity;
+      }
+    }
+  },
+
+  shoot(ev) {
+    const c = CLASSES[statusClass(ev.status)].color;
+    const pts = this.arc(ev);
+    const map = this.map;
+    // On the live map the trail lasts (syncTrails): only the request's dot travels
+    const trail = this.ui.view === 'direct';
+    const line = trail ? null : L.polyline(pts, { color: c, weight: 1.5, opacity: 0.7, className: 'arc', interactive: false }).addTo(map);
     const dot = L.circleMarker(pts[0], { radius: 3.5, color: c, fillColor: c, fillOpacity: 1, weight: 0, interactive: false }).addTo(map);
     this.flying++;
     let done = false;
     const end = () => {
       if (done) return;
       done = true;
-      line.remove(); dot.remove();
+      line?.remove(); dot.remove();
       if (this.map === map) this.flying--;
     };
     setTimeout(end, 3000); // even when the tab is hidden (no animation frame)
