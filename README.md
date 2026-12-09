@@ -248,7 +248,50 @@ Also give the agent the same environment as Caddy, for placeholders such as `{$D
 
 Each other server runs its Caddy and an agent; the central reaches the agents over a private network
 (a VPN such as Tailscale or WireGuard: the agent's token goes in plain HTTP, so a bare LAN only if you trust
-every machine on it). On that server, the compose file above without `caddy-ui`,
+every machine on it).
+
+Flows between the servers (arrows point from who opens the connection):
+
+```mermaid
+flowchart LR
+  user(["Admin browser"])
+  ai(["AI agent / monitoring"])
+
+  subgraph main["Server A: serves the page"]
+    caddyA["Caddy :443<br/>(login: OIDC or password)"]
+    central["caddy-ui<br/>MODE=central<br/>tokens, rights, change log"]
+    agentA["caddy-agent<br/>MODE=agent, name local"]
+    caddyA -->|"page, /api, /mcp"| central
+    central -->|"HTTP + local token"| agentA
+    agentA -->|"admin socket, files, access log"| caddyA
+  end
+
+  subgraph vps["Server B"]
+    agentB["caddy-agent<br/>MODE=agent, name vps"]
+    caddyB["Caddy :443"]
+    agentB -->|"admin socket, files, access log"| caddyB
+  end
+
+  subgraph watched["Server C: watched only"]
+    agentC["caddy-agent<br/>AGENT_READONLY=on"]
+    caddyC["Caddy"]
+    agentC -->|"reads only"| caddyC
+  end
+
+  user -->|HTTPS| caddyA
+  ai -->|"HTTPS + Bearer token"| caddyA
+  central ==>|"private network, one way:<br/>HTTP + vps token, :8080"| agentB
+  central ==>|"private network, one way:<br/>HTTP + its own token"| agentC
+```
+
+- The browser and AI clients only talk to the central, through the Caddy that serves the page.
+- The central opens every connection to the agents: requests are relayed to `/api/s/{server}/…`, and the
+  live events of every agent are merged into one stream (`/api/all/events`).
+- An agent never opens a connection to the central or to another agent; allow only central → agent port on
+  the private network.
+- Each agent reaches only its own Caddy: admin socket, `conf/` files, access log, certificates read-only.
+
+On each other server, the compose file above without `caddy-ui`,
 the agent's port published on the private address only:
 
 ```yaml
