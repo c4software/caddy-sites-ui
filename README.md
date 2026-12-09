@@ -643,7 +643,7 @@ Layout:
 agents, the central and an OpenID Connect provider (Dex).
 
 CI (`.github/workflows/build.yml`) runs Clippy and the tests on each push and pull request. A `vX.Y.Z` tag
-builds the image (`linux/amd64` and `linux/arm64`) and publishes it to `ghcr.io/c4software/caddy-sites-ui` as `X.Y.Z`,
+builds the image (`linux/amd64` and `linux/arm64`, each on its own runner, no emulation) and publishes it to `ghcr.io/c4software/caddy-sites-ui` as `X.Y.Z`,
 `latest` and the date. A daily check rebuilds the last tag when the Caddy base image changes, and a weekly
 build picks up Alpine fixes: both publish it again under the same tags (`X.Y.Z` included). `latest` is the last
 version tagged, never `main`.

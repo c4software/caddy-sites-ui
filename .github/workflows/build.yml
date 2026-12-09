@@ -53,10 +53,20 @@ jobs:
           echo "published base: ${current:-none}, current base: $base"
           if [ "$current" = "$base" ]; then echo "build=false" >> "$GITHUB_OUTPUT"; else echo "build=true" >> "$GITHUB_OUTPUT"; fi
 
+  # Each architecture built on its own runner (no emulation), pushed by digest;
+  # the merge job then makes the multi-arch image with the usual tags
   image:
     needs: [test, check]
     if: needs.check.outputs.build == 'true'
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -66,18 +76,78 @@ jobs:
       - if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         run: git checkout "$(git describe --tags --abbrev=0 --match 'v*')"
 
+      - id: arch
+        run: echo "name=${PLATFORM#linux/}" >> "$GITHUB_OUTPUT"
+        env:
+          PLATFORM: ${{ matrix.platform }}
+
+      - uses: docker/setup-buildx-action@v3
+
+      - if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Labels on each architecture's image (the check job reads the amd64 one)
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          labels: |
+            caddy-sites-ui.base=${{ needs.check.outputs.base }}
+
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          pull: true
+          build-args: CADDY_IMAGE=${{ env.CADDY_IMAGE }}@${{ needs.check.outputs.base }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=${{ github.event_name != 'pull_request' }}
+          cache-from: type=gha,scope=${{ steps.arch.outputs.name }}
+          cache-to: type=gha,mode=max,scope=${{ steps.arch.outputs.name }}
+
+      - if: github.event_name != 'pull_request'
+        run: mkdir -p /tmp/digests && touch "/tmp/digests/${DIGEST#sha256:}"
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ steps.arch.outputs.name }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    needs: [check, image]
+    if: needs.check.outputs.build == 'true' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        run: git checkout "$(git describe --tags --abbrev=0 --match 'v*')"
+
       # The version built, tag or rebuild alike: X.Y.Z gets the fixes of the base image too
       - id: ver
         run: v=$(git describe --tags --exact-match --match 'v*'); echo "v=${v#v}" >> "$GITHUB_OUTPUT"
 
-      # arm64 built emulated
-      - uses: docker/setup-qemu-action@v3
+      - uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: digest-*
+          merge-multiple: true
 
       - uses: docker/setup-buildx-action@v3
 
-
-      - if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+      - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -91,18 +161,10 @@ jobs:
             type=raw,value=latest
             type=raw,value={{date 'YYYYMMDD'}}
             type=raw,value=${{ steps.ver.outputs.v }}
-            type=ref,event=pr
-          labels: |
-            caddy-sites-ui.base=${{ needs.check.outputs.base }}
 
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          pull: true
-          push: ${{ github.event_name != 'pull_request' }}
-          build-args: CADDY_IMAGE=${{ env.CADDY_IMAGE }}@${{ needs.check.outputs.base }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - working-directory: /tmp/digests
+        run: |
+          docker buildx imagetools create $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
+            $(printf '${{ env.IMAGE }}@sha256:%s ' *)
+
+      - run: docker buildx imagetools inspect "${{ env.IMAGE }}:${{ steps.ver.outputs.v }}"
