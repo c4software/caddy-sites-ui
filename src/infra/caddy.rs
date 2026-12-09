@@ -87,27 +87,35 @@ impl Caddy {
         Caddy { history: History::new(&cfg.conf_dir, &cfg.caddyfile, &cfg.sites_dir), cfg, lock: Mutex::new(()) }
     }
 
-    /// `caddy validate` or `caddy reload`. The text is first turned into JSON
-    /// (imports, snippets, globs, {$VAR}) by `caddy adapt`, as `nobody` when
-    /// this runs as root: it cannot read this program's files (session key)
-    /// nor environment, so no import of them is quoted back. Caddy then checks
-    /// or loads that same JSON, without reading the Caddyfile again.
-    async fn run(&self, args: &[&str]) -> Result<(), String> {
+    /// The Caddyfile turned into JSON (imports, snippets, globs, {$VAR}) by
+    /// `caddy adapt`, as `nobody` when this runs as root: it cannot read this
+    /// program's files (session key) nor environment, so no import of them is
+    /// quoted back. Caddy then checks or loads that JSON, without reading the
+    /// Caddyfile again; the file goes when the value is dropped (it holds
+    /// Caddy's expanded {$VAR}).
+    async fn adapt(&self) -> Result<Removed, String> {
         let caddyfile = self.cfg.caddyfile.to_string_lossy().to_string();
         let user = running_as_root().then_some(NOBODY);
         let json = self.exec(&["adapt", "--config", &caddyfile, "--adapter", "caddyfile"], user).await?;
         let file = std::env::temp_dir().join(format!("caddy-sites-ui-{}.json", crate::util::crypto::token()));
         crate::util::fs::write_private(&file, &String::from_utf8_lossy(&json)).map_err(|e| format!("configuration adaptée non écrite : {e}"))?;
-        // Removed however this ends (it holds Caddy's expanded {$VAR})
-        let _gone = Removed(file.clone());
-        let path = file.to_string_lossy().to_string();
-        let mut full: Vec<&str> = args.to_vec();
+        Ok(Removed(file))
+    }
+
+    /// `caddy validate` or `caddy reload` of an adapted configuration
+    async fn load(&self, verb: &str, conf: &Removed) -> Result<(), String> {
+        let path = conf.0.to_string_lossy().to_string();
         // JSON: no adapter
-        full.extend(["--config", &path]);
-        if args[0] == "reload" {
-            full.extend(["--address", &self.cfg.admin]);
+        let mut args = vec![verb, "--config", &path];
+        if verb == "reload" {
+            args.extend(["--address", &self.cfg.admin]);
         }
-        self.exec(&full, None).await.map(|_| ())
+        self.exec(&args, None).await.map(|_| ())
+    }
+
+    /// The files as they are now, adapted then reloaded
+    async fn reload_files(&self) -> Result<(), String> {
+        self.load("reload", &self.adapt().await?).await
     }
 
     /// Runs caddy with these arguments; its standard output when it succeeds
@@ -198,13 +206,18 @@ impl Caddy {
                 return Err(Failure { message: "Impossible d'écrire le fichier du site".into(), detail: format!("{e}{more}") });
             }
         }
-        if let Err(detail) = self.run(&["validate"]).await {
-            let more = self.restore(&saved);
-            return Err(Failure { message: "Caddy refuse la configuration : rien n'a été modifié".into(), detail: detail + &more });
-        }
-        if let Err(detail) = self.run(&["reload"]).await {
+        // Adapted once: what is reloaded is what was checked
+        let conf = match self.adapt().await {
+            Ok(c) => match self.load("validate", &c).await {
+                Ok(()) => c,
+                Err(detail) => return Err(self.refused(detail, &saved)),
+            },
+            Err(detail) => return Err(self.refused(detail, &saved)),
+        };
+        if let Err(detail) = self.load("reload", &conf).await {
             let detail = detail + &self.restore(&saved);
-            let back = self.run(&["reload"]).await.err();
+            // Caddy may have taken the new configuration as the command timed out
+            let back = self.reload_files().await.err();
             return Err(Failure {
                 message: "Caddy n'a pas pu recharger : anciens fichiers remis en place".into(),
                 detail: match back {
@@ -215,6 +228,12 @@ impl Caddy {
         }
         self.record(&saved);
         Ok(())
+    }
+
+    /// Caddy refused the files: they are put back
+    fn refused(&self, detail: String, saved: &[(PathBuf, Option<Vec<u8>>)]) -> Failure {
+        let more = self.restore(saved);
+        Failure { message: "Caddy refuse la configuration : rien n'a été modifié".into(), detail: detail + &more }
     }
 
     /// Keeps a version of each file changed. A site enabled or disabled
@@ -250,7 +269,7 @@ impl Caddy {
 
     pub async fn reload(&self) -> Result<(), Failure> {
         let _guard = self.lock.lock().await;
-        self.run(&["reload"])
+        self.reload_files()
             .await
             .map_err(|detail| Failure { message: "Caddy n'a pas pu recharger".into(), detail })
     }
@@ -303,7 +322,7 @@ pub(crate) mod tests {
         let other = dir.join("sites/b.caddy");
         caddy.apply(vec![Op::Write(site.clone(), "v1\n".into())]).await.unwrap();
         assert_eq!(std::fs::read_to_string(&site).unwrap(), "v1\n");
-        assert_eq!(calls(&dir), "adapt validate adapt reload ");
+        assert_eq!(calls(&dir), "adapt validate reload ");
 
         // Refused by validate: both files as they were, no reload
         std::fs::write(dir.join("fail-validate"), "").unwrap();
@@ -313,13 +332,13 @@ pub(crate) mod tests {
         assert!(!other.exists());
         std::fs::remove_file(dir.join("fail-validate")).unwrap();
 
-        // Reload fails: files put back, then reloaded again
+        // Reload fails: files put back, adapted again and reloaded
         std::fs::write(dir.join("calls"), "").unwrap();
         std::fs::write(dir.join("fail-reload"), "").unwrap();
         let e = caddy.apply(vec![Op::Delete(site.clone())]).await.unwrap_err();
         assert!(e.message.contains("anciens fichiers"), "{e:?}");
         assert_eq!(std::fs::read_to_string(&site).unwrap(), "v1\n");
-        assert_eq!(calls(&dir), "adapt validate adapt reload adapt reload ");
+        assert_eq!(calls(&dir), "adapt validate reload adapt reload ");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
