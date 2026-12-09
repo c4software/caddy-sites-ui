@@ -59,7 +59,7 @@
             <div class="flex items-start gap-2">
               <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold font-mono" :style="{ color: cls(ev).color, background: cls(ev).color + '22' }" x-text="ev.status || '✕'"></span>
               <div class="min-w-0 flex-1">
-                <div class="text-[13px] text-neutral-100 truncate"><span class="text-neutral-500 font-mono" x-text="ev.method"></span> <span x-text="shortHost(ev.host)"></span><span class="text-neutral-400" x-text="ev.path"></span></div>
+                <div class="text-[13px] text-neutral-100 truncate"><span x-show="serverTag(ev)" class="srv-tag mr-1" x-text="serverTag(ev)"></span><span class="text-neutral-500 font-mono" x-text="ev.method"></span> <span x-text="shortHost(ev.host)"></span><span class="text-neutral-400" x-text="ev.path"></span></div>
                 <div class="text-[11px] text-neutral-500 mt-0.5 truncate" x-text="ev.ip + ' · ' + where(ev, true) + ' · ' + ev.ms + ' ms'"></div>
               </div>
               <span class="text-[11px] text-neutral-500 font-mono" x-text="clock(ev.ts)"></span>

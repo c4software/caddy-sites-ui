@@ -50,7 +50,7 @@
       <h2 class="text-sm font-semibold text-neutral-200">Sans certificat trouvé</h2>
       <p class="text-xs text-neutral-500 mt-1">Domaines de sites actifs sans certificat dans le dossier de Caddy : en cours d'obtention, refusés par l'autorité (DNS, port 80 fermé…) ou servis par un autre certificat (chargé à la main).</p>
       <div class="mt-3 flex flex-wrap gap-2">
-        <template x-for="(m, i) in (certs && certs.missing) || []" :key="i"><span class="px-2 py-1 rounded border border-neutral-800 text-xs"><span class="text-neutral-200" x-text="m.host"></span> <span class="text-neutral-500" x-text="'· ' + m.site"></span></span></template>
+        <template x-for="(m, i) in (certs && certs.missing) || []" :key="i"><span class="px-2 py-1 rounded border border-neutral-800 text-xs"><span x-show="serverTag(m)" class="srv-tag mr-1" x-text="serverTag(m)"></span><span class="text-neutral-200" x-text="m.host"></span> <span class="text-neutral-500" x-text="'· ' + m.site"></span></span></template>
       </div>
     </section>
   </div>

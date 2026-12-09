@@ -115,7 +115,8 @@ export const geomap = {
       hosts,
       el('div', { class: 'mt-2 flex gap-4' },
         el('button', { class: 'text-emerald-400 hover:underline', onclick: () => this.ui.showIp(s.ip) }, 'Voir ses requêtes →'),
-        this.ui.blockedBy(s.ip)
+        // Blocking is each server's: not from all servers
+        this.ui.allMode ? null : this.ui.blockedBy(s.ip)
           ? el('span', { class: 'text-rose-300' }, 'Bloquée')
           : el('button', { class: 'text-rose-400 hover:underline', onclick: () => this.ui.askBlock(s.ip, s.kind) }, 'Bloquer…')));
   },
@@ -202,7 +203,9 @@ export const geomap = {
   },
 
   shoot(ev) {
-    const home = this.ui.info.home;
+    // Towards the server that served it
+    const own = ev.server && this.ui.infoBy[ev.server];
+    const home = (own && own.home) || this.ui.info.home;
     const from = L.latLng(ev.lat, ev.lon);
     const to = L.latLng(home.lat, home.lon);
     const c = CLASSES[statusClass(ev.status)].color;
