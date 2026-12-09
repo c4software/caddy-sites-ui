@@ -1,8 +1,8 @@
 // Page state shared by every view: start, live stream, navigation, toasts,
 // confirmation dialog and display helpers.
 
-import { api, toLogin } from '../lib/api.js';
-import { CLASSES, blocked, clock, covers, dateTime, hostKey, num, size, statusClass, where } from '../lib/format.js';
+import { api, apiUrl, setServer, toLogin } from '../lib/api.js';
+import { CLASSES, store, stored, blocked, clock, covers, dateTime, hostKey, num, size, statusClass, where } from '../lib/format.js';
 import { MAX_EVENTS, live, nextId } from '../lib/live.js';
 import { geomap } from '../views/geomap.js';
 import { graph } from '../views/graph.js';
@@ -34,6 +34,18 @@ const LEGACY_HASH = { '#sites': '/sites', '#flux': '/flux', '#carte': '/carte', 
 
 export const FEED_MAX = 400;
 
+const SERVER_KEY = 'server';
+
+/** The server of the address (?s=), else the last one shown, else the first that answers */
+function pickServer(list) {
+  const known = (n) => n && list.some((s) => s.name === n);
+  const asked = new URLSearchParams(location.search).get('s');
+  if (known(asked)) return asked;
+  const last = stored(SERVER_KEY);
+  if (known(last)) return last;
+  return (list.find((s) => s.online) || list[0] || { name: '' }).name;
+}
+
 export const navigate = (path) => window.PineconeRouter.navigate(path);
 
 export const core = () => ({
@@ -46,6 +58,10 @@ export const core = () => ({
   /** Id of the current view (NAV), set on every navigation */
   view: '',
   info: null,
+  /** Caddy servers driven by this page (their agents), and the one shown */
+  servers: [],
+  server: '',
+  centralVersion: '',
   /** Login: { mode: off | password | oidc, user } */
   me: null,
   /** Resolved once /api/info is read: views that need it wait for it */
@@ -60,6 +76,8 @@ export const core = () => ({
     geomap.ui = this;
     graph.ui = this;
     this.ready = this.start();
+    // The router writes the new address after its handlers: ?s= is put back once it has
+    document.addEventListener('pinecone:end', () => this.keepServerInUrl());
     this.$watch('feed.q', () => this.feedRefresh());
   },
 
@@ -84,10 +102,14 @@ export const core = () => ({
 
   async start() {
     try {
+      await this.loadServers();
+      this.server = pickServer(this.servers);
+      setServer(this.server);
+      this.keepServerInUrl();
       this.info = await api('GET', '/api/info');
       this.me = await fetch('/auth/info', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
     } catch (e) {
-      this.fatal = `Serveur injoignable : ${e.message}`;
+      this.fatal = this.server ? e.message : `Serveur injoignable : ${e.message}`;
       throw e;
     }
     // Everything else comes from the stream: last requests, sites, statistics
@@ -95,6 +117,7 @@ export const core = () => ({
     // The settings view loads them itself
     if (location.pathname !== '/reglages') this.loadSettings().catch(() => {});
     setInterval(() => this.flush(), 300);
+    setInterval(() => this.loadServers().catch(() => {}), 30000);
     setInterval(() => {
       if (live.dirty) this.computeTraffic();
       this.rate();
@@ -102,6 +125,48 @@ export const core = () => ({
       this.vis.links = graph.links.size;
     }, 2000);
   },
+
+  // ------------------------------------------------------------------ servers
+
+  async loadServers() {
+    const r = await api('GET', '/api/servers');
+    this.servers = r.servers || [];
+    this.centralVersion = r.version || '';
+  },
+  get multiServer() { return this.servers.length > 1; },
+  get serverNow() { return this.servers.find((s) => s.name === this.server) || null; },
+  serverLabel(s) { return s.name + (s.online ? '' : ' (hors ligne)'); },
+  /** Another server: the page starts again on it (its own sites, logs, settings) */
+  switchServer(name) {
+    if (!name || name === this.server) return;
+    store(SERVER_KEY, name);
+    const first = `/${location.pathname.split('/')[1] || ''}`;
+    // A site's page belongs to its server: the list of the other's sites, or the same view without the site
+    const path = first === '/site' || first === '/stats' ? '/sites' : (first === '/flux' || first === '/direct') ? first : location.pathname;
+    location.assign(path + '?s=' + encodeURIComponent(name));
+  },
+  onServerPick(e) { this.switchServer(e.target.value); },
+  /** The selector shows the current server (an option's :selected alone does not set it) */
+  syncServer(el) {
+    void this.servers;
+    void this.server;
+    this.$nextTick(() => { el.value = this.server; });
+  },
+  /** ?s= in the address with several servers: a link or a reload opens the same one */
+  keepServerInUrl() {
+    if (!this.multiServer || !this.server) return;
+    const u = new URL(location.href);
+    if (u.searchParams.get('s') === this.server) return;
+    u.searchParams.set('s', this.server);
+    history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+  },
+  /** Versions in the footer: the page's, and the server's when it differs */
+  versionText() {
+    const own = this.centralVersion || (this.info && this.info.version) || '';
+    const agent = this.info && this.info.version;
+    return 'v' + own + (agent && agent !== own ? ' · agent v' + agent : '');
+  },
+  statusUrl() { return apiUrl('/api/status'); },
 
   /** Global route handler: which view is shown, and what it loads */
   onRoute(ctx) {
@@ -150,10 +215,14 @@ export const core = () => ({
     // One stream at a time: the previous one closed before reconnecting
     // (kept out of Alpine: a reactive proxy breaks the native methods)
     stream?.close();
-    const es = (stream = new EventSource('/api/events'));
-    es.onopen = () => (this.conn = 'on');
+    const es = (stream = new EventSource(apiUrl('/api/events')));
+    es.onopen = () => {
+      this.conn = 'on';
+      if (this.multiServer) this.loadServers().catch(() => {});
+    };
     es.onerror = () => {
       // Closed (expired session, not an event stream): the browser stops trying
+      if (this.servers.length) this.loadServers().catch(() => {});
       if (es.readyState === EventSource.CLOSED) {
         this.conn = 'closed';
         // This server's session ended: to the login

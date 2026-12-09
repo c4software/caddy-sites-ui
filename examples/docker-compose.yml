@@ -1,8 +1,15 @@
 # Caddy + caddy-sites-ui, starting from an empty directory.
 #
-#   mkdir caddy && cd caddy && curl -O <this file> && docker compose up -d
+#   mkdir caddy && cd caddy && curl -O <this file>
+#   echo "AGENT_TOKEN=$(openssl rand -hex 32)" > .env
+#   docker compose up -d
 #
-# On first start, caddy-sites-ui writes conf/Caddyfile, conf/snippets.caddy
+# Two containers of the same image: the agent (MODE=agent) next to Caddy,
+# with its files, logs and certificates, and the page (MODE=central), which
+# drives it. Another server only runs Caddy and an agent, reached by the
+# central through a private network (see the README, « Plusieurs serveurs »).
+#
+# On first start, the agent writes conf/Caddyfile, conf/snippets.caddy
 # and conf/caddy-sites-ui.json; Caddy starts once they exist. Sites are then
 # created from the page, as conf/sites/*.caddy files.
 services:
@@ -10,7 +17,7 @@ services:
     image: caddy:2-alpine
     restart: unless-stopped
     depends_on:
-      caddy-ui:
+      caddy-agent:
         condition: service_healthy
     ports:
       - "80:80"
@@ -18,35 +25,56 @@ services:
       - "443:443/udp"
     volumes:
       - ./conf:/etc/caddy
-      - ./config:/config         # admin socket shared with caddy-sites-ui
+      - ./config:/config         # admin socket shared with the agent
       - ./data:/data             # certificates
       - ./logs:/var/log/caddy    # JSON access log
 
-  caddy-ui:
+  caddy-agent:
     image: ghcr.io/c4software/caddy-sites-ui:latest
     restart: unless-stopped
     environment:
+      MODE: agent
+      AGENT_TOKEN: ${AGENT_TOKEN:?AGENT_TOKEN in .env}
+      AGENT_NAME: local
       CADDY_ADMIN: unix//config/admin.sock
       # Written into the first Caddyfile (Let's Encrypt account)
       ACME_EMAIL: you@example.com
       # Suggested suffix for new sites
       BASE_DOMAIN: example.com
-      # Optional: a site for this page, reachable from private networks only
+      # Optional: a site for the page, reachable from private networks only
       UI_HOST: caddy.example.com
+      UI_UPSTREAM: caddy-ui:8080
       # Map centre
       HOME_NAME: Home
       HOME_LAT: "48.8566"
       HOME_LON: "2.3522"
-    ports:
-      # Direct access before UI_HOST works; keep it on localhost
-      - "127.0.0.1:8080:8080"
+    # No port published: only the central reaches it, on this Docker network
     volumes:
       - ./conf:/etc/caddy
       - ./config:/config
       - ./logs:/logs:ro
       - ./data:/caddy-data:ro    # certificates (never the keys)
       - ./geo:/geo               # DB-IP database, downloaded monthly
-      - ./state:/state           # session key, logouts (never shared with Caddy)
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      start_period: 5s
+
+  caddy-ui:
+    image: ghcr.io/c4software/caddy-sites-ui:latest
+    restart: unless-stopped
+    environment:
+      MODE: central
+      # The agents: name=http://host:port, each with SERVER_TOKEN_<NAME>
+      SERVERS: local=http://caddy-agent:8080
+      SERVER_TOKEN_LOCAL: ${AGENT_TOKEN:?AGENT_TOKEN in .env}
+      # Names the page is reached by (besides addresses and localhost)
+      ALLOWED_HOSTS: caddy.example.com
+    ports:
+      # Direct access before UI_HOST works; keep it on localhost
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./state:/state           # tokens, session key, logouts, MCP journal
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
       interval: 10s

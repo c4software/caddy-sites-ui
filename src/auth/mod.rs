@@ -15,7 +15,7 @@ mod oidc;
 pub mod password;
 pub mod session;
 
-use crate::app::App;
+use crate::central::Central as App;
 use crate::config::Config;
 use crate::sync::Locked;
 use axum::extract::{Form, Query, Request, State};
@@ -75,8 +75,6 @@ pub struct Auth {
     hosts: Vec<String>,
     /// Proxies whose X-Forwarded-For gives the client's address
     proxies: Vec<Range>,
-    /// Hosts of the sites, read again every few seconds
-    site_hosts: Mutex<(Option<Instant>, Vec<String>)>,
     /// Sessions ended by a logout: id → end (seconds), kept in `revoked_file`
     revoked: Mutex<HashMap<String, u64>>,
     revoked_file: PathBuf,
@@ -168,7 +166,6 @@ impl Auth {
             failures: Mutex::new(HashMap::new()),
             hosts,
             proxies: trusted_proxies(&a.trusted_proxies)?,
-            site_hosts: Mutex::new((None, Vec::new())),
             revoked: Mutex::new(revoked),
             revoked_file,
             logouts: tokio::sync::watch::Sender::new(0),
@@ -258,26 +255,16 @@ impl Auth {
     }
 
     /// Whether the page may answer to this Host: an address, localhost, a
-    /// name without a dot (a container), a name set (PUBLIC_URL, UI_HOST,
-    /// ALLOWED_HOSTS) or the host of a site. Not any other name, which a
-    /// page of another site could make point here (DNS rebinding).
-    fn host_allowed(&self, app: &App, host: &str) -> bool {
+    /// name without a dot (a container) or a name set (PUBLIC_URL, UI_HOST,
+    /// ALLOWED_HOSTS). Not any other name, which a page of another site
+    /// could make point here (DNS rebinding).
+    fn host_allowed(&self, host: &str) -> bool {
         let name = crate::logs::host_name(host);
         let name = name.trim_end_matches('.');
-        let name = name.to_string();
         if name.is_empty() {
             return false;
         }
-        if name.parse::<std::net::IpAddr>().is_ok() || name == "localhost" || name.ends_with(".localhost") || !name.contains('.') || self.hosts.contains(&name) {
-            return true;
-        }
-        let mut cache = self.site_hosts.locked();
-        if cache.0.is_none_or(|at| at.elapsed() > Duration::from_secs(10)) {
-            let list = app.site_list().unwrap_or_default();
-            cache.1 = list.iter().flat_map(|s| s.hosts.iter()).map(|a| crate::logs::host_name(crate::certs::without_scheme(a).split('/').next().unwrap_or_default())).collect();
-            cache.0 = Some(Instant::now());
-        }
-        cache.1.iter().any(|h| *h == name || h.strip_prefix("*.").is_some_and(|base| name.strip_suffix(base).is_some_and(|sub| sub.len() > 1 && sub.ends_with('.') && !sub[..sub.len() - 1].contains('.'))))
+        name.parse::<std::net::IpAddr>().is_ok() || name == "localhost" || name.ends_with(".localhost") || !name.contains('.') || self.hosts.iter().any(|h| h == name)
     }
 
     /// Resolves when the session of `user` ends: its end, or a logout
@@ -309,11 +296,16 @@ pub fn bearer(headers: &HeaderMap) -> &str {
     headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("").trim()
 }
 
-/// /api/status without a session: any token (an MCP one reads the same through its status tool)
-pub fn status_bearer(app: &App, headers: &HeaderMap) -> bool {
-    let Some(g) = app.tokens.check(bearer(headers)) else { return false };
-    app.tokens.note_used(&g);
+/// A server's /api/status without a session: any token (an MCP one reads the same through its status tool)
+pub fn status_bearer(tokens: &crate::tokens::Store, headers: &HeaderMap) -> bool {
+    let Some(g) = tokens.check(bearer(headers)) else { return false };
+    tokens.note_used(&g);
     true
+}
+
+/// /api/status, or /api/s/<a server>/status: what a status token reads
+fn status_path(app: &App, path: &str) -> bool {
+    path == "/api/status" || path.strip_prefix("/api/s/").and_then(|p| p.strip_suffix("/status")).is_some_and(|name| app.server(name).is_some())
 }
 
 /// Paths open without a session
@@ -351,14 +343,14 @@ pub async fn gate(State(app): State<Arc<App>>, mut req: Request, next: Next) -> 
     let path = req.uri().path();
     // Asked by a name that is not this page's: refused in every mode (HTTP/2 gives it in the URI)
     let host = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()).or(req.uri().host()).unwrap_or("");
-    if path != "/healthz" && !auth.host_allowed(&app, host) {
+    if path != "/healthz" && !auth.host_allowed(host) {
         eprintln!("auth: refused, unknown host {}", crate::app::loggable(host));
         return (StatusCode::MISDIRECTED_REQUEST, "Nom d'hôte inconnu : ajoutez-le à ALLOWED_HOSTS\n").into_response();
     }
     if auth.off() || open_path(path) {
         return next.run(req).await;
     }
-    if path == "/api/status" && status_bearer(&app, req.headers()) {
+    if req.method() == axum::http::Method::GET && status_path(&app, path) && status_bearer(&app.tokens, req.headers()) {
         return next.run(req).await;
     }
     match auth.user(req.headers()) {

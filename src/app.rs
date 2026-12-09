@@ -18,12 +18,6 @@ use tokio::sync::broadcast;
 
 pub struct App {
     pub cfg: Arc<Config>,
-    /// Login: none, a password, or OIDC
-    pub auth: crate::auth::Auth,
-    /// Token and rights of the MCP server
-    pub tokens: crate::tokens::Store,
-    /// MCP tools called
-    pub mcp_log: crate::mcplog::Log,
     /// What the settings page saves (caddy-sites-ui.json)
     pub settings: RwLock<settings::Saved>,
     pub logs: Arc<Logs>,
@@ -57,13 +51,10 @@ struct ConfCache {
 }
 
 impl App {
-    pub fn new(cfg: Arc<Config>, logs: Arc<Logs>, geo: Arc<Geo>, auth: crate::auth::Auth) -> App {
+    pub fn new(cfg: Arc<Config>, logs: Arc<Logs>, geo: Arc<Geo>) -> App {
         App {
-            auth,
             settings: RwLock::new(settings::load(&cfg.conf_dir, &cfg.snippets)),
             caddy: Caddy::new(cfg.clone()),
-            tokens: crate::tokens::Store::load(&cfg),
-            mcp_log: crate::mcplog::Log::load(&cfg.state_dir),
             health: health::Checks::default(),
             cfg,
             logs,

@@ -26,6 +26,7 @@ tokio = { version = "1", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 rust-embed = "8"
 ureq = "2"
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 similar = "3"
 x509-parser = "0.18"
 

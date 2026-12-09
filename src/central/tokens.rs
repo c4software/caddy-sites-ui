@@ -1,7 +1,7 @@
 //! Settings page: the access tokens (MCP server and /api/status), made,
 //! changed and revoked here; those of the environment may be turned off.
 
-use super::Shared;
+type Shared = State<std::sync::Arc<super::Central>>;
 use crate::app::{bad, internal, ok, ApiError, ApiResult};
 use crate::mcp::FromMcp;
 use crate::sync::ReadWrite;

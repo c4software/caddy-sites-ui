@@ -6,6 +6,19 @@ export function toLogin() {
   location.assign('/auth/login?next=' + encodeURIComponent(location.pathname + location.search));
 }
 
+/** Server the page works on: its agent's API is /api/s/<server>/… at the central */
+let server = '';
+/** The central's own data: never a server's */
+const CENTRAL = ['/api/servers', '/api/tokens', '/api/mcp'];
+
+export function setServer(name) { server = name; }
+
+/** /api/x of the current server, as the central serves it */
+export function apiUrl(url) {
+  if (!server || !url.startsWith('/api/') || CENTRAL.some((p) => url === p || url.startsWith(p + '/') || url.startsWith(p + '?'))) return url;
+  return '/api/s/' + encodeURIComponent(server) + url.slice(4);
+}
+
 export class ApiError extends Error {
   constructor(message, detail = '') {
     super(message);
@@ -14,7 +27,7 @@ export class ApiError extends Error {
 }
 
 export async function api(method, url, body, signal) {
-  const r = await fetch(url, {
+  const r = await fetch(apiUrl(url), {
     method,
     signal,
     redirect: 'manual',

@@ -1,9 +1,12 @@
 //! caddy-sites-ui: manage Caddy site files from a web page and watch the
-//! access log live (feed, map, graph). Login through OIDC, one user from the
-//! environment, or none (behind Caddy's forward_auth or an access list).
-//! An MCP server at /mcp for agents.
+//! access log live (feed, map, graph), for one or more Caddy servers.
+//! MODE=agent next to each Caddy (files, logs, certificates); MODE=central
+//! for the page, which drives the agents: login through OIDC, one user from
+//! the environment, or none (behind Caddy's forward_auth or an access
+//! list), and an MCP server at /mcp for AI agents.
 //!
 //! Layout:
+//! - `agent`, `central`: the two modes
 //! - `config`, `settings`: environment and what the settings page saves
 //! - `sites`, `caddy`: site files, Caddyfile reading, validate and reload
 //! - `logs`, `geo`: access log follower, IP geolocation
@@ -11,12 +14,14 @@
 //! - `api`: HTTP handlers, `web`: the page
 //! - `auth`: login and sessions, `mcp`: the MCP server
 
+mod agent;
 mod api;
 mod app;
 mod auth;
 mod blocks;
 mod bootstrap;
 mod caddy;
+mod central;
 mod certs;
 mod config;
 mod docker;
@@ -48,15 +53,26 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     let cfg = Arc::new(config::Config::from_env());
+    match cfg.mode {
+        Some(config::RunMode::Agent) => agent_main(cfg).await,
+        Some(config::RunMode::Central) => central_main(cfg).await,
+        None => {
+            eprintln!("MODE=agent (à côté de chaque Caddy) ou MODE=central (la page) attendu : depuis la 1.0, la page pilote un agent par serveur ; voir « Migration vers la 1.0 » dans le README");
+            std::process::exit(2);
+        }
+    }
+}
+
+async fn agent_main(cfg: Arc<config::Config>) -> anyhow::Result<()> {
+    anyhow::ensure!(cfg.agent_token.as_ref().is_some_and(|t| t.0.len() >= 32 && t.0.bytes().all(|b| b.is_ascii_graphic())), "AGENT_TOKEN : jeton d'au moins 32 caractères imprimables, sans espace, attendu (par ex. openssl rand -hex 32), le même que SERVER_TOKEN_<NOM> au central");
     bootstrap::init_conf(&cfg)?;
-    let auth = auth::Auth::new(&cfg)?;
     let geo = Arc::new(geo::Geo::new(cfg.geo_dir.clone()));
     let logs = Arc::new(logs::Logs::new(cfg.clone(), geo.clone()));
     {
         let geo = geo.clone();
         std::thread::spawn(move || geo.refresh_loop());
     }
-    let app = Arc::new(app::App::new(cfg.clone(), logs.clone(), geo, auth));
+    let app = Arc::new(app::App::new(cfg.clone(), logs.clone(), geo));
     // The sites' hosts known before the logs are read: theirs are kept whole
     let _ = app.site_list();
     std::thread::spawn(move || logs.follow());
@@ -67,20 +83,15 @@ async fn main() -> anyhow::Result<()> {
     if ["ALERTS", "ALERT_WEBHOOK_URL", "ALERT_TELEGRAM_TOKEN", "ALERT_TELEGRAM_CHAT"].iter().any(|v| std::env::var(v).is_ok_and(|s| !s.trim().is_empty())) {
         eprintln!("alerts: no longer sent by caddy-sites-ui (ALERTS, ALERT_* ignored); poll /api/status from a monitoring tool, see the README");
     }
-
-    let router = api::router(app.clone())
-        .merge(auth::router())
-        .route("/mcp", axum::routing::any(mcp::handle))
-        // For the container's healthcheck: open, says nothing
-        .route("/healthz", axum::routing::get(|| async { "ok" }))
-        .fallback(web::serve)
-        .layer(axum::middleware::from_fn_with_state(app.clone(), auth::gate))
-        .with_state(app.clone());
+    // Settings of the page, now the central's: say where they went
+    let moved: Vec<&str> = ["OIDC_ISSUER", "AUTH_USER", "MCP_TOKEN", "STATUS_TOKEN", "PUBLIC_URL"].into_iter().filter(|v| std::env::var(v).is_ok_and(|s| !s.trim().is_empty())).collect();
+    if !moved.is_empty() {
+        eprintln!("agent: {} ignored here: set them on the central", moved.join(", "));
+    }
+    let router = agent::router(app.clone());
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
-    eprintln!("caddy-sites-ui listening on {}", cfg.listen);
-    // With the client's address, for the limit of failed logins
-    let service = router.into_make_service_with_connect_info::<std::net::SocketAddr>();
-    axum::serve(listener, service).with_graceful_shutdown(stopped(app.clone())).await?;
+    eprintln!("caddy-sites-ui agent {} listening on {}", cfg.agent_name, cfg.listen);
+    axum::serve(listener, router).with_graceful_shutdown(stopped(app.closing.clone())).await?;
     // A change whose page went away, or an expiry of blocks, runs outside
     // any request: it ends before the process does
     let _edit = app.edit.lock().await;
@@ -89,10 +100,42 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
+async fn central_main(cfg: Arc<config::Config>) -> anyhow::Result<()> {
+    anyhow::ensure!(cfg.servers_errors.is_empty(), "{}", cfg.servers_errors.join("\n"));
+    anyhow::ensure!(!cfg.servers.is_empty(), "SERVERS : au moins un agent attendu (SERVERS=nom=http://hôte:port, jeton dans SERVER_TOKEN_<NOM>)");
+    anyhow::ensure!(cfg.state_dir_set, "STATE_DIR attendu : dossier des jetons et des sessions du central (anciennement sous CONF_DIR/.caddy-sites-ui : déplacez-le, voir le README)");
+    let auth = auth::Auth::new(&cfg)?;
+    if cfg.auth.public_url.is_none() && cfg.ui_host.is_empty() && cfg.auth.allowed_hosts.is_empty() {
+        eprintln!("central: PUBLIC_URL, UI_HOST and ALLOWED_HOSTS empty: the page answers only to addresses, localhost and names without a dot (421 otherwise)");
+    }
+    if auth.off() {
+        eprintln!("auth: no login, and this page drives every server: protect it in front (Caddy forward_auth, access list)");
+    }
+    let central = Arc::new(central::Central::new(cfg.clone(), auth));
+    futures_util::future::join_all(central.servers.iter().map(|s| central.check(s))).await;
+    central.spawn_checks();
+    let router = central::api_router(central.clone())
+        .merge(auth::router())
+        .route("/mcp", axum::routing::any(mcp::handle))
+        // For the container's healthcheck: open, says nothing
+        .route("/healthz", axum::routing::get(|| async { "ok" }))
+        .fallback(web::serve)
+        .layer(axum::middleware::from_fn_with_state(central.clone(), auth::gate))
+        .with_state(central.clone());
+    let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
+    let names: Vec<&str> = central.servers.iter().map(|s| s.cfg.name.as_str()).collect();
+    eprintln!("caddy-sites-ui central listening on {}, servers: {}", cfg.listen, names.join(", "));
+    // With the client's address, for the limit of failed logins
+    let service = router.into_make_service_with_connect_info::<std::net::SocketAddr>();
+    axum::serve(listener, service).with_graceful_shutdown(stopped(central.closing.clone())).await?;
+    eprintln!("stopped");
+    Ok(())
+}
+
 /// Stop asked (SIGTERM from `docker stop`, or Ctrl-C): no new connection,
 /// the live streams end, and the requests running finish, a change among
 /// them, so that its files are never left half applied
-async fn stopped(app: Arc<app::App>) {
+async fn stopped(closing: tokio::sync::watch::Sender<bool>) {
     let term = async {
         match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
             Ok(mut s) => {
@@ -106,7 +149,7 @@ async fn stopped(app: Arc<app::App>) {
         _ = term => {}
     }
     eprintln!("stopping: waiting for the requests running");
-    app.closing.send_replace(true);
+    closing.send_replace(true);
     // A request that never ends (a client that stops reading) does not hold the stop up
     tokio::spawn(async {
         tokio::time::sleep(std::time::Duration::from_secs(60)).await;

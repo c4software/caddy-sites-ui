@@ -17,7 +17,18 @@
 </head>
 <body class="h-full bg-neutral-950 text-neutral-200 antialiased overflow-hidden" x-data="ui" x-handler.global="[onRoute]" @keydown.window="paletteKey($event)" x-cloak>
 
-<template x-if="fatal"><div class="p-10 text-rose-300" x-text="fatal"></div></template>
+<template x-if="fatal">
+  <div class="p-10 text-rose-300">
+    <p x-text="fatal"></p>
+    <div class="mt-4 flex flex-wrap items-center gap-2 text-sm">
+      <button type="button" class="btn" @click="reloadPage()">Réessayer</button>
+      <span x-show="multiServer" class="text-neutral-400 ml-2">Autre serveur :</span>
+      <template x-for="s in servers" :key="s.name">
+        <button type="button" class="btn" x-show="s.name !== server" @click="switchServer(s.name)" x-text="serverLabel(s)"></button>
+      </template>
+    </div>
+  </div>
+</template>
 
 <div class="flex h-full" x-show="!fatal && info">
   <!-- Phones: the sidebar is a drawer over the page -->

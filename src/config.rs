@@ -38,8 +38,45 @@ pub struct Home {
     pub lon: f64,
 }
 
+/// What this process is: the agent of one Caddy server, or the page that drives the agents
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunMode {
+    Agent,
+    Central,
+}
+
+/// A secret: never printed
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("***")
+    }
+}
+
+/// An agent the central drives (SERVERS, SERVER_TOKEN_<NAME>)
+#[derive(Clone, Debug)]
+pub struct ServerCfg {
+    pub name: String,
+    /// http://host:port, without a trailing /
+    pub url: String,
+    pub token: Secret,
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
+    /// MODE: agent or central; none: refused at startup
+    pub mode: Option<RunMode>,
+    /// Agent: the token the central gives (AGENT_TOKEN)
+    pub agent_token: Option<Secret>,
+    /// Agent: its name, shown by the central (AGENT_NAME)
+    pub agent_name: String,
+    /// Central: the agents (SERVERS); errors found in it, refused at startup
+    pub servers: Vec<ServerCfg>,
+    pub servers_errors: Vec<String>,
+    /// STATE_DIR was given (required for the central, which has no CONF_DIR)
+    pub state_dir_set: bool,
     pub listen: String,
     /// Directory holding the Caddyfile
     pub conf_dir: PathBuf,
@@ -137,7 +174,46 @@ pub struct McpConfig {
 /// Variables of this program's own secrets: never passed to `caddy` (a
 /// Caddyfile could read them with {$VAR})
 pub fn own_secret(name: &str) -> bool {
-    ["AUTH_", "OIDC_", "SESSION_", "MCP_"].iter().any(|p| name.starts_with(p)) || name == "STATUS_TOKEN"
+    ["AUTH_", "OIDC_", "SESSION_", "MCP_", "SERVER_TOKEN_"].iter().any(|p| name.starts_with(p)) || name == "STATUS_TOKEN" || name == "AGENT_TOKEN"
+}
+
+/// A server name: lowercase letters, digits and -, 1 to 32
+pub fn ok_server_name(n: &str) -> bool {
+    !n.is_empty() && n.len() <= 32 && !n.starts_with('-') && n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// SERVERS=name=http://host:port,… with SERVER_TOKEN_<NAME> each (NAME
+/// in capitals, - as _): the servers, and what is wrong in them
+fn servers(list: &str, var: &dyn Fn(&str) -> Option<String>) -> (Vec<ServerCfg>, Vec<String>) {
+    let (mut out, mut errors) = (Vec::new(), Vec::new());
+    for part in list.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let Some((name, url)) = part.split_once('=') else {
+            errors.push(format!("SERVERS : « {part} » : nom=http://hôte:port attendu"));
+            continue;
+        };
+        let (name, url) = (name.trim(), url.trim().trim_end_matches('/'));
+        if !ok_server_name(name) {
+            errors.push(format!("SERVERS : nom « {name} » : minuscules, chiffres et -, 32 au plus"));
+            continue;
+        }
+        if out.iter().any(|s: &ServerCfg| s.name == name) {
+            errors.push(format!("SERVERS : {name} en double"));
+            continue;
+        }
+        // http only: the agents are reached through a private network (tailnet, Docker)
+        let host_ok = url.strip_prefix("http://").is_some_and(|rest| !rest.is_empty() && !rest.contains(['/', '?', '#', '@'])) && url.parse::<axum::http::Uri>().is_ok();
+        if !host_ok {
+            errors.push(format!("SERVERS : {name} : adresse http://hôte:port attendue (sans chemin ; https non pris en charge, passez par le tailnet)"));
+            continue;
+        }
+        let var_name = format!("SERVER_TOKEN_{}", name.to_ascii_uppercase().replace('-', "_"));
+        match var(&var_name).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
+            Some(t) if t.len() >= 32 && t.bytes().all(|b| b.is_ascii_graphic()) => out.push(ServerCfg { name: name.to_string(), url: url.to_string(), token: Secret(t) }),
+            Some(_) => errors.push(format!("{var_name} : au moins 32 caractères imprimables, sans espace")),
+            None => errors.push(format!("{var_name} : jeton de l'agent {name} manquant")),
+        }
+    }
+    (out, errors)
 }
 
 impl Config {
@@ -193,9 +269,21 @@ impl Config {
             trusted_proxies: list("TRUSTED_PROXIES"),
             allowed_hosts: list("ALLOWED_HOSTS").into_iter().map(|h| h.to_ascii_lowercase()).collect(),
         };
+        let mode = match env("MODE", "").trim().to_ascii_lowercase().as_str() {
+            "agent" => Some(RunMode::Agent),
+            "central" => Some(RunMode::Central),
+            _ => None,
+        };
+        let (servers, servers_errors) = servers(&env("SERVERS", ""), &var);
         let mcp_write = env("MCP_WRITE", "off");
         let mcp = McpConfig { token: opt("MCP_TOKEN"), write: matches!(mcp_write.trim(), "on" | "raw"), raw: mcp_write.trim() == "raw" };
         Config {
+            mode,
+            agent_token: opt("AGENT_TOKEN").map(Secret),
+            agent_name: env("AGENT_NAME", ""),
+            servers,
+            servers_errors,
+            state_dir_set: opt("STATE_DIR").is_some(),
             listen: env("LISTEN", "0.0.0.0:8080"),
             conf_dir,
             state_dir,

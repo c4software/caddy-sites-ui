@@ -1,0 +1,205 @@
+//! /api/s/<server>/… : the page's request, sent on to that server's agent
+//! with the agent's token and the name of the user behind it. Only a few
+//! headers go through, both ways: never the page's cookies, nor anything
+//! from the agent that the page would act on (cookies, redirections, 401).
+
+use super::{Central, Server};
+use axum::body::Body;
+use axum::extract::{Path, Request, State};
+use axum::http::{header, HeaderValue, Method, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde_json::{json, Value};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Largest request body (a site file, a snippet), as on the agent
+const MAX_BODY: usize = 1 << 20;
+/// Time for an agent's answer to begin: a change may wait for another one,
+/// then validate (45 s), reload (30 s) and, refused, reload the old files (30 s)
+const ANSWER: Duration = Duration::from_secs(150);
+/// A live stream that says nothing for this long is cut (the agent sends a
+/// keep-alive every 15 s): a network gone silent does not freeze the page
+const STREAM_IDLE: Duration = Duration::from_secs(45);
+/// Request headers sent on
+const SENT: [header::HeaderName; 3] = [header::CONTENT_TYPE, header::ACCEPT, header::HeaderName::from_static("x-requested-by")];
+/// Answer headers sent back
+const BACK: [header::HeaderName; 2] = [header::CONTENT_TYPE, header::CACHE_CONTROL];
+
+fn fail(status: StatusCode, msg: String) -> Response {
+    (status, Json(json!({ "error": msg, "detail": "" }))).into_response()
+}
+
+/// A path of the agent's API, as asked: nothing that would lead elsewhere
+fn ok_rest(rest: &str) -> bool {
+    let lower = rest.to_ascii_lowercase();
+    rest.starts_with('/') && !rest.split('/').any(|seg| seg == "." || seg == "..") && !rest.contains("//") && !rest.contains('\\') && !["%2e", "%2f", "%5c"].iter().any(|e| lower.contains(e))
+}
+
+pub async fn handle(State(c): State<Arc<Central>>, Path((server, _)): Path<(String, String)>, req: Request) -> Response {
+    let Some(s) = c.server(&server).filter(|_| crate::config::ok_server_name(&server)).cloned() else {
+        return fail(StatusCode::NOT_FOUND, format!("Serveur inconnu : {}", crate::app::loggable(&server)));
+    };
+    // From the path as sent, not as decoded: an encoded / or ? stays what it is
+    let prefix = format!("/api/s/{server}");
+    let Some(rest) = req.uri().path().strip_prefix(&prefix).map(str::to_string) else {
+        return fail(StatusCode::BAD_REQUEST, "Chemin invalide".into());
+    };
+    relay(&c, s, &rest, req).await
+}
+
+/// Sends the request to the agent at /api<rest>, and its answer back
+pub async fn relay(c: &Arc<Central>, s: Arc<Server>, rest: &str, req: Request) -> Response {
+    let name = s.cfg.name.clone();
+    if !ok_rest(rest) {
+        return fail(StatusCode::BAD_REQUEST, "Chemin invalide".into());
+    }
+    let (incompatible, down) = s.seen.read().map(|x| (x.incompatible, (!x.online && !x.error.is_empty()).then(|| x.error.clone()))).unwrap_or_default();
+    if incompatible {
+        return fail(StatusCode::BAD_GATEWAY, format!("{name} : version de l'agent incompatible, mettez-le à jour"));
+    }
+    // Seen down at its last check (every 15 s): answered at once, not after
+    // the timeouts of a name or an address that no longer answers
+    if let Some(why) = down {
+        return fail(StatusCode::BAD_GATEWAY, format!("{name} injoignable : {why}"));
+    }
+    let (parts, body) = req.into_parts();
+    let user = parts.extensions.get::<crate::auth::User>().cloned();
+    let body = if parts.method == Method::GET || parts.method == Method::HEAD {
+        Body::empty()
+    } else {
+        match tokio::time::timeout(Duration::from_secs(15), axum::body::to_bytes(body, MAX_BODY)).await {
+            Ok(Ok(b)) => Body::from(b),
+            Ok(Err(_)) => return fail(StatusCode::PAYLOAD_TOO_LARGE, "Requête trop grande ou interrompue".into()),
+            Err(_) => return fail(StatusCode::REQUEST_TIMEOUT, "Requête trop lente".into()),
+        }
+    };
+    let query = parts.uri.query().map(|q| format!("?{q}")).unwrap_or_default();
+    let mut out = axum::http::Request::builder().method(parts.method.clone()).uri(format!("{}/api{rest}{query}", s.cfg.url));
+    for h in SENT {
+        if let Some(v) = parts.headers.get(&h) {
+            out = out.header(h, v);
+        }
+    }
+    out = out.header(header::AUTHORIZATION, format!("Bearer {}", s.cfg.token.0));
+    if let Some(u) = &user {
+        out = out.header(crate::agent::USER_HEADER, crate::agent::encode(&u.name));
+    }
+    let Ok(out) = out.body(body) else {
+        return fail(StatusCode::BAD_REQUEST, "Requête invalide".into());
+    };
+    let res = match tokio::time::timeout(ANSWER, c.client.request(out)).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => {
+            // Not reached at all: seen down for the next requests, until a check finds it again
+            if e.is_connect() {
+                if let Ok(mut seen) = s.seen.write() {
+                    seen.online = false;
+                    seen.error = reason(&e);
+                }
+            }
+            return fail(StatusCode::BAD_GATEWAY, format!("{name} injoignable : {}", reason(&e)));
+        }
+        Err(_) => return fail(StatusCode::GATEWAY_TIMEOUT, format!("{name} : pas de réponse en {} s (la modification peut s'appliquer quand même : rechargez)", ANSWER.as_secs())),
+    };
+    let status = res.status();
+    // The page would take a 401 for the end of its own session
+    if status == StatusCode::UNAUTHORIZED {
+        return fail(StatusCode::BAD_GATEWAY, format!("{name} : jeton d'agent refusé (SERVER_TOKEN_… et AGENT_TOKEN différents)"));
+    }
+    if status.is_redirection() || status.is_informational() {
+        return fail(StatusCode::BAD_GATEWAY, format!("{name} : réponse inattendue ({status})"));
+    }
+    // JSON or the live stream, nothing a browser would run on the central's
+    // origin (an agent taken over cannot serve a page there)
+    let kind = res.headers().get(header::CONTENT_TYPE).map(|v| v.as_bytes().to_ascii_lowercase()).unwrap_or_default();
+    let stream = kind.starts_with(b"text/event-stream");
+    let mut back = Response::builder().status(status);
+    for h in BACK {
+        if let Some(v) = res.headers().get(&h) {
+            back = back.header(h, v);
+        }
+    }
+    if !stream && !kind.starts_with(b"application/json") {
+        back.headers_mut().map(|h| h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8")));
+    }
+    let body = Body::new(res.into_body());
+    let body = if stream { live(c, user, body) } else { idle(body) };
+    back.body(body).unwrap_or_else(|_| fail(StatusCode::BAD_GATEWAY, format!("{name} : réponse illisible")))
+}
+
+/// A live stream relayed until the central stops, the page's session ends,
+/// or the agent says nothing for too long
+fn live(c: &Arc<Central>, user: Option<crate::auth::User>, body: Body) -> Body {
+    use futures_util::StreamExt as _;
+    let mut closing = c.closing.subscribe();
+    let central = c.clone();
+    let stop = async move {
+        let session = async {
+            match &user {
+                Some(u) => central.auth.ended(u).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            _ = closing.wait_for(|c| *c) => {}
+            _ = session => {}
+        }
+    };
+    let data = tokio_stream::StreamExt::timeout(body.into_data_stream(), STREAM_IDLE);
+    let data = tokio_stream::StreamExt::map_while(data, |r| r.ok());
+    Body::from_stream(data.take_until(Box::pin(stop)))
+}
+
+/// An ordinary answer whose body stops coming: broken off (never a short
+/// answer that would look complete)
+fn idle(body: Body) -> Body {
+    let data = tokio_stream::StreamExt::timeout(body.into_data_stream(), STREAM_IDLE);
+    Body::from_stream(tokio_stream::StreamExt::map(data, |r| match r {
+        Ok(Ok(b)) => Ok(b),
+        Ok(Err(e)) => Err(std::io::Error::other(e.to_string())),
+        Err(_) => Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "agent muet")),
+    }))
+}
+
+/// Why a request failed, without the agent's address
+fn reason(e: &hyper_util::client::legacy::Error) -> String {
+    if e.is_connect() {
+        "connexion impossible".into()
+    } else {
+        "connexion interrompue".into()
+    }
+}
+
+/// A GET to the agent's API, for the central itself
+pub async fn get_json(c: &Central, s: &Server, path: &str, wait: Duration) -> Result<Value, String> {
+    let req = axum::http::Request::get(format!("{}{path}", s.cfg.url))
+        .header(header::AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {}", s.cfg.token.0)).map_err(|_| "jeton illisible".to_string())?)
+        .body(Body::empty())
+        .map_err(|e| e.to_string())?;
+    let res = match tokio::time::timeout(wait, c.client.request(req)).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => return Err(reason(&e)),
+        Err(_) => return Err(format!("pas de réponse en {} s", wait.as_secs())),
+    };
+    match res.status() {
+        StatusCode::UNAUTHORIZED => return Err("jeton d'agent refusé".into()),
+        s if !s.is_success() => return Err(format!("réponse {s}")),
+        _ => {}
+    }
+    let bytes = tokio::time::timeout(wait, axum::body::to_bytes(Body::new(res.into_body()), 1 << 20)).await.map_err(|_| "réponse trop lente".to_string())?.map_err(|e| e.to_string())?;
+    serde_json::from_slice(&bytes).map_err(|_| "réponse illisible".into())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rest_paths() {
+        for ok in ["/sites", "/sites/app/toggle", "/events", "/search", "/sites/a..b"] {
+            assert!(super::ok_rest(ok), "{ok}");
+        }
+        for no in ["", "sites", "/../x", "/a//b", "/a\\b", "/a%2Fb", "/%2e%2e/x", "/a%5cb", "/a/..", "/./x"] {
+            assert!(!super::ok_rest(no), "{no}");
+        }
+    }
+}

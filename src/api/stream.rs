@@ -25,6 +25,7 @@ pub fn info_value(app: &App) -> Value {
         "loading": app.logs.loading.load(Ordering::Relaxed),
         "backlog_days": app.cfg.backlog_days,
         "version": env!("CARGO_PKG_VERSION"),
+        "server": app.cfg.agent_name,
         "health_checks": app.cfg.health_interval.is_some(),
     })
 }
@@ -36,7 +37,7 @@ pub async fn info(State(app): Shared) -> ApiResult {
 /// First `hello` (settings, last requests, sites, statistics), then each
 /// request as it is logged and the named events (site list when it changes,
 /// statistics every minute…)
-pub async fn events(State(app): Shared, user: Option<axum::Extension<crate::auth::User>>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+pub async fn events(State(app): Shared) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     // Subscribed before the state is read: nothing falls between the two.
     // A page too slow loses requests (the feed goes on), but a lost named
     // event (sites, health, blocks) would leave it wrong: the stream ends
@@ -58,21 +59,11 @@ pub async fn events(State(app): Shared, user: Option<axum::Extension<crate::auth
     });
     let first = tokio_stream::once(Ok(Event::default().event("hello").data(hello.to_string())));
     let live = requests.merge(named).take_while(|e| e.is_some()).filter_map(|e| e.map(Ok));
-    // Ends when the server stops (it does not wait for the open pages), and
-    // when the session of the page ends (its end, or a logout)
+    // Ends when the server stops (it does not wait for the open pages);
+    // the central ends it when the page's session ends
     let mut closing = app.closing.subscribe();
-    let auth = app.clone();
     let stop = async move {
-        let session = async {
-            match user {
-                Some(axum::Extension(u)) => auth.auth.ended(&u).await,
-                None => std::future::pending().await,
-            }
-        };
-        tokio::select! {
-            _ = closing.wait_for(|c| *c) => {}
-            _ = session => {}
-        }
+        let _ = closing.wait_for(|c| *c).await;
     };
     Sse::new(futures_util::StreamExt::take_until(first.chain(live), stop)).keep_alive(KeepAlive::default())
 }

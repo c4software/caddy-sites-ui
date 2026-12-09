@@ -53,6 +53,8 @@ export const settings = () => ({
     if (this.$refs.setBody) this.$refs.setBody.scrollTop = 0;
     this.$nextTick(() => this.centerTab(this.$refs.setTabs));
   },
+  /** A tab of the server shown (not the page's own tokens and MCP) */
+  serverTab() { return this.setTab !== 'mcp' && this.setTab !== 'jetons'; },
   /** Arrows, Home and End move between the tabs */
   tabKey(e) {
     const n = SETTINGS_TABS.length;
@@ -297,7 +299,7 @@ export const settings = () => ({
   },
   statusCommand() {
     const t = this.shownTok ? this.shownTok.token : '<jeton>';
-    return `curl -H "Authorization: Bearer ${t}" ${location.origin}/api/status`;
+    return `curl -H "Authorization: Bearer ${t}" ${location.origin}${this.statusUrl()}`;
   },
   madeCommand() { return this.shownTok && this.shownTok.scope !== 'status' ? this.mcpCommand() : this.statusCommand(); },
 
