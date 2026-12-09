@@ -243,7 +243,8 @@ Also give the agent the same environment as Caddy, for placeholders such as `{$D
 ### Several servers
 
 Each other server runs its Caddy and an agent; the central reaches the agents over a private network
-(a VPN such as Tailscale or WireGuard, or a LAN). On that server, the compose file above without `caddy-ui`,
+(a VPN such as Tailscale or WireGuard: the agent's token goes in plain HTTP, so a bare LAN only if you trust
+every machine on it). On that server, the compose file above without `caddy-ui`,
 the agent's port published on the private address only:
 
 ```yaml
@@ -271,8 +272,11 @@ Mind what trusts what:
 - the agents must not reach the central: open the private network one way only, central → agent port (a
   Tailscale ACL, a firewall), and publish the central on `127.0.0.1` or behind the Caddy that serves it;
 - the server whose Caddy serves the page holds the admin's TLS: its agent is as trusted as the central;
+- the central holds every agent's token, and an agent's token gives all of its server (the Caddyfile included):
+  whoever holds the central, or its environment, holds every server; rights and per-server limits are the
+  central's;
 - an agent taken over reaches its own server only: the central gives it no token of the others, refuses an
-  event it would send for another, and bounds what it may send.
+  event it would send for another, and bounds what it may send;
 - but an AI agent reads every server its token opens: what one server answers comes back named and marked as
   data, yet a token that writes is best given one server only.
 
@@ -280,6 +284,16 @@ Mind what trusts what:
 with the agent's token as a bearer and the user's name for the agents' change log: use a network that is
 encrypted and private, never the Internet. An agent answers only with its token (`/healthz` aside), the
 central checks each one every 15 s (`/api/ping`, version included) and shows one that does not answer.
+
+Each agent has its own address and token (the central refuses the same twice) and says its `AGENT_NAME`:
+the central logs a server that answers under another name.
+
+**Upgrading**: give the central and every agent the same version (pin a tag, `:1.0.0`, rather than
+`:latest` on machines updated apart). The central shows an agent of another protocol as incompatible and
+leaves it alone until both match: upgrade the agents, then the central.
+
+**Monitoring**: with two servers or more, `/api/status` gives one entry per server instead of the single
+server's fields (see *Monitoring*): a probe reading them changes when the second server is added.
 
 The page has a server selector (also in the address, `?s=<name>`). Sites, settings, snippets, blocks and
 history stay each server's own: a change is made on one server. **Tous les serveurs** (`?s=*`) is for

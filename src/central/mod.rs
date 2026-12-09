@@ -91,6 +91,12 @@ impl Central {
                 // Shown and given to MCP agents: a version, nothing an agent taken over could write in
                 seen.version = v["version"].as_str().filter(|x| x.len() <= 32 && x.bytes().all(|b| b.is_ascii_alphanumeric() || b".+-_".contains(&b))).unwrap_or("?").to_string();
                 seen.incompatible = api != u64::from(crate::agent::API);
+                // An agent named otherwise: addresses swapped, said once
+                if let Some(other) = v["server"].as_str().filter(|n| !n.is_empty() && *n != s.cfg.name) {
+                    if seen.last_ok == 0 {
+                        eprintln!("central: {} answers as « {} » (AGENT_NAME): SERVERS swapped?", s.cfg.name, crate::app::loggable(other));
+                    }
+                }
                 seen.online = !seen.incompatible;
                 seen.error = if seen.incompatible { format!("version incompatible : agent {} (protocole {api}), central {} (protocole {})", seen.version, env!("CARGO_PKG_VERSION"), crate::agent::API) } else { String::new() };
                 seen.last_ok = crate::tokens::now();

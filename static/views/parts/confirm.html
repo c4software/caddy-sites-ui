@@ -1,6 +1,7 @@
 <div x-show="confirm" x-transition.opacity class="fixed inset-0 z-[1050] bg-black/70 backdrop-blur-sm py-10 px-4" @mousedown.self="(confirm && confirm.busy) || (confirm = null)" @keydown.escape.window="(confirm && confirm.busy) || (confirm = null)">
   <template x-if="confirm">
     <div class="mx-auto max-w-lg rounded-xl border border-neutral-800 bg-neutral-900 shadow-2xl p-6">
+      <p x-show="confirm.server" class="text-xs text-neutral-500">Serveur <span class="font-mono text-neutral-300" x-text="confirm.server"></span></p>
       <h2 class="text-lg font-semibold" x-text="confirm.title"></h2>
       <p class="mt-2 text-sm text-neutral-400" x-text="confirm.text"></p>
       <div class="mt-6 flex justify-end gap-2">

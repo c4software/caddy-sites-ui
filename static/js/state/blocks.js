@@ -121,6 +121,7 @@ export const blocks = () => ({
   askUnblock(e) {
     this.confirm = {
       title: `Débloquer ${e.ip} ?`,
+      server: this.onServer,
       text: 'Cette adresse pourra de nouveau joindre tous les sites.',
       ok: 'Débloquer',
       action: async () => {
@@ -140,6 +141,7 @@ export const blocks = () => ({
     if (!b.order_first) steps.push('ajouter « order abort first » aux options globales du Caddyfile, pour couper avant les redirections et la connexion SSO');
     this.confirm = {
       title: 'Activer le blocage sur tous les sites ?',
+      server: this.onServer,
       text: `Modifications : ${steps.join(' ; ')}. Le tout est vérifié par Caddy avant d'être appliqué, et visible dans l'historique.`,
       ok: 'Activer',
       action: async () => {

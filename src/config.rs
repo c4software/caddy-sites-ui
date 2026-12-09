@@ -208,6 +208,9 @@ fn servers(list: &str, var: &dyn Fn(&str) -> Option<String>) -> (Vec<ServerCfg>,
         }
         let var_name = format!("SERVER_TOKEN_{}", name.to_ascii_uppercase().replace('-', "_"));
         match var(&var_name).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
+            // Each server its own address and token: one shared would let a swap go unnoticed
+            Some(_) if out.iter().any(|s| s.url == url) => errors.push(format!("SERVERS : {name} : même adresse qu'un autre serveur")),
+            Some(t) if out.iter().any(|s| s.token.0 == t) => errors.push(format!("{var_name} : même jeton qu'un autre serveur, un par agent")),
             Some(t) if t.len() >= 32 && t.bytes().all(|b| b.is_ascii_graphic()) => out.push(ServerCfg { name: name.to_string(), url: url.to_string(), token: Secret(t) }),
             Some(_) => errors.push(format!("{var_name} : au moins 32 caractères imprimables, sans espace")),
             None => errors.push(format!("{var_name} : jeton de l'agent {name} manquant")),
@@ -352,5 +355,22 @@ impl std::fmt::Debug for OidcConfig {
 impl std::fmt::Debug for McpConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("McpConfig").field("token", &self.token.is_some()).field("write", &self.write).field("raw", &self.raw).finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn servers_each_their_own() {
+        let a = "a".repeat(40);
+        let b = "b".repeat(40);
+        let var = |n: &str| match n {
+            "SERVER_TOKEN_ONE" | "SERVER_TOKEN_TWO" => Some(a.clone()),
+            "SERVER_TOKEN_THREE" | "SERVER_TOKEN_FOUR" => Some(b.clone()),
+            _ => None,
+        };
+        let (ok, errors) = super::servers("one=http://x:8080,two=http://y:8080,three=http://x:8080,four=http://z:8080", &var);
+        assert_eq!(ok.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["one", "four"]);
+        assert_eq!(errors.len(), 2, "{errors:?}");
     }
 }

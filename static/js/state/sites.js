@@ -248,6 +248,7 @@ export const sites = () => ({
   askDelete(s, then) {
     this.confirm = {
       title: `Supprimer ${s.hosts[0] || s.name} ?`,
+      server: this.onServer,
       text: `Le fichier ${s.name}.caddy sera supprimé et Caddy rechargé. Pour le garder de côté, désactivez-le plutôt.`,
       ok: 'Supprimer',
       action: async () => {

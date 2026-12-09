@@ -206,6 +206,8 @@ export const core = () => ({
     const pick = document.getElementById('server-pick');
     if (pick) pick.focus();
   },
+  /** The server acted on, named when there are several (confirmations, editor) */
+  get onServer() { return this.servers.length > 1 && !this.allMode ? this.server : ''; },
   get serverNow() { return this.servers.find((s) => s.name === this.server) || null; },
   serverLabel(s) { return s.name + (s.online ? '' : ' (hors ligne)'); },
   /** Short tag of a server on a site or a request (all servers only) */
