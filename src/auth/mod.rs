@@ -297,15 +297,17 @@ pub fn bearer(headers: &HeaderMap) -> &str {
 }
 
 /// A server's /api/status without a session: any token (an MCP one reads the same through its status tool)
-pub fn status_bearer(tokens: &crate::tokens::Store, headers: &HeaderMap) -> bool {
-    let Some(g) = tokens.check(bearer(headers)) else { return false };
-    tokens.note_used(&g);
-    true
+pub fn status_bearer(tokens: &crate::tokens::Store, headers: &HeaderMap) -> Option<crate::tokens::Grant> {
+    tokens.check(bearer(headers))
 }
 
-/// /api/status, or /api/s/<a server>/status: what a status token reads
-fn status_path(app: &App, path: &str) -> bool {
-    path == "/api/status" || path.strip_prefix("/api/s/").and_then(|p| p.strip_suffix("/status")).is_some_and(|name| app.server(name).is_some())
+/// /api/status (all the token's servers), or /api/s/<a server>/status: what
+/// a status token reads, if it opens that server
+fn status_allowed(app: &App, path: &str, g: &crate::tokens::Grant) -> bool {
+    if path == "/api/status" {
+        return app.servers.iter().any(|s| g.allows(&s.cfg.name));
+    }
+    path.strip_prefix("/api/s/").and_then(|p| p.strip_suffix("/status")).is_some_and(|name| app.server(name).is_some() && g.allows(name))
 }
 
 /// Paths open without a session
@@ -347,10 +349,24 @@ pub async fn gate(State(app): State<Arc<App>>, mut req: Request, next: Next) -> 
         eprintln!("auth: refused, unknown host {}", crate::app::loggable(host));
         return (StatusCode::MISDIRECTED_REQUEST, "Nom d'hôte inconnu : ajoutez-le à ALLOWED_HOSTS\n").into_response();
     }
-    if auth.off() || open_path(path) {
+    if open_path(path) {
         return next.run(req).await;
     }
-    if req.method() == axum::http::Method::GET && status_path(&app, path) && status_bearer(&app.tokens, req.headers()) {
+    // A status token: what it opens only, the login off too (a token of one
+    // server reads that one's state, never all of them)
+    if req.method() == axum::http::Method::GET && (path == "/api/status" || path.starts_with("/api/s/")) {
+        if let Some(g) = status_bearer(&app.tokens, req.headers()) {
+            if status_allowed(&app, path, &g) {
+                app.tokens.note_used(&g);
+                req.extensions_mut().insert(g);
+                return next.run(req).await;
+            }
+            if auth.off() {
+                return (StatusCode::UNAUTHORIZED, "Jeton sans accès à ce serveur\n").into_response();
+            }
+        }
+    }
+    if auth.off() {
         return next.run(req).await;
     }
     match auth.user(req.headers()) {

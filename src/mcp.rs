@@ -158,7 +158,7 @@ pub async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response
         "resources/templates/list" => ok(id, json!({ "resourceTemplates": [] })),
         "prompts/list" => ok(id, json!({ "prompts": [] })),
         "tools/list" => {
-            let names: Vec<&str> = app.servers.iter().map(|s| s.cfg.name.as_str()).collect();
+            let names = allowed(&app, &grant);
             ok(id, json!({ "tools": for_servers(tools(grant.scope.write(), grant.scope.raw()), &names) }))
         }
         "tools/call" => {
@@ -308,6 +308,10 @@ fn tools(write: bool, raw: bool) -> Vec<Value> {
 /// Every tool of a server says which one: one of the names, required when
 /// there are several (left out, the only one)
 fn for_servers(mut list: Vec<Value>, names: &[&str]) -> Vec<Value> {
+    // None left for this token (taken out of SERVERS): no empty enum, calls say why
+    if names.is_empty() {
+        return list;
+    }
     for t in list.iter_mut().filter(|t| t["name"] != "list_servers") {
         t["inputSchema"]["properties"]["server"] = json!({ "type": "string", "enum": names, "description": "Caddy server (list_servers)" });
         if names.len() > 1 {
@@ -319,13 +323,20 @@ fn for_servers(mut list: Vec<Value>, names: &[&str]) -> Vec<Value> {
     list
 }
 
-/// The server a tool works on: the one named, or the only one
-fn server_of(app: &App, args: &Value) -> Result<String, Fail> {
-    let names = || app.servers.iter().map(|s| s.cfg.name.as_str()).collect::<Vec<_>>().join(", ");
-    match (arg_str(args, "server").filter(|s| !s.is_empty()), app.servers.as_slice()) {
-        (Some(n), _) if app.server(n).is_some() => Ok(n.to_string()),
+/// The servers a token opens, in the central's order
+fn allowed<'a>(app: &'a App, grant: &Grant) -> Vec<&'a str> {
+    app.servers.iter().map(|s| s.cfg.name.as_str()).filter(|n| grant.allows(n)).collect()
+}
+
+/// The server a tool works on: the one named, or the only one the token opens
+/// (one it does not open is answered as unknown)
+fn server_of(app: &App, grant: &Grant, args: &Value) -> Result<String, Fail> {
+    let open = allowed(app, grant);
+    let names = || if open.is_empty() { "aucun pour ce jeton".to_string() } else { open.join(", ") };
+    match (arg_str(args, "server").filter(|s| !s.is_empty()), open.as_slice()) {
+        (Some(n), _) if open.contains(&n) => Ok(n.to_string()),
         (Some(n), _) => Err(Fail::Params(format!("serveur inconnu : {} (serveurs : {})", crate::app::loggable(n), names()))),
-        (None, [one]) => Ok(one.cfg.name.clone()),
+        (None, [one]) => Ok(one.to_string()),
         (None, _) => Err(Fail::Params(format!("argument server attendu (serveurs : {})", names()))),
     }
 }
@@ -360,12 +371,17 @@ async fn call(app: &Arc<App>, grant: &Grant, tool: &str, args: &Value) -> Result
         return Err(Fail::Params(format!("outil inconnu : {tool} (ce jeton ne modifie rien : droits à changer dans Réglages › Jetons, ou MCP_WRITE)")));
     }
     if tool == "list_servers" {
-        return api(app, grant, "", Method::GET, "/api/servers", None).await;
+        // The servers this token opens only
+        let mut v = api(app, grant, "", Method::GET, "/api/servers", None).await?;
+        if let Some(list) = v.get_mut("servers").and_then(Value::as_array_mut) {
+            list.retain(|s| s["name"].as_str().is_some_and(|n| grant.allows(n)));
+        }
+        return Ok(v);
     }
     if !tools(true, true).iter().any(|t| t["name"] == tool) {
         return Err(Fail::Params(format!("outil inconnu : {tool}")));
     }
-    let srv = server_of(app, args)?;
+    let srv = server_of(app, grant, args)?;
     if CHANGES.contains(&tool) {
         eprintln!("mcp: {tool} {} on {srv} by {}", crate::app::loggable(args.get("name").or(args.get("ip")).and_then(Value::as_str).unwrap_or("")), crate::app::loggable(&grant.name));
     }

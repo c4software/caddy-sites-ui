@@ -32,6 +32,25 @@ fn refused(r: Refused) -> ApiError {
     }
 }
 
+/// Servers of a token: null for all, or names of the central's servers (one at least)
+fn servers(app: &super::Central, v: &serde_json::Value) -> Result<Option<Vec<String>>, ApiError> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    let list = v.as_array().ok_or_else(|| bad("Serveurs : liste de noms, ou null pour tous"))?;
+    let mut names: Vec<String> = Vec::new();
+    for n in list {
+        let n = n.as_str().filter(|n| app.server(n).is_some()).ok_or_else(|| bad("Serveur inconnu"))?;
+        if !names.iter().any(|x| x == n) {
+            names.push(n.to_string());
+        }
+    }
+    if names.is_empty() {
+        return Err(bad("Choisissez au moins un serveur"));
+    }
+    Ok(Some(names))
+}
+
 fn scope(s: &str) -> Result<Scope, ApiError> {
     Scope::parse(s).ok_or_else(|| bad("Droits inconnus : status, read, write ou raw"))
 }
@@ -40,7 +59,7 @@ pub async fn list(State(app): Shared, agent: Option<Extension<FromMcp>>) -> ApiR
     not_agent(&agent)?;
     let s = &app.tokens;
     let t = s.state.reading().clone();
-    let tokens: Vec<_> = t.tokens.iter().map(|k| json!({ "id": k.id, "name": k.name, "scope": k.scope, "created": k.created, "used": s.used(&k.id), "kept": k.secret.is_some() })).collect();
+    let tokens: Vec<_> = t.tokens.iter().map(|k| json!({ "id": k.id, "name": k.name, "scope": k.scope, "servers": k.servers, "created": k.created, "used": s.used(&k.id), "kept": k.secret.is_some() })).collect();
     let env: Vec<_> = s.env.iter().map(|e| json!({ "var": e.var, "scope": e.scope, "off": t.broken || t.env_off.iter().any(|v| v == e.var), "used": s.used(e.var) })).collect();
     Ok(Json(json!({ "tokens": tokens, "env": env, "broken": t.broken, "mcp_on": s.mcp_on() })))
 }
@@ -49,14 +68,18 @@ pub async fn list(State(app): Shared, agent: Option<Extension<FromMcp>>) -> ApiR
 pub struct NewBody {
     name: String,
     scope: String,
+    /// Absent or null: all servers
+    #[serde(default)]
+    servers: serde_json::Value,
 }
 
 pub async fn create(State(app): Shared, agent: Option<Extension<FromMcp>>, Json(b): Json<NewBody>) -> ApiResult {
     not_agent(&agent)?;
     let name = clean_name(&b.name).ok_or_else(|| bad("Nom du jeton manquant"))?;
     let scope = scope(&b.scope)?;
-    let (id, token) = app.tokens.create(name.clone(), scope).map_err(not_saved)?;
-    eprintln!("tokens: {} ({scope:?}) made on the settings page", crate::app::loggable(&name));
+    let on = servers(&app, &b.servers)?;
+    let (id, token) = app.tokens.create(name.clone(), scope, on.clone()).map_err(not_saved)?;
+    eprintln!("tokens: {} ({scope:?}{}) made on the settings page", crate::app::loggable(&name), on_text(&on));
     Ok(Json(json!({ "id": id, "token": token })))
 }
 
@@ -64,13 +87,26 @@ pub async fn create(State(app): Shared, agent: Option<Extension<FromMcp>>, Json(
 pub struct EditBody {
     name: Option<String>,
     scope: Option<String>,
+    /// Absent: unchanged; null: all servers; names: those only
+    #[serde(default, deserialize_with = "present")]
+    servers: Option<serde_json::Value>,
+}
+
+/// A field given, even as null (told apart from one left out)
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<serde_json::Value>, D::Error> {
+    serde_json::Value::deserialize(d).map(Some)
+}
+
+fn on_text(on: &Option<Vec<String>>) -> String {
+    on.as_ref().map(|l| format!(" on {}", crate::app::loggable(&l.join(", ")))).unwrap_or_default()
 }
 
 pub async fn edit(State(app): Shared, agent: Option<Extension<FromMcp>>, Path(id): Path<String>, Json(b): Json<EditBody>) -> ApiResult {
     not_agent(&agent)?;
     let name = b.name.as_deref().map(|n| clean_name(n).ok_or_else(|| bad("Nom du jeton manquant"))).transpose()?;
     let scope = b.scope.as_deref().map(scope).transpose()?;
-    let what = scope.map(|s| format!(" ({s:?})")).unwrap_or_default();
+    let on = b.servers.as_ref().map(|v| servers(&app, v)).transpose()?;
+    let what = scope.map(|s| format!(" ({s:?})")).unwrap_or_default() + &on.as_ref().map(|o| if o.is_some() { on_text(o) } else { " on all servers".into() }).unwrap_or_default();
     app.tokens
         .change(|t| {
             let k = t.tokens.iter_mut().find(|k| k.id == id).ok_or(Refused::NotFound)?;
@@ -79,6 +115,9 @@ pub async fn edit(State(app): Shared, agent: Option<Extension<FromMcp>>, Path(id
             }
             if let Some(s) = scope {
                 k.scope = s;
+            }
+            if let Some(o) = on {
+                k.servers = o;
             }
             Ok(())
         })

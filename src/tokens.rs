@@ -53,6 +53,9 @@ pub struct Token {
     pub id: String,
     pub name: String,
     pub scope: Scope,
+    /// Servers it opens, by name (none: all, those added later too)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub servers: Option<Vec<String>>,
     /// Unix seconds
     pub created: u64,
     /// SHA-256, hex
@@ -90,6 +93,15 @@ pub struct Grant {
     pub id: String,
     pub name: String,
     pub scope: Scope,
+    /// Servers it opens (none: all)
+    pub servers: Option<Vec<String>>,
+}
+
+impl Grant {
+    /// Opens this server
+    pub fn allows(&self, server: &str) -> bool {
+        self.servers.as_ref().is_none_or(|l| l.iter().any(|n| n == server))
+    }
 }
 
 pub struct Store {
@@ -193,7 +205,7 @@ impl Tokens {
                 eprintln!("tokens: {} unreadable: every token refused", path.display());
                 return Tokens { broken: true, ..Tokens::default() };
             };
-            t.tokens.push(Token { id: crate::auth::session::token()[..12].to_string(), name: "MCP".into(), scope, created: old.changed, sha256: sha, secret: None, digest: d });
+            t.tokens.push(Token { id: crate::auth::session::token()[..12].to_string(), name: "MCP".into(), scope, servers: None, created: old.changed, sha256: sha, secret: None, digest: d });
         }
         if let Err(e) = t.save(dir) {
             eprintln!("tokens: {OLD_FILE} not taken into {FILE} ({e}): every token refused");
@@ -243,13 +255,13 @@ impl Store {
         let mut found = None;
         for k in &t.tokens {
             if bool::from(d.ct_eq(&k.digest)) {
-                found = Some(Grant { id: k.id.clone(), name: k.name.clone(), scope: k.scope });
+                found = Some(Grant { id: k.id.clone(), name: k.name.clone(), scope: k.scope, servers: k.servers.clone() });
             }
         }
         // The variables turned off are not compared (which ones is no secret)
         for e in self.env.iter().filter(|e| !t.env_off.iter().any(|v| v == e.var)) {
             if bool::from(d.ct_eq(&e.digest)) {
-                found = found.or(Some(Grant { id: e.var.into(), name: e.var.into(), scope: e.scope }));
+                found = found.or(Some(Grant { id: e.var.into(), name: e.var.into(), scope: e.scope, servers: None }));
             }
         }
         found
@@ -286,11 +298,11 @@ impl Store {
 
     /// A new token; a file that could not be read is replaced, with the
     /// environment's tokens off (to be turned back on on purpose)
-    pub fn create(&self, name: String, scope: Scope) -> std::io::Result<(String, String)> {
+    pub fn create(&self, name: String, scope: Scope, servers: Option<Vec<String>>) -> std::io::Result<(String, String)> {
         let token = format!("csu_{}", crate::auth::session::token());
         let id = crate::auth::session::token()[..12].to_string();
         let d = digest(&token);
-        let k = Token { id: id.clone(), name, scope, created: now(), sha256: hex(&d), secret: Some(token.clone()), digest: d };
+        let k = Token { id: id.clone(), name, scope, servers, created: now(), sha256: hex(&d), secret: Some(token.clone()), digest: d };
         let mut t = self.state.writing();
         let mut next = if t.broken { Tokens { env_off: self.env.iter().map(|e| e.var.to_string()).collect(), ..Tokens::default() } } else { t.clone() };
         next.tokens.push(k);
@@ -325,7 +337,7 @@ mod tests {
         assert_eq!(s.check(&"m".repeat(40)).map(|g| g.scope), Some(Scope::Write));
         assert_eq!(s.check(&"s".repeat(40)).map(|g| g.scope), Some(Scope::Status));
         assert!(s.check("").is_none() && s.check("nope").is_none() && s.mcp_on());
-        let (id, token) = s.create("Kuma".into(), Scope::Status).unwrap();
+        let (id, token) = s.create("Kuma".into(), Scope::Status, None).unwrap();
         let g = s.check(&token).unwrap();
         assert_eq!((g.id.as_str(), g.name.as_str(), g.scope), (id.as_str(), "Kuma", Scope::Status));
         assert!(s.used(&id).is_none());
@@ -349,7 +361,7 @@ mod tests {
         let broken = Store { state: RwLock::new(Tokens::load(&s.dir)), env: s.env, used: Mutex::default(), dir: s.dir.clone() };
         assert!(broken.check(&"s".repeat(40)).is_none() && !broken.mcp_on());
         assert!(matches!(broken.change(|_| Ok::<_, Refused>(())), Err(Refused::Broken)));
-        let (_, fresh) = broken.create("x".into(), Scope::Read).unwrap();
+        let (_, fresh) = broken.create("x".into(), Scope::Read, None).unwrap();
         assert!(broken.check(&fresh).is_some() && broken.check(&"s".repeat(40)).is_none());
         // A kept token that does not match its digest: unreadable
         std::fs::write(s.dir.join(FILE), format!("{{\"tokens\":[{{\"id\":\"a\",\"name\":\"a\",\"scope\":\"raw\",\"created\":0,\"sha256\":\"{}\",\"secret\":\"other\"}}]}}", hex(&digest("t")))).unwrap();

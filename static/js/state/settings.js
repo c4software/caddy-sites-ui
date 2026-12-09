@@ -90,7 +90,8 @@ export const settings = () => ({
   mcpLog: [],
   mcpWritesOnly: false,
   mcpSeq: 0,
-  newTok: { name: '', scope: 'read' },
+  /** server: '' for all, or one's name */
+  newTok: { name: '', scope: 'read', server: '' },
   shownTok: null,
   /** Being edited */
   set: { roles: {}, access: [], snippets: [], newAccess: { name: '', label: '', ranges: '' }, newSnip: { name: '', text: '', auto: true } },
@@ -293,7 +294,7 @@ export const settings = () => ({
     }
     try {
       const r = await api('GET', `/api/tokens/${encodeURIComponent(t.id)}/secret`);
-      this.shownTok = { id: t.id, name: t.name, scope: t.scope, token: r.token };
+      this.shownTok = { id: t.id, name: t.name, scope: t.scope, servers: t.servers, token: r.token };
     } catch (e) {
       this.toast(e.message, e);
     }
@@ -307,7 +308,9 @@ export const settings = () => ({
   },
   statusCommand() {
     const t = this.shownTok ? this.shownTok.token : '<jeton>';
-    return `curl -H "Authorization: Bearer ${t}" ${location.origin}${this.statusUrl()}`;
+    // A token of some servers: /api/status reads those (another's would be refused)
+    const url = this.shownTok && this.shownTok.servers ? '/api/status' : this.statusUrl();
+    return `curl -H "Authorization: Bearer ${t}" ${location.origin}${url}`;
   },
   madeCommand() { return this.shownTok && this.shownTok.scope !== 'status' ? this.mcpCommand() : this.statusCommand(); },
 
@@ -322,10 +325,11 @@ export const settings = () => ({
   createToken() {
     const name = this.newTok.name.trim();
     const scope = this.newTok.scope;
+    const servers = this.newTok.server ? [this.newTok.server] : null;
     if (!name) return;
     const make = async () => {
-      const r = await api('POST', '/api/tokens', { name, scope });
-      this.shownTok = { id: r.id, name, scope, token: r.token };
+      const r = await api('POST', '/api/tokens', { name, scope, servers });
+      this.shownTok = { id: r.id, name, scope, servers, token: r.token };
       this.newTok.name = '';
     };
     if (scope !== 'raw') return this.tokTry(make, 'Jeton créé');
@@ -344,6 +348,27 @@ export const settings = () => ({
     const run = () => this.tokRun(put, `Droits de ${t.name} enregistrés`);
     if (scope !== 'raw') return this.tokTry(put, `Droits de ${t.name} enregistrés`);
     this.confirm = { title: 'Laisser cet agent écrire du Caddyfile ?', text: RAW_WARNING, ok: 'Autoriser', action: run };
+  },
+
+  /** A token's servers, for its select: '' all, a name, or '+' several */
+  tokServer(t) {
+    if (!t.servers) return '';
+    const one = t.servers.length === 1 && this.servers.some((s) => s.name === t.servers[0]);
+    return one ? t.servers[0] : '+';
+  },
+  tokServersText(t) { return t.servers ? t.servers.join(', ') : 'tous les serveurs'; },
+  /** Servers a token names that the central no longer has */
+  tokGone(t) { return (t.servers || []).filter((n) => !this.servers.some((s) => s.name === n)); },
+  setTokServer(t, el) {
+    const v = el.value;
+    el.value = this.tokServer(t);
+    if (v === this.tokServer(t) || v === '+') return;
+    const label = v ? `Jeton ${t.name} limité à ${v}` : `Jeton ${t.name} ouvert à tous les serveurs`;
+    const servers = v ? [v] : null;
+    this.tokTry(async () => {
+      await api('PUT', `/api/tokens/${encodeURIComponent(t.id)}`, { servers });
+      if (this.shownTok && this.shownTok.id === t.id) this.shownTok.servers = servers;
+    }, label);
   },
 
   revokeToken(t) {

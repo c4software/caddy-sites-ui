@@ -135,16 +135,19 @@ async fn servers(axum::extract::State(c): axum::extract::State<Arc<Central>>) ->
 /// central keeps working); with several, each one's and the totals, not ok
 /// when one does not answer
 async fn status(axum::extract::State(c): axum::extract::State<Arc<Central>>, req: axum::extract::Request) -> Response {
-    if let [one] = c.servers.as_slice() {
-        return proxy::relay(&c, one.clone(), "/status", req).await;
+    // Read with a token: the servers it opens only (a session: all)
+    let grant = req.extensions().get::<crate::tokens::Grant>().cloned();
+    let shown: Vec<&Arc<Server>> = c.servers.iter().filter(|s| grant.as_ref().is_none_or(|g| g.allows(&s.cfg.name))).collect();
+    if let [one] = shown.as_slice() {
+        return proxy::relay(&c, (*one).clone(), "/status", req).await;
     }
-    let all = c.servers.iter().map(|s| proxy::get_json(&c, s, "/api/status", Duration::from_secs(20)));
+    let all = shown.iter().map(|s| proxy::get_json(&c, s, "/api/status", Duration::from_secs(20)));
     let answers = futures_util::future::join_all(all).await;
     let mut servers = serde_json::Map::new();
     let mut ok = true;
     let mut sums = [0u64; 4];
     const SUMMED: [&str; 4] = ["targets_down", "errors_5min", "refused_5min", "certs_expiring"];
-    for (s, a) in c.servers.iter().zip(answers) {
+    for (s, a) in shown.iter().zip(answers) {
         match a {
             Ok(v) => {
                 ok &= v["ok"].as_bool().unwrap_or(false);
@@ -370,14 +373,14 @@ mod tests {
         let kuma_id = v["id"].as_str().unwrap().to_string();
         assert!(kuma.len() >= 40);
         // A status token: /api/status only, /mcp stays off
-        assert!(crate::auth::status_bearer(&state.tokens, &bearer(&kuma)) && !crate::auth::status_bearer(&state.tokens, &bearer("nope")));
+        assert!(crate::auth::status_bearer(&state.tokens, &bearer(&kuma)).is_some() && !crate::auth::status_bearer(&state.tokens, &bearer("nope")).is_some());
         assert_eq!(send(&r, "POST", "/mcp", &[("authorization", &auth(&kuma))]).await, StatusCode::NOT_FOUND);
         let (_, v) = call("POST", "/api/tokens", r#"{"name":"Claude","scope":"read"}"#, false).await;
         let agent = v["token"].as_str().unwrap().to_string();
         assert_eq!(send(&r, "POST", "/mcp", &[("authorization", "Bearer nope")]).await, StatusCode::UNAUTHORIZED);
         assert_eq!(send(&r, "POST", "/mcp", &[("authorization", &auth(&kuma))]).await, StatusCode::UNAUTHORIZED);
         assert_eq!(send(&r, "POST", "/mcp", &[("authorization", &auth(&agent))]).await, StatusCode::BAD_REQUEST);
-        assert!(crate::auth::status_bearer(&state.tokens, &bearer(&agent)));
+        assert!(crate::auth::status_bearer(&state.tokens, &bearer(&agent)).is_some());
         // A tool called is in the journal, with the token's name; the page only reads it
         let req = HttpRequest::builder().method("POST").uri("/mcp").header("content-type", "application/json").header("authorization", auth(&agent));
         let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete_site","arguments":{"name":"x"}}}"#;
@@ -399,7 +402,7 @@ mod tests {
         // Listed without the token, changed, revoked
         let (_, v) = call("GET", "/api/tokens", "", false).await;
         assert_eq!(v["tokens"].as_array().unwrap().len(), 2);
-        assert!(!v.to_string().contains(&kuma) && v["mcp_on"] == true && v["tokens"][0]["used"].is_u64());
+        assert!(!v.to_string().contains(&kuma) && v["mcp_on"] == true && v["tokens"][1]["used"].is_u64());
         // Shown again to the page, not to an agent
         let (s, v) = call("GET", &format!("/api/tokens/{kuma_id}/secret"), "", false).await;
         assert_eq!((s, v["token"].as_str()), (StatusCode::OK, Some(kuma.as_str())));
@@ -408,8 +411,17 @@ mod tests {
         assert_eq!(call("PUT", &format!("/api/tokens/{kuma_id}"), r#"{"name":"Uptime","scope":"read"}"#, false).await.0, StatusCode::OK);
         assert_eq!(send(&r, "POST", "/mcp", &[("authorization", &auth(&kuma))]).await, StatusCode::BAD_REQUEST);
         assert_eq!(call("PUT", "/api/tokens/nope", r#"{"scope":"read"}"#, false).await.0, StatusCode::NOT_FOUND);
+        // Servers: known names, one at least; null for all; left out, unchanged
+        assert_eq!(call("POST", "/api/tokens", r#"{"name":"x","scope":"read","servers":["zz"]}"#, false).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(call("POST", "/api/tokens", r#"{"name":"x","scope":"read","servers":[]}"#, false).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(call("PUT", &format!("/api/tokens/{kuma_id}"), r#"{"servers":["local","local"]}"#, false).await.0, StatusCode::OK);
+        assert_eq!(call("PUT", &format!("/api/tokens/{kuma_id}"), r#"{"name":"Uptime"}"#, false).await.0, StatusCode::OK);
+        let (_, v) = call("GET", "/api/tokens", "", false).await;
+        assert_eq!(v["tokens"][0]["servers"], json!(["local"]));
+        assert_eq!(call("PUT", &format!("/api/tokens/{kuma_id}"), r#"{"servers":null}"#, false).await.0, StatusCode::OK);
+        assert!(call("GET", "/api/tokens", "", false).await.1["tokens"][0]["servers"].is_null());
         assert_eq!(call("DELETE", &format!("/api/tokens/{kuma_id}"), "", false).await.0, StatusCode::OK);
-        assert!(!crate::auth::status_bearer(&state.tokens, &bearer(&kuma)));
+        assert!(!crate::auth::status_bearer(&state.tokens, &bearer(&kuma)).is_some());
         assert_eq!(call("PUT", "/api/tokens/env/MCP_TOKEN", r#"{"off":true}"#, false).await.0, StatusCode::NOT_FOUND);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -418,8 +430,8 @@ mod tests {
     #[tokio::test]
     async fn mcp_client_flow() {
         let (dir, r, state, _stop) = central_state("mcpflow").await;
-        let (_, agent) = state.tokens.create("claude.ai".into(), crate::tokens::Scope::Read).unwrap();
-        let (_, kuma) = state.tokens.create("Kuma".into(), crate::tokens::Scope::Status).unwrap();
+        let (_, agent) = state.tokens.create("claude.ai".into(), crate::tokens::Scope::Read, None).unwrap();
+        let (_, kuma) = state.tokens.create("Kuma".into(), crate::tokens::Scope::Status, None).unwrap();
         let rpc = |token: String, version: Option<&'static str>, body: &'static str| {
             let r = r.clone();
             async move {
@@ -529,7 +541,7 @@ mod tests {
     #[tokio::test]
     async fn status_token_gate() {
         let (dir, c) = echo_central("statusgate", true).await;
-        let (_, kuma) = c.tokens.create("Kuma".into(), crate::tokens::Scope::Status).unwrap();
+        let (_, kuma) = c.tokens.create("Kuma".into(), crate::tokens::Scope::Status, None).unwrap();
         let r = api_router(c.clone()).layer(axum::middleware::from_fn_with_state(c.clone(), crate::auth::gate)).with_state(c.clone());
         let auth = format!("Bearer {kuma}");
         let go = |method: &str, path: &str, token: bool| {
@@ -550,13 +562,56 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let v = body_of(res).await;
         assert!(v["servers"]["a"].is_object() && v["servers"]["b"].is_object() && v["targets_down"].is_u64());
+        // A token of one server: its status only, and /api/status is that one's
+        let (_, only_b) = c.tokens.create("Kuma b".into(), crate::tokens::Scope::Status, Some(vec!["b".into()])).unwrap();
+        let go_b = |path: &str| {
+            let req = HttpRequest::builder().method("GET").uri(path).header("host", "localhost").header("authorization", format!("Bearer {only_b}"));
+            r.clone().oneshot(req.body(Body::empty()).unwrap())
+        };
+        assert_eq!(go_b("/api/s/a/status").await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(go_b("/api/s/b/status").await.unwrap().status(), StatusCode::OK);
+        let res = go_b("/api/status").await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(body_of(res).await.get("servers").is_none());
+        // One no longer in the list: refused
+        let (_, gone) = c.tokens.create("old".into(), crate::tokens::Scope::Status, Some(vec!["zz".into()])).unwrap();
+        let req = HttpRequest::builder().method("GET").uri("/api/status").header("host", "localhost").header("authorization", format!("Bearer {gone}"));
+        assert_eq!(r.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Login off (a proxy in front): a token of one server still reads that one only
+    #[tokio::test]
+    async fn status_token_login_off() {
+        let (dir, c) = echo_central("statusoff", false).await;
+        let (_, only_b) = c.tokens.create("Kuma b".into(), crate::tokens::Scope::Status, Some(vec!["b".into()])).unwrap();
+        let r = api_router(c.clone()).layer(axum::middleware::from_fn_with_state(c.clone(), crate::auth::gate)).with_state(c.clone());
+        let go = |path: &str, token: Option<&str>| {
+            let mut req = HttpRequest::builder().method("GET").uri(path).header("host", "localhost");
+            if let Some(t) = token {
+                req = req.header("authorization", format!("Bearer {t}"));
+            }
+            r.clone().oneshot(req.body(Body::empty()).unwrap())
+        };
+        assert_eq!(go("/api/s/a/status", Some(&only_b)).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        let res = go("/api/status", Some(&only_b)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(body_of(res).await.get("servers").is_none());
+        // Without a token: open, as the rest of the page
+        assert!(body_of(go("/api/status", None).await.unwrap()).await["servers"]["a"].is_object());
+        // MCP: a token whose servers are all gone lists no empty enum
+        let (_, gone) = c.tokens.create("old".into(), crate::tokens::Scope::Read, Some(vec!["zz".into()])).unwrap();
+        let mcp = api_router(c.clone()).route("/mcp", axum::routing::any(crate::mcp::handle)).with_state(c.clone());
+        let req = HttpRequest::builder().method("POST").uri("/mcp").header("content-type", "application/json").header("authorization", format!("Bearer {gone}"));
+        let v = body_of(mcp.oneshot(req.body(Body::from(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)).unwrap()).await.unwrap()).await;
+        assert!(v["result"]["tools"].as_array().unwrap().iter().all(|t| t["inputSchema"]["properties"]["server"].is_null()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
     async fn mcp_two_servers() {
         let (dir, c) = echo_central("mcptwo", false).await;
-        let (_, t) = c.tokens.create("agent".into(), crate::tokens::Scope::Read).unwrap();
+        let (_, t) = c.tokens.create("agent".into(), crate::tokens::Scope::Read, None).unwrap();
         let r = api_router(c.clone()).route("/mcp", axum::routing::any(crate::mcp::handle)).with_state(c.clone());
         let rpc = |body: String| {
             let req = HttpRequest::builder().method("POST").uri("/mcp").header("content-type", "application/json").header("authorization", format!("Bearer {t}")).body(Body::from(body)).unwrap();
@@ -578,6 +633,22 @@ mod tests {
         assert_eq!(v["result"]["isError"], false);
         let v = rpc(call("list_servers", json!({}))).await;
         assert!(v["result"]["content"][0]["text"].as_str().unwrap().contains("\"b\""));
+        // A token of server b: only b listed and used, without naming it
+        let (_, tb) = c.tokens.create("agent b".into(), crate::tokens::Scope::Read, Some(vec!["b".into()])).unwrap();
+        let rpc_b = |body: String| {
+            let req = HttpRequest::builder().method("POST").uri("/mcp").header("content-type", "application/json").header("authorization", format!("Bearer {tb}")).body(Body::from(body)).unwrap();
+            let r = r.clone();
+            async move { body_of(r.oneshot(req).await.unwrap()).await }
+        };
+        let v = rpc_b(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }).to_string()).await;
+        let sites = v["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "list_sites").unwrap().clone();
+        assert_eq!(sites["inputSchema"]["properties"]["server"]["enum"], json!(["b"]));
+        assert!(!sites["inputSchema"]["required"].as_array().unwrap().contains(&json!("server")));
+        let v = rpc_b(call("list_sites", json!({ "server": "a" }))).await;
+        assert!(v["error"]["message"].as_str().unwrap().contains("serveur inconnu"));
+        assert_eq!(rpc_b(call("list_sites", json!({}))).await["result"]["isError"], false);
+        let text = rpc_b(call("list_servers", json!({}))).await["result"]["content"][0]["text"].as_str().unwrap().to_string();
+        assert!(text.contains("\"b\"") && !text.contains("\"a\""));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

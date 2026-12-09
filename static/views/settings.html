@@ -192,9 +192,16 @@
               <template x-for="s in SCOPES" :key="s[0]"><option :value="s[0]" x-text="s[1]"></option></template>
             </select>
           </label>
+          <label x-show="multiServer" class="block w-full sm:w-auto max-w-full min-w-0"><span class="block text-xs text-neutral-400">Serveurs</span>
+            <select x-model="newTok.server" class="inp w-full sm:w-auto max-w-full min-w-0 mt-1">
+              <option value="">Tous les serveurs</option>
+              <template x-for="srv in servers" :key="srv.name"><option :value="srv.name" x-text="srv.name"></option></template>
+            </select>
+          </label>
           <button @click="createToken()" class="btn-ok" :disabled="!newTok.name.trim()">Créer</button>
         </div>
         <p class="text-xs text-neutral-500" x-text="scopeHelp(newTok.scope)"></p>
+        <p x-show="multiServer" class="text-xs text-neutral-500">Limité à un serveur, le jeton ne voit et ne change que lui : MCP (les autres serveurs lui sont inconnus) et <code class="font-mono">/api/status</code> (l'état de ce serveur seul). « Tous les serveurs » couvre aussi ceux ajoutés plus tard.</p>
       </div>
 
       <p x-show="tok && !tokCount()" class="mt-4 text-sm text-neutral-500">Aucun jeton : <code class="font-mono">/mcp</code> ne répond pas et <code class="font-mono">/api/status</code> demande une session.</p>
@@ -205,7 +212,13 @@
               <div class="min-w-0 flex-1 basis-48">
                 <div class="text-sm text-neutral-100 truncate" x-text="t.name"></div>
                 <div class="text-[11px] text-neutral-500" x-text="tokMeta(t)"></div>
+                <div x-show="tokGone(t).length" class="text-[11px] text-amber-400" x-text="'Serveur absent de SERVERS : ' + tokGone(t).join(', ')"></div>
               </div>
+              <select x-show="multiServer || tokGone(t).length" @change="setTokServer(t, $event.target)" x-effect="syncValue($el, tokServer(t))" class="inp w-full sm:w-auto max-w-full min-w-0" :aria-label="'Serveurs de ' + t.name">
+                <option value="">Tous les serveurs</option>
+                <template x-for="srv in servers" :key="srv.name"><option :value="srv.name" x-text="srv.name"></option></template>
+                <template x-if="tokServer(t) === '+'"><option value="+" x-text="tokServersText(t)"></option></template>
+              </select>
               <select @change="setScope(t, $event.target)" x-effect="syncValue($el, t.scope)" class="inp w-full sm:w-auto max-w-full min-w-0" :aria-label="'Droits de ' + t.name">
                 <template x-for="s in SCOPES" :key="s[0]"><option :value="s[0]" x-text="s[1]" :selected="t.scope === s[0]"></option></template>
               </select>
@@ -236,6 +249,7 @@
               <div class="text-sm text-neutral-100"><code class="font-mono" x-text="e.var"></code> <span class="text-[11px] text-neutral-500">variable d'environnement</span></div>
               <div class="text-[11px] text-neutral-500" x-text="e.off ? 'désactivé sur cette page' : tokUsed(e)"></div>
             </div>
+            <span x-show="multiServer" class="text-sm text-neutral-500">Tous les serveurs</span>
             <span class="text-sm" :class="e.off ? 'text-neutral-500 line-through' : 'text-neutral-300'" x-text="scopeLabel(e.scope)"></span>
             <button @click="envToggle(e)" :class="e.off ? 'btn' : 'btn-del'" x-text="e.off ? 'Réactiver' : 'Désactiver'"></button>
           </div>
