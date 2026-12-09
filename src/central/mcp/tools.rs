@@ -192,7 +192,9 @@ pub(super) async fn call(app: &Arc<App>, grant: &Grant, tool: &str, args: &Value
     }
     if tool == "list_servers" {
         // The servers this token opens only
-        let mut v = api(app, grant, "", Method::GET, "/api/servers", None).await?;
+        // As /api/servers: what is known of the agents checked again after a quiet time
+        app.relied_on(None).await;
+        let mut v = app.servers_json();
         if let Some(list) = v.get_mut("servers").and_then(Value::as_array_mut) {
             list.retain(|s| s["name"].as_str().is_some_and(|n| grant.allows(n)));
         }

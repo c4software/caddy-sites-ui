@@ -12,15 +12,7 @@ use std::time::Duration;
 
 /// The servers, for the page's selector: names and state, never their address nor token
 async fn servers(axum::extract::State(c): axum::extract::State<Arc<Central>>) -> Json<Value> {
-    let list: Vec<Value> = c
-        .servers
-        .iter()
-        .map(|s| {
-            let seen = s.seen.reading();
-            json!({ "name": s.cfg.name, "online": seen.online, "version": seen.version, "error": seen.error, "last_ok": seen.last_ok, "read_only": seen.read_only })
-        })
-        .collect();
-    Json(json!({ "servers": list, "version": env!("CARGO_PKG_VERSION") }))
+    Json(c.servers_json())
 }
 
 /// /api/status with a single server: its own (monitoring set up before the
@@ -101,16 +93,15 @@ async fn guard(axum::extract::State(c): axum::extract::State<Arc<Central>>, req:
     if let Some(no) = crate::http::security::refused_origin(&req) {
         return no;
     }
-    // Nobody used it lately: what is known of the agents may be old, checked again
-    let quiet = !c.in_use();
-    c.touch();
     // Only the agents the request relies on: one server's routes, or the views of all
     let path = req.uri().path();
     if let Some(rest) = path.strip_prefix("/api/s/") {
         let name = rest.split('/').next().unwrap_or("").to_string();
-        c.fresh(quiet, Some(&name)).await;
+        c.relied_on(Some(&name)).await;
     } else if matches!(path, "/api/servers" | "/api/status" | "/api/all/events") {
-        c.fresh(quiet, None).await;
+        c.relied_on(None).await;
+    } else {
+        c.touch();
     }
     next.run(req).await
 }

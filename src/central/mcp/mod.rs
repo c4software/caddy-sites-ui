@@ -3,9 +3,10 @@
 //! Off without a token that opens it (made on the settings page, or
 //! MCP_TOKEN); every call carries `Authorization: Bearer <token>`.
 //!
-//! Each tool is a request to this server's own API, so that it goes
-//! through the same checks: a change is validated by Caddy and put back
-//! if refused, one at a time. Tools that change something exist only for a
+//! Each tool is a request to a server's agent, relayed as the page's are,
+//! so that it goes through the same checks: a change is validated by Caddy
+//! and put back if refused, one at a time. Nothing of the central's own
+//! API (tokens) is within reach. Tools that change something exist only for a
 //! token with those rights.
 
 pub mod log;
@@ -23,11 +24,6 @@ use serde_json::{json, Value};
 use crate::central::tokens::Grant;
 use tools::{allowed, call, for_servers, tools, CHANGES};
 use std::sync::Arc;
-use tower::ServiceExt;
-
-/// Marks a request made by an MCP tool: it may not change the tokens
-#[derive(Clone)]
-pub struct FromMcp;
 
 /// A protocol version: a date, YYYY-MM-DD
 fn version_like(v: &str) -> bool {
@@ -200,13 +196,15 @@ enum Fail {
     Tool(String),
 }
 
-/// A request to this server's API, as the page would send it
+/// A request to a server's agent API (`/api/…`), relayed as the page's are
 async fn api(app: &Arc<App>, grant: &Grant, server: &str, method: Method, uri: &str, body: Option<Value>) -> Result<Value, Fail> {
-    // /api/x of a server: /api/s/<server>/x at the central
-    let uri = match (server, uri.strip_prefix("/api")) {
-        ("", _) | (_, None) => uri.to_string(),
-        (s, Some(rest)) => format!("/api/s/{s}{rest}"),
+    let Some(s) = app.server(server).cloned() else {
+        return Err(Fail::Tool(format!("serveur inconnu : {}", crate::util::text::loggable(server))));
     };
+    let rest = uri.strip_prefix("/api").unwrap_or(uri);
+    let rest = rest.split('?').next().unwrap_or(rest).to_string();
+    // As the page's requests: what is known of the agent checked again after a quiet time
+    app.relied_on(Some(server)).await;
     let mut req = Request::builder()
         .method(method)
         .uri(uri)
@@ -216,12 +214,7 @@ async fn api(app: &Arc<App>, grant: &Grant, server: &str, method: Method, uri: &
         .map_err(|e| Fail::Tool(e.to_string()))?;
     // Named in the server's log as the author of a change
     req.extensions_mut().insert(crate::http::protocol::User::named(&format!("mcp:{}", grant.name)));
-    req.extensions_mut().insert(FromMcp);
-    let router = crate::central::api_router(app.clone()).with_state(app.clone());
-    let res = match router.oneshot(req).await {
-        Ok(r) => r,
-        Err(never) => match never {},
-    };
+    let res = crate::central::proxy::relay(app, s, &rest, req).await;
     let status = res.status();
     // An agent that sends its answer slowly does not hold the call
     let bytes = tokio::time::timeout(std::time::Duration::from_secs(180), axum::body::to_bytes(res.into_body(), 32 << 20))
@@ -241,6 +234,25 @@ async fn api(app: &Arc<App>, grant: &Grant, server: &str, method: Method, uri: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tool reaches the agents only: a path of the central's own API
+    /// (tokens) is sent to the agent, never answered by the central
+    #[tokio::test]
+    async fn central_api_out_of_reach() {
+        let (dir, c) = crate::central::tests::echo_central("mcp-reach", false).await;
+        let grant = Grant { id: "t".into(), name: "agent".into(), scope: crate::central::tokens::Scope::Raw, servers: None };
+        let before = c.tokens.state.read().unwrap().tokens.len();
+        for method in [Method::GET, Method::POST] {
+            // The echo agent says what it received: b's /api/tokens, as the tool's author
+            let v = api(&c, &grant, "b", method, "/api/tokens", Some(json!({ "name": "x", "scope": "raw" }))).await.unwrap_or_default();
+            assert_eq!(v["path"].as_str(), Some("/api/tokens"), "{v}");
+            assert_eq!(v["headers"]["x-csu-user"].as_str(), Some(crate::util::text::url_encode("mcp:agent").as_str()));
+            assert_eq!(v["headers"]["x-requested-by"].as_str(), Some("caddy-sites-ui"));
+        }
+        assert_eq!(c.tokens.state.read().unwrap().tokens.len(), before);
+        assert!(api(&c, &grant, "zz", Method::GET, "/api/sites", None).await.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn versions() {

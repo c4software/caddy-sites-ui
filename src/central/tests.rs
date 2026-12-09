@@ -197,11 +197,8 @@ async fn tokens_page() {
         h
     };
     let ours = ("x-requested-by", "caddy-sites-ui");
-    let call = |method: &str, path: &str, body: &str, agent: bool| {
-        let mut req = HttpRequest::builder().method(method).uri(path).header("content-type", "application/json").header(ours.0, ours.1).body(Body::from(body.to_string())).unwrap();
-        if agent {
-            req.extensions_mut().insert(crate::central::mcp::FromMcp);
-        }
+    let call = |method: &str, path: &str, body: &str| {
+        let req = HttpRequest::builder().method(method).uri(path).header("content-type", "application/json").header(ours.0, ours.1).body(Body::from(body.to_string())).unwrap();
         let r = r.clone();
         async move {
             let res = r.oneshot(req).await.unwrap();
@@ -213,7 +210,7 @@ async fn tokens_page() {
     let auth = |t: &str| format!("Bearer {t}");
     // Off until a token opens it
     assert_eq!(send(&r, "POST", "/mcp", &[]).await, StatusCode::NOT_FOUND);
-    let (s, v) = call("POST", "/api/tokens", r#"{"name":"Kuma","scope":"status"}"#, false).await;
+    let (s, v) = call("POST", "/api/tokens", r#"{"name":"Kuma","scope":"status"}"#).await;
     assert_eq!(s, StatusCode::OK);
     let kuma = v["token"].as_str().unwrap().to_string();
     let kuma_id = v["id"].as_str().unwrap().to_string();
@@ -221,7 +218,7 @@ async fn tokens_page() {
     // A status token: /api/status only, /mcp stays off
     assert!(crate::central::auth::http::status_bearer(&state.tokens, &bearer(&kuma)).is_some() && !crate::central::auth::http::status_bearer(&state.tokens, &bearer("nope")).is_some());
     assert_eq!(send(&r, "POST", "/mcp", &[("authorization", &auth(&kuma))]).await, StatusCode::NOT_FOUND);
-    let (_, v) = call("POST", "/api/tokens", r#"{"name":"Claude","scope":"read"}"#, false).await;
+    let (_, v) = call("POST", "/api/tokens", r#"{"name":"Claude","scope":"read"}"#).await;
     let agent = v["token"].as_str().unwrap().to_string();
     assert_eq!(send(&r, "POST", "/mcp", &[("authorization", "Bearer nope")]).await, StatusCode::UNAUTHORIZED);
     assert_eq!(send(&r, "POST", "/mcp", &[("authorization", &auth(&kuma))]).await, StatusCode::UNAUTHORIZED);
@@ -231,41 +228,36 @@ async fn tokens_page() {
     let req = HttpRequest::builder().method("POST").uri("/mcp").header("content-type", "application/json").header("authorization", auth(&agent));
     let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete_site","arguments":{"name":"x"}}}"#;
     assert_eq!(r.clone().oneshot(req.body(Body::from(body)).unwrap()).await.unwrap().status(), StatusCode::OK);
-    let (s, v) = call("GET", "/api/mcp/log", "", false).await;
+    let (s, v) = call("GET", "/api/mcp/log", "").await;
     assert_eq!(s, StatusCode::OK);
     let e = &v["entries"][0];
     assert_eq!((e["token"].as_str(), e["tool"].as_str(), e["write"].as_bool(), e["ok"].as_bool()), (Some("Claude"), Some("delete_site"), Some(true), Some(false)));
-    assert_eq!(call("GET", "/api/mcp/log", "", true).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(call("GET", "/api/mcp", "", true).await.0, StatusCode::FORBIDDEN);
-    let (_, v) = call("GET", "/api/mcp", "", false).await;
+    let (_, v) = call("GET", "/api/mcp", "").await;
     assert!(v["on"] == true && v["tools"].as_array().unwrap().iter().any(|t| t["name"] == "update_site" && t["need"] == "write" && t["raw_text"] == true));
-    // Bad input; an agent changes no token
-    assert_eq!(call("POST", "/api/tokens", r#"{"name":"  ","scope":"read"}"#, false).await.0, StatusCode::BAD_REQUEST);
-    assert_eq!(call("POST", "/api/tokens", r#"{"name":"x","scope":"all"}"#, false).await.0, StatusCode::BAD_REQUEST);
-    assert_eq!(call("POST", "/api/tokens", r#"{"name":"x","scope":"raw"}"#, true).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(call("GET", "/api/tokens", "", true).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(call("PUT", &format!("/api/tokens/{kuma_id}"), r#"{"scope":"raw"}"#, true).await.0, StatusCode::FORBIDDEN);
+    // Bad input
+    assert_eq!(call("POST", "/api/tokens", r#"{"name":"  ","scope":"read"}"#).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(call("POST", "/api/tokens", r#"{"name":"x","scope":"all"}"#).await.0, StatusCode::BAD_REQUEST);
     // Listed without the token, changed, revoked
-    let (_, v) = call("GET", "/api/tokens", "", false).await;
+    let (_, v) = call("GET", "/api/tokens", "").await;
     assert_eq!(v["tokens"].as_array().unwrap().len(), 2);
     assert!(!v.to_string().contains(&kuma) && v["mcp_on"] == true && v["tokens"][1]["used"].is_u64());
     // Shown once, at its making: never again
-    assert_ne!(call("GET", &format!("/api/tokens/{kuma_id}/secret"), "", false).await.0, StatusCode::OK);
-    assert_eq!(call("PUT", &format!("/api/tokens/{kuma_id}"), r#"{"name":"Uptime","scope":"read"}"#, false).await.0, StatusCode::OK);
+    assert_ne!(call("GET", &format!("/api/tokens/{kuma_id}/secret"), "").await.0, StatusCode::OK);
+    assert_eq!(call("PUT", &format!("/api/tokens/{kuma_id}"), r#"{"name":"Uptime","scope":"read"}"#).await.0, StatusCode::OK);
     assert_eq!(send(&r, "POST", "/mcp", &[("authorization", &auth(&kuma))]).await, StatusCode::BAD_REQUEST);
-    assert_eq!(call("PUT", "/api/tokens/nope", r#"{"scope":"read"}"#, false).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(call("PUT", "/api/tokens/nope", r#"{"scope":"read"}"#).await.0, StatusCode::NOT_FOUND);
     // Servers: known names, one at least; null for all; left out, unchanged
-    assert_eq!(call("POST", "/api/tokens", r#"{"name":"x","scope":"read","servers":["zz"]}"#, false).await.0, StatusCode::BAD_REQUEST);
-    assert_eq!(call("POST", "/api/tokens", r#"{"name":"x","scope":"read","servers":[]}"#, false).await.0, StatusCode::BAD_REQUEST);
-    assert_eq!(call("PUT", &format!("/api/tokens/{kuma_id}"), r#"{"servers":["local","local"]}"#, false).await.0, StatusCode::OK);
-    assert_eq!(call("PUT", &format!("/api/tokens/{kuma_id}"), r#"{"name":"Uptime"}"#, false).await.0, StatusCode::OK);
-    let (_, v) = call("GET", "/api/tokens", "", false).await;
+    assert_eq!(call("POST", "/api/tokens", r#"{"name":"x","scope":"read","servers":["zz"]}"#).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(call("POST", "/api/tokens", r#"{"name":"x","scope":"read","servers":[]}"#).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(call("PUT", &format!("/api/tokens/{kuma_id}"), r#"{"servers":["local","local"]}"#).await.0, StatusCode::OK);
+    assert_eq!(call("PUT", &format!("/api/tokens/{kuma_id}"), r#"{"name":"Uptime"}"#).await.0, StatusCode::OK);
+    let (_, v) = call("GET", "/api/tokens", "").await;
     assert_eq!(v["tokens"][0]["servers"], json!(["local"]));
-    assert_eq!(call("PUT", &format!("/api/tokens/{kuma_id}"), r#"{"servers":null}"#, false).await.0, StatusCode::OK);
-    assert!(call("GET", "/api/tokens", "", false).await.1["tokens"][0]["servers"].is_null());
-    assert_eq!(call("DELETE", &format!("/api/tokens/{kuma_id}"), "", false).await.0, StatusCode::OK);
+    assert_eq!(call("PUT", &format!("/api/tokens/{kuma_id}"), r#"{"servers":null}"#).await.0, StatusCode::OK);
+    assert!(call("GET", "/api/tokens", "").await.1["tokens"][0]["servers"].is_null());
+    assert_eq!(call("DELETE", &format!("/api/tokens/{kuma_id}"), "").await.0, StatusCode::OK);
     assert!(!crate::central::auth::http::status_bearer(&state.tokens, &bearer(&kuma)).is_some());
-    assert_eq!(call("PUT", "/api/tokens/env/MCP_TOKEN", r#"{"off":true}"#, false).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(call("PUT", "/api/tokens/env/MCP_TOKEN", r#"{"off":true}"#).await.0, StatusCode::NOT_FOUND);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -319,7 +311,7 @@ async fn mcp_client_flow() {
 }
 
 /// An agent that says what it received, for two servers « a » and « b »
-async fn echo_central(tag: &str, password: bool) -> (std::path::PathBuf, Arc<Central>) {
+pub(super) async fn echo_central(tag: &str, password: bool) -> (std::path::PathBuf, Arc<Central>) {
     async fn echo(req: axum::extract::Request) -> Response {
         let path = req.uri().path().to_string();
         if path.ends_with("/html") {
@@ -349,7 +341,7 @@ async fn echo_central(tag: &str, password: bool) -> (std::path::PathBuf, Arc<Cen
     (dir, c)
 }
 
-async fn body_of(res: Response) -> Value {
+pub(super) async fn body_of(res: Response) -> Value {
     serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap()).unwrap_or_default()
 }
 

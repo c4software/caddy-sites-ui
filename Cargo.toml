@@ -14,7 +14,6 @@ libc = "0.2"
 hmac = "0.13"
 sha2 = "0.11"
 subtle = "2"
-tower = { version = "0.5", features = ["util"] }
 url = "2"
 axum = "0.8"
 flate2 = "1"
@@ -30,6 +29,9 @@ ureq = "2"
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 similar = "3"
 x509-parser = "0.18"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
 
 [profile.release]
 # Thin LTO, parallel codegen: the image builds in about a minute instead of four

@@ -27,6 +27,14 @@ impl Central {
         futures_util::future::join_all(self.servers.iter().filter(|s| stale(s)).map(|s| self.check(s))).await;
     }
 
+    /// A request that relies on the agents (or on one): the central is in
+    /// use, and what is known of them is checked again if it may be old
+    pub async fn relied_on(&self, only: Option<&str>) {
+        let quiet = !self.in_use();
+        self.touch();
+        self.fresh(quiet, only).await;
+    }
+
     /// Asks an agent whether it answers, and its version
     pub async fn check(&self, s: &Server) {
         let res = proxy::get_json(self, s, "/api/ping", Duration::from_secs(5)).await;

@@ -3,22 +3,13 @@
 
 type Shared = State<std::sync::Arc<crate::central::Central>>;
 use crate::http::error::{bad, internal, ok, ApiError, ApiResult};
-use crate::central::mcp::FromMcp;
 use crate::util::sync::ReadWrite;
 use crate::central::tokens::{clean_name, Refused, Scope};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::{Extension, Json};
+use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
-
-/// An agent does not change tokens, its own or others
-fn not_agent(agent: &Option<Extension<FromMcp>>) -> Result<(), ApiError> {
-    match agent {
-        Some(_) => Err(ApiError(StatusCode::FORBIDDEN, "Jetons : réservés à la page".into(), String::new())),
-        None => Ok(()),
-    }
-}
 
 fn not_saved(e: std::io::Error) -> ApiError {
     internal("Jetons non enregistrés", e)
@@ -68,8 +59,7 @@ fn wide(app: &crate::central::Central, scope: Scope, on: &Option<Vec<String>>) -
 
 const WIDE: &str = "Un jeton qui modifie nomme ses serveurs : « tous » l'ouvrirait aussi à ceux ajoutés plus tard";
 
-pub async fn list(State(app): Shared, agent: Option<Extension<FromMcp>>) -> ApiResult {
-    not_agent(&agent)?;
+pub async fn list(State(app): Shared) -> ApiResult {
     let s = &app.tokens;
     let t = s.state.reading().clone();
     let tokens: Vec<_> = t.tokens.iter().map(|k| json!({ "id": k.id, "name": k.name, "scope": k.scope, "servers": k.servers, "created": k.created, "used": s.used(&k.id) })).collect();
@@ -86,8 +76,7 @@ pub struct NewBody {
     servers: serde_json::Value,
 }
 
-pub async fn create(State(app): Shared, agent: Option<Extension<FromMcp>>, Json(b): Json<NewBody>) -> ApiResult {
-    not_agent(&agent)?;
+pub async fn create(State(app): Shared, Json(b): Json<NewBody>) -> ApiResult {
     let name = clean_name(&b.name).ok_or_else(|| bad("Nom du jeton manquant"))?;
     let scope = scope(&app, &b.scope)?;
     let on = servers(&app, &b.servers)?;
@@ -117,8 +106,7 @@ fn on_text(on: &Option<Vec<String>>) -> String {
     on.as_ref().map(|l| format!(" on {}", crate::util::text::loggable(&l.join(", ")))).unwrap_or_default()
 }
 
-pub async fn edit(State(app): Shared, agent: Option<Extension<FromMcp>>, Path(id): Path<String>, Json(b): Json<EditBody>) -> ApiResult {
-    not_agent(&agent)?;
+pub async fn edit(State(app): Shared, Path(id): Path<String>, Json(b): Json<EditBody>) -> ApiResult {
     let name = b.name.as_deref().map(|n| clean_name(n).ok_or_else(|| bad("Nom du jeton manquant"))).transpose()?;
     let scope = b.scope.as_deref().map(|x| scope(&app, x)).transpose()?;
     let on = b.servers.as_ref().map(|v| servers(&app, v)).transpose()?;
@@ -146,8 +134,7 @@ pub async fn edit(State(app): Shared, agent: Option<Extension<FromMcp>>, Path(id
     ok()
 }
 
-pub async fn revoke(State(app): Shared, agent: Option<Extension<FromMcp>>, Path(id): Path<String>) -> ApiResult {
-    not_agent(&agent)?;
+pub async fn revoke(State(app): Shared, Path(id): Path<String>) -> ApiResult {
     app.tokens
         .change(|t| {
             let n = t.tokens.len();
@@ -168,8 +155,7 @@ pub struct EnvBody {
 }
 
 /// MCP_TOKEN or STATUS_TOKEN turned off, or back on
-pub async fn env(State(app): Shared, agent: Option<Extension<FromMcp>>, Path(var): Path<String>, Json(b): Json<EnvBody>) -> ApiResult {
-    not_agent(&agent)?;
+pub async fn env(State(app): Shared, Path(var): Path<String>, Json(b): Json<EnvBody>) -> ApiResult {
     let Some(var) = app.tokens.env.iter().map(|e| e.var).find(|v| *v == var) else {
         return Err(ApiError(StatusCode::NOT_FOUND, "Variable non définie".into(), String::new()));
     };
@@ -187,8 +173,7 @@ pub async fn env(State(app): Shared, agent: Option<Extension<FromMcp>>, Path(var
 }
 
 /// The MCP server for the page: on or off, and every tool with the right it needs
-pub async fn mcp(State(app): Shared, agent: Option<Extension<FromMcp>>) -> ApiResult {
-    not_agent(&agent)?;
+pub async fn mcp(State(app): Shared) -> ApiResult {
     Ok(Json(json!({ "on": app.tokens.mcp_on(), "tools": crate::central::mcp::catalog() })))
 }
 
@@ -199,8 +184,7 @@ pub struct LogQuery {
 }
 
 /// Tools called, newest first
-pub async fn mcp_log(State(app): Shared, agent: Option<Extension<FromMcp>>, axum::extract::Query(q): axum::extract::Query<LogQuery>) -> ApiResult {
-    not_agent(&agent)?;
+pub async fn mcp_log(State(app): Shared, axum::extract::Query(q): axum::extract::Query<LogQuery>) -> ApiResult {
     let limit = q.limit.unwrap_or(200).clamp(1, 1000);
     Ok(Json(json!({ "entries": app.mcp_log.recent(limit, q.writes.unwrap_or(false)) })))
 }

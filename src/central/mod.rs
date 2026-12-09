@@ -16,7 +16,6 @@ mod tests;
 pub mod tokens;
 pub mod web;
 
-pub use router::api_router;
 
 use crate::config::{Config, ServerCfg};
 use hyper_util::client::legacy::connect::HttpConnector;
@@ -146,6 +145,20 @@ impl Central {
 
     pub fn server(&self, name: &str) -> Option<&Arc<Server>> {
         self.servers.iter().find(|s| s.cfg.name == name)
+    }
+
+    /// The servers and their state, never their address nor token
+    pub fn servers_json(&self) -> serde_json::Value {
+        use crate::util::sync::ReadWrite;
+        let list: Vec<serde_json::Value> = self
+            .servers
+            .iter()
+            .map(|s| {
+                let seen = s.seen.reading();
+                serde_json::json!({ "name": s.cfg.name, "online": seen.online, "version": seen.version, "error": seen.error, "last_ok": seen.last_ok, "read_only": seen.read_only })
+            })
+            .collect();
+        serde_json::json!({ "servers": list, "version": env!("CARGO_PKG_VERSION") })
     }
 
 
