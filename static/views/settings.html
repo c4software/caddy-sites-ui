@@ -50,7 +50,7 @@
           <pre class="rounded-lg bg-neutral-950 border border-neutral-800 p-3 font-mono text-[11px] leading-5 overflow-x-auto"><template x-for="(l, i) in roleExample()" :key="i"><div class="flex gap-4 justify-between"><span class="text-neutral-200 whitespace-pre" x-text="l[0]"></span><span class="text-emerald-400/70" x-text="l[1]"></span></div></template></pre>
         </div>
       </div>
-      <div class="mt-3 flex justify-end"><button @click="saveRoles()" class="btn-ok">Enregistrer</button></div>
+      <div class="mt-3 flex justify-end"><button x-show="!noWrite" @click="saveRoles()" class="btn-ok">Enregistrer</button></div>
     </section>
 
     <section role="tabpanel" id="panel-acces" aria-labelledby="tab-acces" x-show="settings && setTab === 'acces'">
@@ -65,8 +65,8 @@
               <code class="text-xs text-neutral-400" x-text="'import ' + a.snippet"></code>
               <span class="text-[11px]" :class="used(a.snippet).length ? 'text-neutral-500' : 'text-neutral-600'" x-text="usedText(a.snippet)"></span>
               <span class="flex-1"></span>
-              <button @click="removeAccess(a)" class="btn-del">Retirer</button>
-              <button @click="saveAccess(a)" class="btn-ok">Enregistrer</button>
+              <button x-show="!noWrite" @click="removeAccess(a)" class="btn-del">Retirer</button>
+              <button x-show="!noWrite" @click="saveAccess(a)" class="btn-ok">Enregistrer</button>
             </div>
             <label x-show="a.editable" class="block"><span class="text-xs text-neutral-400">Adresses autorisées, une par ligne <span class="text-neutral-600">(IP, plage CIDR ou private_ranges ; les autres voient la connexion fermée)</span></span>
               <textarea x-model="a.ranges" class="mt-1 w-full h-24 inp font-mono text-[12px]"></textarea></label>
@@ -82,7 +82,7 @@
         </div>
         <textarea x-model="set.newAccess.ranges" class="w-full h-20 inp font-mono text-[12px]" placeholder="private_ranges&#10;203.0.113.0/24"></textarea>
         <p class="text-[11px] text-neutral-500">Si le snippet existe déjà et ne contient pas que des adresses, il est seulement ajouté à la liste.</p>
-        <div class="flex justify-end"><button @click="addAccess()" class="btn-ok" :disabled="!set.newAccess.name.trim()">Ajouter</button></div>
+        <div class="flex justify-end"><button x-show="!noWrite" @click="addAccess()" class="btn-ok" :disabled="!set.newAccess.name.trim()">Ajouter</button></div>
       </div>
     </section>
 
@@ -99,7 +99,7 @@
             </summary>
             <div class="px-4 pb-4 space-y-2">
               <textarea x-model="x.body" @keydown.tab.prevent="insertTab($event)" spellcheck="false" class="code w-full h-56 inp font-mono text-[12px] leading-relaxed"></textarea>
-              <div class="flex justify-end gap-2"><button @click="openHistory(x.file)" class="btn mr-auto" :title="'Versions de ' + x.file">Historique de <span x-text="x.file"></span></button><button @click="deleteSnippet(x)" class="btn-del">Supprimer</button><button @click="saveSnippet(x)" class="btn-ok">Enregistrer</button></div>
+              <div class="flex justify-end gap-2"><button @click="openHistory(x.file)" class="btn mr-auto" :title="'Versions de ' + x.file">Historique de <span x-text="x.file"></span></button><button x-show="!noWrite" @click="deleteSnippet(x)" class="btn-del">Supprimer</button><button x-show="!noWrite" @click="saveSnippet(x)" class="btn-ok">Enregistrer</button></div>
             </div>
           </details>
         </template>
@@ -109,7 +109,7 @@
         <div class="px-4 pb-4 space-y-2">
           <input x-model="set.newSnip.name" @input="newSnipName()" class="inp w-48 font-mono" placeholder="nom">
           <textarea x-model="set.newSnip.text" @input="set.newSnip.auto = false" @keydown.tab.prevent="insertTab($event)" spellcheck="false" class="code w-full h-40 inp font-mono text-[12px]" placeholder="(nom) {&#10;&#9;…&#10;}"></textarea>
-          <div class="flex justify-end"><button @click="createSnippet()" class="btn-ok" :disabled="!set.newSnip.name.trim()">Créer</button></div>
+          <div class="flex justify-end"><button x-show="!noWrite" @click="createSnippet()" class="btn-ok" :disabled="!set.newSnip.name.trim()">Créer</button></div>
         </div>
       </details>
     </section>
@@ -222,7 +222,7 @@
                 <template x-if="tokServer(t) === '+'"><option value="+" x-text="tokServersText(t)"></option></template>
               </select>
               <select @change="setScope(t, $event.target)" x-effect="syncValue($el, t.scope)" class="inp w-full sm:w-auto max-w-full min-w-0" :aria-label="'Droits de ' + t.name">
-                <template x-for="s in SCOPES" :key="s[0]"><option :value="s[0]" x-text="s[1]" :selected="t.scope === s[0]"></option></template>
+                <template x-for="s in rowScopes(t)" :key="s[0]"><option :value="s[0]" x-text="s[1]" :selected="t.scope === s[0]"></option></template>
               </select>
               <div class="flex gap-2">
                 <button @click="revokeToken(t)" class="btn-del">Révoquer</button>

@@ -243,6 +243,13 @@ impl Store {
                 (true, false) => Scope::Write,
                 (true, true) => Scope::Raw,
             };
+            // It names no server: with several, it would change every one (those added later too)
+            let scope = if scope.write() && cfg.servers.len() > 1 {
+                eprintln!("tokens: MCP_TOKEN reads only: with several servers, a token that writes names its servers (make one on the page)");
+                Scope::Read
+            } else {
+                scope
+            };
             env.push(EnvToken { var: "MCP_TOKEN", scope, digest: digest(t) });
         }
         if let Some(t) = cfg.auth.status_token.as_deref() {
@@ -325,6 +332,8 @@ impl Store {
 /// Why a change was not made
 pub enum Refused {
     NotFound,
+    /// A token that writes, left open to every server
+    Wide,
     Broken,
     Io(std::io::Error),
 }
@@ -380,6 +389,21 @@ mod tests {
         std::fs::write(s.dir.join(FILE), format!("{{\"tokens\":[{{\"id\":\"a\",\"name\":\"a\",\"scope\":\"read\",\"created\":0,\"sha256\":\"{}\",\"secret\":\"t\"}}]}}", hex(&digest("t")))).unwrap();
         let t = Tokens::load(&s.dir);
         assert!(!t.broken && t.tokens[0].secret.is_none() && !std::fs::read_to_string(s.dir.join(FILE)).unwrap().contains("secret"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// With several servers, the environment's MCP token reads only (it names no server)
+    #[test]
+    fn env_token_several_servers() {
+        let (dir, cfg) = crate::caddy::tests::fake("tokens-env");
+        let mut cfg = (*cfg).clone();
+        cfg.mcp.token = Some("m".repeat(40));
+        cfg.mcp.write = true;
+        let one = crate::config::ServerCfg { name: "a".into(), url: "http://a:1".into(), token: crate::config::Secret("x".repeat(40)) };
+        cfg.servers = vec![one.clone(), crate::config::ServerCfg { name: "b".into(), ..one }];
+        assert_eq!(Store::load(&cfg).check(&"m".repeat(40)).map(|g| g.scope), Some(Scope::Read));
+        cfg.servers.truncate(1);
+        assert_eq!(Store::load(&cfg).check(&"m".repeat(40)).map(|g| g.scope), Some(Scope::Write));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

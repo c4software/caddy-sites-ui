@@ -290,7 +290,8 @@ encrypted and private, never the Internet. An agent answers only with its token 
 central checks each one every 15 s (`/api/ping`, version included) and shows one that does not answer.
 
 A server only watched (traffic, certificates, state, never a change) has `AGENT_READONLY: on` on its agent:
-the agent itself refuses changes, the page offers none there.
+the agent itself refuses changes and makes none (no first Caddyfile, expired blocks left in place), the page
+offers none there.
 
 Nothing runs in the background: the central checks its agents (every 15 s, every 3 s one that is down) only
 while the page is open, or the page, MCP or `/api/status` was used in the last minute; a request after a quiet
@@ -337,6 +338,8 @@ Tokens are no longer shown again (copy them where they are used before the upgra
 with several servers one that writes names its servers.
 
 The central runs as user 10001 rather than root: at its start it gives it its `STATE_DIR` (files included).
+Where it cannot (rootless container with a single user, `cap_drop: ALL`, NFS), run it as that user
+(`user: "10001:10001"`, a `STATE_DIR` it owns).
 
 Without a login of the page's own (no `AUTH_USER`, no OIDC), MCP tokens now read only: give the central a login
 to keep the `write` and `raw` rights (see *Login*).
@@ -583,7 +586,7 @@ claude mcp add --transport http caddy https://caddy-ui.example.com/mcp --header 
 | `AUTH_INSECURE_COOKIES` | `off` | cookies without `Secure` (plain http, tests only) |
 | `STATUS_TOKEN` | | a token that reads `/api/status` without a session (32 characters at least); tokens are better made on the settings page |
 | `MCP_TOKEN` | | a token that opens `/mcp` (32 characters at least); tokens are better made on the settings page, which can turn this one off |
-| `MCP_WRITE` | `off` | rights of `MCP_TOKEN`: `on` (form fields), `raw` (also Caddyfile text) |
+| `MCP_WRITE` | `off` | rights of `MCP_TOKEN`: `on` (form fields), `raw` (also Caddyfile text); with several servers it reads only (it names no server: make a token on the page) |
 
 Changes from the page require the header `x-requested-by: caddy-sites-ui`, which a cross-site form cannot send,
 and the API refuses any request a browser marks as coming from another site (`Sec-Fetch-Site`). The page is

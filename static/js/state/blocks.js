@@ -119,6 +119,7 @@ export const blocks = () => ({
   },
 
   askUnblock(e) {
+    if (this.noWrite) return this.needServer();
     this.confirm = {
       title: `Débloquer ${e.ip} ?`,
       server: this.onServer,
@@ -133,6 +134,7 @@ export const blocks = () => ({
   },
 
   askSetup() {
+    if (this.noWrite) return this.needServer();
     const b = this.bl;
     const steps = [];
     if (!b.exists) steps.push(`créer le snippet (${b.snippet})`);

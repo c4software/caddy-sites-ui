@@ -34,7 +34,7 @@
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 lg:px-6 py-4 border-t border-neutral-800">
         <span class="text-xs text-neutral-500">La restauration est vérifiée par <code>caddy validate</code> puis rechargée ; en cas d'erreur, rien ne change. Elle devient elle-même une version.</span>
         <button @click="closeHistory()" class="ml-auto btn">Fermer</button>
-        <button @click="restoreVersion()" :disabled="!hist.sel || !hist.diff || hist.diffLoading || hist.busy" class="btn-ok px-4 font-medium" x-text="hist.busy ? 'Vérification par Caddy…' : 'Restaurer cette version'"></button>
+        <button x-show="!noWrite" @click="restoreVersion()" :disabled="!hist.sel || !hist.diff || hist.diffLoading || hist.busy" class="btn-ok px-4 font-medium" x-text="hist.busy ? 'Vérification par Caddy…' : 'Restaurer cette version'"></button>
       </div>
     </div>
   </template>

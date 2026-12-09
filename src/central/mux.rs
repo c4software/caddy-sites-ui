@@ -81,6 +81,10 @@ fn state(server: &str, online: bool, error: &str) -> Event {
 async fn follow(c: Arc<Central>, s: Arc<Server>, who: Option<String>, tx: mpsc::Sender<Item>, budget: Arc<tokio::sync::Semaphore>) {
     let name = s.cfg.name.clone();
     loop {
+        // Listened to before reading: a check that sees it back meanwhile is not missed
+        let back = s.back.notified();
+        tokio::pin!(back);
+        back.as_mut().enable();
         let wait = match read(&c, &s, who.as_deref(), &tx, &budget).await {
             Ok(()) if tx.is_closed() => return,
             Ok(()) => AGAIN,
@@ -94,7 +98,7 @@ async fn follow(c: Arc<Central>, s: Arc<Server>, who: Option<String>, tx: mpsc::
         tokio::select! {
             _ = tokio::time::sleep(wait) => {}
             // Seen back by its check: no need to wait for the pause
-            _ = s.back.notified() => {}
+            _ = back => {}
             _ = tx.closed() => return,
         }
     }

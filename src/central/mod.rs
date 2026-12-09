@@ -128,8 +128,13 @@ impl Central {
 
     /// The agents not checked lately (nobody used the central), checked
     /// before a request relies on what is known of them
-    pub async fn fresh(&self) {
-        let stale = |s: &Server| s.seen.reading().checked.is_none_or(|t| t.elapsed() > Duration::from_secs(2 * CHECK_EVERY));
+    pub async fn fresh(&self, quiet: bool, only: Option<&str>) {
+        let stale = |s: &Server| {
+            let seen = s.seen.reading();
+            // One seen down is checked again sooner, as by the loop
+            let limit = if seen.online { Duration::from_secs(2 * CHECK_EVERY) } else { RETRY_DOWN };
+            only.is_none_or(|n| n == s.cfg.name) && (quiet || seen.checked.is_none_or(|t| t.elapsed() > limit))
+        };
         if !self.servers.iter().any(|s| stale(s)) {
             return;
         }
@@ -188,22 +193,20 @@ impl Central {
             // starting after the central (or back up) is used within seconds
             let mut tick = tokio::time::interval(RETRY_DOWN);
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            let mut last: Vec<Option<std::time::Instant>> = vec![None; c.servers.len()];
             loop {
                 tick.tick().await;
                 // Nobody uses the central: no checks until somebody does
                 while !c.in_use() {
                     c.used.wake.notified().await;
                 }
+                // From when each was last checked, by this loop or before a request
                 let due: Vec<usize> = (0..c.servers.len())
                     .filter(|&i| {
-                        let down = !c.servers[i].seen.reading().online;
-                        last[i].is_none_or(|t| down || t.elapsed() >= Duration::from_secs(CHECK_EVERY))
+                        let seen = c.servers[i].seen.reading();
+                        let every = if seen.online { Duration::from_secs(CHECK_EVERY) } else { RETRY_DOWN };
+                        seen.checked.is_none_or(|t| t.elapsed() + Duration::from_millis(500) >= every)
                     })
                     .collect();
-                for &i in &due {
-                    last[i] = Some(std::time::Instant::now());
-                }
                 futures_util::future::join_all(due.iter().map(|&i| c.check(&c.servers[i]))).await;
             }
         });
@@ -235,7 +238,12 @@ async fn status(axum::extract::State(c): axum::extract::State<Arc<Central>>, req
     }
     let all = shown.iter().map(|s| async {
         // Another protocol: not read (its answer could be taken for this one's)
-        if let Some(e) = s.seen.reading().incompatible.then(|| s.seen.reading().error.clone()) {
+        // One read of the lock (a second one taken while the first is held could wait on a writer)
+        let incompatible = {
+            let seen = s.seen.reading();
+            seen.incompatible.then(|| seen.error.clone())
+        };
+        if let Some(e) = incompatible {
             return Err(e);
         }
         proxy::get_json(&c, s, "/api/status", Duration::from_secs(20)).await
@@ -296,8 +304,17 @@ async fn guard(axum::extract::State(c): axum::extract::State<Arc<Central>>, req:
     if let Some(no) = crate::api::refused_origin(&req) {
         return no;
     }
+    // Nobody used it lately: what is known of the agents may be old, checked again
+    let quiet = !c.in_use();
     c.touch();
-    c.fresh().await;
+    // Only the agents the request relies on: one server's routes, or the views of all
+    let path = req.uri().path();
+    if let Some(rest) = path.strip_prefix("/api/s/") {
+        let name = rest.split('/').next().unwrap_or("").to_string();
+        c.fresh(quiet, Some(&name)).await;
+    } else if matches!(path, "/api/servers" | "/api/status" | "/api/all/events") {
+        c.fresh(quiet, None).await;
+    }
     next.run(req).await
 }
 
@@ -351,6 +368,24 @@ mod tests {
         assert!(c.in_use());
         drop(open);
         assert!(c.in_use(), "a stream that ends counts as a use");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// After a quiet time, a request checks the agents again first: never an old "down"
+    #[tokio::test]
+    async fn quiet_then_checked() {
+        let (dir, r, c, _stop) = central_state("quiet").await;
+        {
+            let mut seen = c.servers[0].seen.writing();
+            seen.online = false;
+            seen.error = "connexion impossible".into();
+            seen.checked = Some(std::time::Instant::now());
+        }
+        assert!(!c.in_use());
+        let req = HttpRequest::builder().uri("/api/servers").header("host", "localhost").body(Body::empty()).unwrap();
+        let v = body_of(r.oneshot(req).await.unwrap()).await;
+        assert_eq!(v["servers"][0]["online"], true);
+        assert!(c.in_use());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

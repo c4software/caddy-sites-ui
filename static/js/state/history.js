@@ -69,6 +69,7 @@ export const history = () => ({
   },
 
   async restoreVersion() {
+    if (this.noWrite) return this.needServer();
     const h = this.hist;
     const v = h.versions.find((x) => x.id === h.sel);
     if (!v || h.busy) return;

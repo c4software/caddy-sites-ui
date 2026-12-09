@@ -10,7 +10,7 @@
     <span x-show="stSite && !stSite.enabled" class="px-1.5 py-0.5 rounded border text-[11px] bg-neutral-800 text-neutral-300 border-neutral-700">Désactivé</span>
     <!-- Every action of the site -->
     <div x-show="stSite" class="ml-auto flex items-center gap-1">
-      <label class="switch mr-2" :title="(stSite && stSite.enabled) ? 'Désactiver' : 'Activer'"><input type="checkbox" :checked="(stSite && stSite.enabled)" @change="toggle(stSite, $event.target)"><span></span></label>
+      <label x-show="!noWrite" class="switch mr-2" :title="(stSite && stSite.enabled) ? 'Désactiver' : 'Activer'"><input type="checkbox" :checked="(stSite && stSite.enabled)" @change="toggle(stSite, $event.target)"><span></span></label>
       <template x-for="a in pageActions()" :key="a.id">
         <button @click="a.run(stSite)" class="p-1.5 rounded text-neutral-400" :class="a.active ? 'bg-neutral-800 text-emerald-400' : a.danger ? 'hover:bg-rose-950 hover:text-rose-400' : 'hover:bg-neutral-800 hover:text-neutral-50'" :aria-pressed="a.id === 'logs' ? (a.active ? 'true' : 'false') : null" :title="a.label" :aria-label="a.label">
           <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2"><path :d="a.icon"/></svg>
@@ -150,7 +150,7 @@
               <span class="text-neutral-500 truncate" x-text="c.ip ? where({ kind: c.kind || 'public', cc: c.cc, city: c.city, country: c.country }, true) : ''"></span>
               <span class="ml-auto text-neutral-400" x-text="num(c.count)"></span>
               <span x-show="c.ip && blockedBy(c.ip)" class="text-[10px] text-rose-300">bloquée</span>
-              <button x-show="c.ip && !blockedBy(c.ip)" @click="askBlock(c.ip, c.kind || 'public')" class="text-[11px] text-rose-400 hover:underline" title="Bloquer cette adresse">bloquer</button>
+              <button x-show="c.ip && !noWrite && !blockedBy(c.ip)" @click="askBlock(c.ip, c.kind || 'public')" class="text-[11px] text-rose-400 hover:underline" title="Bloquer cette adresse">bloquer</button>
             </div>
           </div>
         </template>

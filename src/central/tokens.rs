@@ -27,6 +27,7 @@ fn not_saved(e: std::io::Error) -> ApiError {
 fn refused(r: Refused) -> ApiError {
     match r {
         Refused::NotFound => ApiError(StatusCode::NOT_FOUND, "Jeton inconnu".into(), String::new()),
+        Refused::Wide => bad(WIDE),
         Refused::Broken => ApiError(StatusCode::CONFLICT, "Fichier des jetons illisible : créez un jeton pour le remplacer".into(), String::new()),
         Refused::Io(e) => not_saved(e),
     }
@@ -61,12 +62,11 @@ fn scope(app: &super::Central, s: &str) -> Result<Scope, ApiError> {
 
 /// With several servers, a token that writes names its own: "all" would open
 /// to it every server added later too
-fn named_if_writes(app: &super::Central, scope: Scope, on: &Option<Vec<String>>) -> Result<(), ApiError> {
-    if scope.write() && on.is_none() && app.servers.len() > 1 {
-        return Err(bad("Un jeton qui modifie nomme ses serveurs : « tous » l'ouvrirait aussi à ceux ajoutés plus tard"));
-    }
-    Ok(())
+fn wide(app: &super::Central, scope: Scope, on: &Option<Vec<String>>) -> bool {
+    scope.write() && on.is_none() && app.servers.len() > 1
 }
+
+const WIDE: &str = "Un jeton qui modifie nomme ses serveurs : « tous » l'ouvrirait aussi à ceux ajoutés plus tard";
 
 pub async fn list(State(app): Shared, agent: Option<Extension<FromMcp>>) -> ApiResult {
     not_agent(&agent)?;
@@ -91,7 +91,9 @@ pub async fn create(State(app): Shared, agent: Option<Extension<FromMcp>>, Json(
     let name = clean_name(&b.name).ok_or_else(|| bad("Nom du jeton manquant"))?;
     let scope = scope(&app, &b.scope)?;
     let on = servers(&app, &b.servers)?;
-    named_if_writes(&app, scope, &on)?;
+    if wide(&app, scope, &on) {
+        return Err(bad(WIDE));
+    }
     let (id, token) = app.tokens.create(name.clone(), scope, on.clone()).map_err(not_saved)?;
     eprintln!("tokens: {} ({scope:?}{}) made on the settings page", crate::app::loggable(&name), on_text(&on));
     Ok(Json(json!({ "id": id, "token": token })))
@@ -120,16 +122,14 @@ pub async fn edit(State(app): Shared, agent: Option<Extension<FromMcp>>, Path(id
     let name = b.name.as_deref().map(|n| clean_name(n).ok_or_else(|| bad("Nom du jeton manquant"))).transpose()?;
     let scope = b.scope.as_deref().map(|x| scope(&app, x)).transpose()?;
     let on = b.servers.as_ref().map(|v| servers(&app, v)).transpose()?;
-    if scope.is_some() || on.is_some() {
-        let t = app.tokens.state.reading();
-        if let Some(k) = t.tokens.iter().find(|k| k.id == id) {
-            named_if_writes(&app, scope.unwrap_or(k.scope), on.as_ref().unwrap_or(&k.servers))?;
-        }
-    }
     let what = scope.map(|s| format!(" ({s:?})")).unwrap_or_default() + &on.as_ref().map(|o| if o.is_some() { on_text(o) } else { " on all servers".into() }).unwrap_or_default();
     app.tokens
         .change(|t| {
             let k = t.tokens.iter_mut().find(|k| k.id == id).ok_or(Refused::NotFound)?;
+            // Checked with the change, under the same lock
+            if (scope.is_some() || on.is_some()) && wide(&app, scope.unwrap_or(k.scope), on.as_ref().unwrap_or(&k.servers)) {
+                return Err(Refused::Wide);
+            }
             if let Some(n) = name {
                 k.name = n;
             }

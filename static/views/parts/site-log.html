@@ -21,7 +21,7 @@
         <button @click="showIp(ev.ip)" class="font-mono hover:text-emerald-400" title="Voir ses requêtes" x-text="ev.ip"></button>
         <span class="truncate" x-text="'· ' + where(ev) + ' · ' + ev.ms + ' ms'"></span>
         <span x-show="blockedBy(ev.ip)" class="ml-auto px-1 rounded bg-rose-950 text-rose-300 text-[10px]">bloquée</span>
-        <button x-show="!blockedBy(ev.ip)" @click="askBlock(ev.ip, ev.kind)" class="ml-auto hidden group-hover:inline text-rose-400 hover:underline">bloquer</button>
+        <button x-show="!noWrite && !blockedBy(ev.ip)" @click="askBlock(ev.ip, ev.kind)" class="ml-auto hidden group-hover:inline text-rose-400 hover:underline">bloquer</button>
       </div>
     </div>
   </template>

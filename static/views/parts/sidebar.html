@@ -23,7 +23,7 @@
   <div x-show="allMode && offlineNames()" role="status" class="mx-3 mb-2 rounded-md border border-rose-800 bg-rose-950/50 px-3 py-1.5 text-xs text-rose-200" x-text="'Hors ligne : ' + offlineNames()"></div>
   <div x-show="serverNow && !serverNow.online" role="status" class="mx-3 mb-2 rounded-md border border-rose-800 bg-rose-950/50 px-3 py-1.5 text-xs text-rose-200" x-text="serverNow && (serverNow.name + ' injoignable' + (serverNow.error ? ' : ' + serverNow.error : ''))"></div>
   <div class="px-3 space-y-2">
-    <button @click="newSite()" class="w-full flex items-center gap-2 px-3 py-2 rounded-md border border-emerald-700/60 bg-emerald-950/40 text-emerald-400 text-sm hover:bg-emerald-900/40">
+    <button x-show="!serverReadOnly" @click="newSite()" class="w-full flex items-center gap-2 px-3 py-2 rounded-md border border-emerald-700/60 bg-emerald-950/40 text-emerald-400 text-sm hover:bg-emerald-900/40">
       <svg viewBox="0 0 20 20" class="w-4 h-4" fill="currentColor"><path d="M10 4a1 1 0 0 1 1 1v4h4a1 1 0 1 1 0 2h-4v4a1 1 0 1 1-2 0v-4H5a1 1 0 1 1 0-2h4V5a1 1 0 0 1 1-1z"/></svg>
       Nouveau site
     </button>

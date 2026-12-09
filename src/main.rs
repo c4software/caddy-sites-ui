@@ -41,8 +41,7 @@ mod web;
 
 use std::sync::Arc;
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
     // `caddy-sites-ui hash-password`: the hash of the password read on stdin, for AUTH_PASSWORD_HASH
     if std::env::args().nth(1).as_deref() == Some("hash-password") {
         let mut pw = String::new();
@@ -53,9 +52,15 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     let cfg = Arc::new(config::Config::from_env());
+    // The central leaves root before any thread is started
+    if cfg.mode == Some(config::RunMode::Central) {
+        central_checks(&cfg)?;
+        leave_root(&cfg.state_dir)?;
+    }
+    let rt = tokio::runtime::Runtime::new()?;
     match cfg.mode {
-        Some(config::RunMode::Agent) => agent_main(cfg).await,
-        Some(config::RunMode::Central) => central_main(cfg).await,
+        Some(config::RunMode::Agent) => rt.block_on(agent_main(cfg)),
+        Some(config::RunMode::Central) => rt.block_on(central_main(cfg)),
         None => {
             eprintln!("MODE=agent (à côté de chaque Caddy) ou MODE=central (la page) attendu : depuis la 1.0, la page pilote un agent par serveur ; voir « Migrating to 1.0 » dans le README");
             std::process::exit(2);
@@ -65,7 +70,13 @@ async fn main() -> anyhow::Result<()> {
 
 async fn agent_main(cfg: Arc<config::Config>) -> anyhow::Result<()> {
     anyhow::ensure!(cfg.agent_token.as_ref().is_some_and(|t| t.0.len() >= 32 && t.0.bytes().all(|b| b.is_ascii_graphic())), "AGENT_TOKEN : jeton d'au moins 32 caractères imprimables, sans espace, attendu (par ex. openssl rand -hex 32), le même que SERVER_TOKEN_<NOM> au central");
-    bootstrap::init_conf(&cfg)?;
+    // A typo must not leave writable a server meant to be only watched
+    let ro = std::env::var("AGENT_READONLY").unwrap_or_default().trim().to_ascii_lowercase();
+    anyhow::ensure!(matches!(ro.as_str(), "" | "on" | "off" | "true" | "false" | "1" | "0" | "yes" | "no"), "AGENT_READONLY : on ou off attendu");
+    // Only watched: nothing written, not even the first Caddyfile
+    if !cfg.agent_read_only {
+        bootstrap::init_conf(&cfg)?;
+    }
     let geo = Arc::new(geo::Geo::new(cfg.geo_dir.clone()));
     let logs = Arc::new(logs::Logs::new(cfg.clone(), geo.clone()));
     {
@@ -78,7 +89,10 @@ async fn agent_main(cfg: Arc<config::Config>) -> anyhow::Result<()> {
     std::thread::spawn(move || logs.follow());
     api::stream::spawn_ticker(app.clone());
     api::stream::spawn_health(app.clone());
-    api::stream::spawn_blocks(app.clone());
+    // Expired blocks are taken out by a change: not on a server only watched
+    if !cfg.agent_read_only {
+        api::stream::spawn_blocks(app.clone());
+    }
     // Alerts were taken out in 0.4.0: say so to those who had set them
     if ["ALERTS", "ALERT_WEBHOOK_URL", "ALERT_TELEGRAM_TOKEN", "ALERT_TELEGRAM_CHAT"].iter().any(|v| std::env::var(v).is_ok_and(|s| !s.trim().is_empty())) {
         eprintln!("alerts: no longer sent by caddy-sites-ui (ALERTS, ALERT_* ignored); poll /api/status from a monitoring tool, see the README");
@@ -118,20 +132,28 @@ fn leave_root(state: &std::path::Path) -> anyhow::Result<()> {
         }
         Ok(())
     }
-    std::fs::create_dir_all(state)?;
-    give(state).map_err(|e| anyhow::anyhow!("STATE_DIR {} : non confié à l'utilisateur {CENTRAL_UID} ({e})", state.display()))?;
+    // Only a folder of its own: never / or one holding Caddy's configuration
+    let s = state.canonicalize().unwrap_or_else(|_| state.to_path_buf());
+    anyhow::ensure!(s.parent().is_some() && !s.join("Caddyfile").exists(), "STATE_DIR {} : un dossier propre au central est attendu (pas / ni celui du Caddyfile)", state.display());
+    std::fs::create_dir_all(&s)?;
+    give(&s).map_err(|e| anyhow::anyhow!("STATE_DIR {} : non confié à l'utilisateur {CENTRAL_UID} ({e}) ; sinon, lancez le central sous cet utilisateur (user: \"{CENTRAL_UID}:{CENTRAL_UID}\", dossier à lui)", state.display()))?;
     // SAFETY: as above; groups, then group, then user (the order that leaves none of root's)
     let ok = unsafe { libc::setgroups(0, std::ptr::null()) == 0 && libc::setgid(CENTRAL_UID) == 0 && libc::setuid(CENTRAL_UID) == 0 };
-    anyhow::ensure!(ok && unsafe { libc::geteuid() } != 0, "le central n'a pas pu quitter root : {}", std::io::Error::last_os_error());
+    // SAFETY: plain reads of the ids
+    let left = unsafe { libc::geteuid() != 0 && libc::getuid() != 0 && libc::getegid() != 0 && libc::getgid() != 0 };
+    anyhow::ensure!(ok && left, "le central n'a pas pu quitter root : {} ; sinon, lancez-le sous user: \"{CENTRAL_UID}:{CENTRAL_UID}\"", std::io::Error::last_os_error());
     eprintln!("central: running as user {CENTRAL_UID}, not root");
     Ok(())
 }
 
-async fn central_main(cfg: Arc<config::Config>) -> anyhow::Result<()> {
+fn central_checks(cfg: &config::Config) -> anyhow::Result<()> {
     anyhow::ensure!(cfg.servers_errors.is_empty(), "{}", cfg.servers_errors.join("\n"));
     anyhow::ensure!(!cfg.servers.is_empty(), "SERVERS : au moins un agent attendu (SERVERS=nom=http://hôte:port, jeton dans SERVER_TOKEN_<NOM>)");
     anyhow::ensure!(cfg.state_dir_set, "STATE_DIR attendu : dossier des jetons et des sessions du central (anciennement sous CONF_DIR/.caddy-sites-ui : déplacez-le, voir le README)");
-    leave_root(&cfg.state_dir)?;
+    Ok(())
+}
+
+async fn central_main(cfg: Arc<config::Config>) -> anyhow::Result<()> {
     let auth = auth::Auth::new(&cfg)?;
     if cfg.auth.public_url.is_none() && cfg.ui_host.is_empty() && cfg.auth.allowed_hosts.is_empty() {
         eprintln!("central: PUBLIC_URL, UI_HOST and ALLOWED_HOSTS empty: the page answers only to addresses, localhost and names without a dot (421 otherwise)");

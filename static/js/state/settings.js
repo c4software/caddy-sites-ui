@@ -276,6 +276,8 @@ export const settings = () => ({
   },
 
   /** Rights offered: without a login of the page's own, reading only */
+  /** A token's rights: those offered, and its own kept shown */
+  rowScopes(t) { return SCOPES.filter((x) => x[0] === t.scope || this.scopesShown().includes(x)); },
   scopesShown() { return this.tok && this.tok.read_only ? SCOPES.filter((x) => x[0] === 'status' || x[0] === 'read') : SCOPES; },
   scopeLabel(id) { return SCOPES.find((x) => x[0] === id)?.[1] || id; },
   scopeHelp(id) { return SCOPES.find((x) => x[0] === id)?.[2] || ''; },
