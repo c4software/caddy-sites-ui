@@ -26,6 +26,9 @@ use crate::sync::ReadWrite;
 const CHECK_EVERY: u64 = 15;
 /// An agent seen down is checked again this often
 const RETRY_DOWN: Duration = Duration::from_secs(3);
+/// Nothing runs in the background: the agents are checked while the page,
+/// MCP or a monitoring tool was used this recently, or a stream is open
+const IN_USE: u64 = 60;
 
 pub type HttpClient = Client<HttpConnector, axum::body::Body>;
 
@@ -39,11 +42,45 @@ pub struct Seen {
     pub error: String,
     /// Seconds
     pub last_ok: u64,
+    /// AGENT_READONLY on the agent: the page offers no change there
+    pub read_only: bool,
+    /// When it was last checked (none: never)
+    pub checked: Option<std::time::Instant>,
 }
 
 pub struct Server {
     pub cfg: ServerCfg,
     pub seen: RwLock<Seen>,
+    /// Told when the agent is seen back: its streams open again at once
+    pub back: tokio::sync::Notify,
+}
+
+/// What uses the central: when last, and the streams open
+#[derive(Default)]
+pub struct Use {
+    last: std::sync::atomic::AtomicU64,
+    open: std::sync::atomic::AtomicUsize,
+    wake: tokio::sync::Notify,
+    /// One check of the agents at a time when a request finds them not checked lately
+    fresh: tokio::sync::Mutex<()>,
+}
+
+/// A stream open: the central in use as long as it lasts
+pub struct Open(Arc<Central>);
+
+impl Open {
+    pub fn new(c: &Arc<Central>) -> Open {
+        c.used.open.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        c.touch();
+        Open(c.clone())
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.used.open.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        self.0.touch();
+    }
 }
 
 pub struct Central {
@@ -57,6 +94,7 @@ pub struct Central {
     pub client: HttpClient,
     /// Set when the server stops: the live streams end
     pub closing: tokio::sync::watch::Sender<bool>,
+    pub used: Use,
 }
 
 impl Central {
@@ -70,11 +108,33 @@ impl Central {
         Central {
             tokens: crate::tokens::Store::load(&cfg),
             mcp_log: crate::mcplog::Log::load(&cfg.state_dir),
-            servers: cfg.servers.iter().map(|s| Arc::new(Server { cfg: s.clone(), seen: RwLock::new(Seen::default()) })).collect(),
+            servers: cfg.servers.iter().map(|s| Arc::new(Server { cfg: s.clone(), seen: RwLock::new(Seen::default()), back: tokio::sync::Notify::new() })).collect(),
             auth,
             client,
             closing: tokio::sync::watch::Sender::new(false),
+            used: Use::default(),
         }
+    }
+
+    /// A request: the checks go on (or start again)
+    pub fn touch(&self) {
+        self.used.last.store(crate::tokens::now(), std::sync::atomic::Ordering::Relaxed);
+        self.used.wake.notify_one();
+    }
+
+    fn in_use(&self) -> bool {
+        self.used.open.load(std::sync::atomic::Ordering::Relaxed) > 0 || crate::tokens::now().saturating_sub(self.used.last.load(std::sync::atomic::Ordering::Relaxed)) < IN_USE
+    }
+
+    /// The agents not checked lately (nobody used the central), checked
+    /// before a request relies on what is known of them
+    pub async fn fresh(&self) {
+        let stale = |s: &Server| s.seen.reading().checked.is_none_or(|t| t.elapsed() > Duration::from_secs(2 * CHECK_EVERY));
+        if !self.servers.iter().any(|s| stale(s)) {
+            return;
+        }
+        let _one = self.used.fresh.lock().await;
+        futures_util::future::join_all(self.servers.iter().filter(|s| stale(s)).map(|s| self.check(s))).await;
     }
 
     pub fn server(&self, name: &str) -> Option<&Arc<Server>> {
@@ -85,12 +145,14 @@ impl Central {
     pub async fn check(&self, s: &Server) {
         let res = proxy::get_json(self, s, "/api/ping", Duration::from_secs(5)).await;
         let mut seen = s.seen.writing();
+        let was = seen.online;
         match res {
             Ok(v) => {
                 let api = v["api"].as_u64().unwrap_or(0);
                 // Shown and given to MCP agents: a version, nothing an agent taken over could write in
                 seen.version = v["version"].as_str().filter(|x| x.len() <= 32 && x.bytes().all(|b| b.is_ascii_alphanumeric() || b".+-_".contains(&b))).unwrap_or("?").to_string();
                 seen.incompatible = api != u64::from(crate::agent::API);
+                seen.read_only = v["read_only"].as_bool().unwrap_or(false);
                 // An agent named otherwise: addresses swapped, said once
                 if let Some(other) = v["server"].as_str().filter(|n| !n.is_empty() && *n != s.cfg.name) {
                     if seen.last_ok == 0 {
@@ -110,6 +172,12 @@ impl Central {
                 seen.error = e;
             }
         }
+        seen.checked = Some(std::time::Instant::now());
+        let back = seen.online && !was;
+        drop(seen);
+        if back {
+            s.back.notify_waiters();
+        }
     }
 
     /// The agents' checks, all at once
@@ -123,6 +191,10 @@ impl Central {
             let mut last: Vec<Option<std::time::Instant>> = vec![None; c.servers.len()];
             loop {
                 tick.tick().await;
+                // Nobody uses the central: no checks until somebody does
+                while !c.in_use() {
+                    c.used.wake.notified().await;
+                }
                 let due: Vec<usize> = (0..c.servers.len())
                     .filter(|&i| {
                         let down = !c.servers[i].seen.reading().online;
@@ -145,7 +217,7 @@ async fn servers(axum::extract::State(c): axum::extract::State<Arc<Central>>) ->
         .iter()
         .map(|s| {
             let seen = s.seen.reading();
-            json!({ "name": s.cfg.name, "online": seen.online, "version": seen.version, "error": seen.error, "last_ok": seen.last_ok })
+            json!({ "name": s.cfg.name, "online": seen.online, "version": seen.version, "error": seen.error, "last_ok": seen.last_ok, "read_only": seen.read_only })
         })
         .collect();
     Json(json!({ "servers": list, "version": env!("CARGO_PKG_VERSION") }))
@@ -204,7 +276,6 @@ pub fn api_router(c: Arc<Central>) -> Router<Arc<Central>> {
         .route("/api/mcp/log", get(tokens::mcp_log))
         .route("/api/tokens", get(tokens::list).post(tokens::create))
         .route("/api/tokens/{id}", put(tokens::edit).delete(tokens::revoke))
-        .route("/api/tokens/{id}/secret", get(tokens::secret))
         .route("/api/tokens/env/{var}", put(tokens::env))
         .route("/api/all/events", get(mux::events))
         .route("/api/s/{server}/{*rest}", any(proxy::handle))
@@ -221,10 +292,12 @@ pub fn api_router(c: Arc<Central>) -> Router<Arc<Central>> {
 }
 
 /// The page's own checks, as on the agent (which checks them again)
-async fn guard(axum::extract::State(_c): axum::extract::State<Arc<Central>>, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+async fn guard(axum::extract::State(c): axum::extract::State<Arc<Central>>, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     if let Some(no) = crate::api::refused_origin(&req) {
         return no;
     }
+    c.touch();
+    c.fresh().await;
     next.run(req).await
 }
 
@@ -240,6 +313,47 @@ mod tests {
 
     /// An agent on a port of its own (stopped with the sender), and the
     /// central in front of it, server « local »
+    /// AGENT_READONLY: reads and previews answered, every change refused
+    #[tokio::test]
+    async fn agent_read_only() {
+        let (dir, cfg) = crate::caddy::tests::fake("agentro");
+        let mut acfg = (*cfg).clone();
+        acfg.agent_token = Some(crate::config::Secret(AGENT.into()));
+        acfg.agent_read_only = true;
+        let acfg = Arc::new(acfg);
+        let geo = Arc::new(crate::geo::Geo::new(None));
+        let logs = Arc::new(crate::logs::Logs::new(acfg.clone(), geo.clone()));
+        let app = Arc::new(crate::app::App::new(acfg, logs, geo));
+        let r = crate::agent::router(app);
+        let send = |m: &str, uri: &str| {
+            let req = HttpRequest::builder().method(m).uri(uri).header("host", "localhost").header("authorization", format!("Bearer {AGENT}")).header("x-requested-by", "caddy-sites-ui").header("content-type", "application/json").body(Body::from("{}")).unwrap();
+            let r = r.clone();
+            async move { r.oneshot(req).await.unwrap() }
+        };
+        let ping = body_of(send("GET", "/api/ping").await).await;
+        assert_eq!(ping["read_only"], true);
+        assert_eq!(send("POST", "/api/reload").await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(send("DELETE", "/api/sites/x").await.status(), StatusCode::FORBIDDEN);
+        assert_ne!(send("POST", "/api/render").await.status(), StatusCode::FORBIDDEN);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Nothing in the background: in use after a request, for a while
+    #[tokio::test]
+    async fn in_use_only() {
+        let (dir, _r, c, _stop) = central_state("inuse").await;
+        assert!(!c.in_use());
+        c.touch();
+        assert!(c.in_use());
+        c.used.last.store(0, std::sync::atomic::Ordering::Relaxed);
+        let open = Open::new(&c);
+        c.used.last.store(0, std::sync::atomic::Ordering::Relaxed);
+        assert!(c.in_use());
+        drop(open);
+        assert!(c.in_use(), "a stream that ends counts as a use");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     async fn central_state(tag: &str) -> (std::path::PathBuf, Router, Arc<Central>, tokio::sync::oneshot::Sender<()>) {
         let (dir, cfg) = crate::caddy::tests::fake(tag);
         let mut acfg = (*cfg).clone();
@@ -352,7 +466,7 @@ mod tests {
         let mut bad = Central::new(Arc::new((*crate::caddy::tests::fake("relay-bad").1).clone()), crate::auth::Auth::new(&crate::caddy::tests::fake("relay-bad2").1).unwrap());
         let mut s0 = c.servers[0].cfg.clone();
         s0.token = crate::config::Secret("x".repeat(40));
-        bad.servers = vec![Arc::new(Server { cfg: s0, seen: RwLock::new(Seen::default()) })];
+        bad.servers = vec![Arc::new(Server { cfg: s0, seen: RwLock::new(Seen::default()), back: tokio::sync::Notify::new() })];
         let bad = Arc::new(bad);
         let rb = api_router(bad.clone()).with_state(bad.clone());
         let (s, v) = json_of(&rb, "GET", "/api/s/local/sites").await;
@@ -429,11 +543,8 @@ mod tests {
         let (_, v) = call("GET", "/api/tokens", "", false).await;
         assert_eq!(v["tokens"].as_array().unwrap().len(), 2);
         assert!(!v.to_string().contains(&kuma) && v["mcp_on"] == true && v["tokens"][1]["used"].is_u64());
-        // Shown again to the page, not to an agent
-        let (s, v) = call("GET", &format!("/api/tokens/{kuma_id}/secret"), "", false).await;
-        assert_eq!((s, v["token"].as_str()), (StatusCode::OK, Some(kuma.as_str())));
-        assert_eq!(call("GET", &format!("/api/tokens/{kuma_id}/secret"), "", true).await.0, StatusCode::FORBIDDEN);
-        assert_eq!(call("GET", "/api/tokens/nope/secret", "", false).await.0, StatusCode::NOT_FOUND);
+        // Shown once, at its making: never again
+        assert_ne!(call("GET", &format!("/api/tokens/{kuma_id}/secret"), "", false).await.0, StatusCode::OK);
         assert_eq!(call("PUT", &format!("/api/tokens/{kuma_id}"), r#"{"name":"Uptime","scope":"read"}"#, false).await.0, StatusCode::OK);
         assert_eq!(send(&r, "POST", "/mcp", &[("authorization", &auth(&kuma))]).await, StatusCode::BAD_REQUEST);
         assert_eq!(call("PUT", "/api/tokens/nope", r#"{"scope":"read"}"#, false).await.0, StatusCode::NOT_FOUND);
@@ -646,7 +757,7 @@ mod tests {
 
     #[tokio::test]
     async fn mcp_two_servers() {
-        let (dir, c) = echo_central("mcptwo", false).await;
+        let (dir, c) = echo_central("mcptwo", true).await;
         let (_, t) = c.tokens.create("agent".into(), crate::tokens::Scope::Read, None).unwrap();
         let r = api_router(c.clone()).route("/mcp", axum::routing::any(crate::mcp::handle)).with_state(c.clone());
         let rpc = |body: String| {
@@ -669,6 +780,20 @@ mod tests {
         assert_eq!(v["result"]["isError"], false);
         let v = rpc(call("list_servers", json!({}))).await;
         assert!(v["result"]["content"][0]["text"].as_str().unwrap().contains("\"b\""));
+        // Several servers, with a login: a token that writes names its servers
+        let page = |m: &str, uri: String, body: &'static str| {
+            let req = HttpRequest::builder().method(m).uri(uri).header("host", "localhost").header("content-type", "application/json").header("x-requested-by", "caddy-sites-ui").body(Body::from(body)).unwrap();
+            let r = r.clone();
+            async move { r.oneshot(req).await.unwrap().status() }
+        };
+        {
+            assert!(!c.auth.off());
+            assert_eq!(page("POST", "/api/tokens".into(), r#"{"name":"w","scope":"write"}"#).await, StatusCode::BAD_REQUEST);
+            assert_eq!(page("POST", "/api/tokens".into(), r#"{"name":"w","scope":"write","servers":["a"]}"#).await, StatusCode::OK);
+            let (id, _) = c.tokens.create("r".into(), crate::tokens::Scope::Read, None).unwrap();
+            assert_eq!(page("PUT", format!("/api/tokens/{id}"), r#"{"scope":"raw"}"#).await, StatusCode::BAD_REQUEST);
+            assert_eq!(page("PUT", format!("/api/tokens/{id}"), r#"{"scope":"raw","servers":["b"]}"#).await, StatusCode::OK);
+        }
         // A token of server b: only b listed and used, without naming it
         let (_, tb) = c.tokens.create("agent b".into(), crate::tokens::Scope::Read, Some(vec!["b".into()])).unwrap();
         let rpc_b = |body: String| {

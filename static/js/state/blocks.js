@@ -95,7 +95,7 @@ export const blocks = () => ({
   blockedBy(ip) { return ip && this.bl?.entries.find((e) => covers(e.ip, ip)); },
 
   askBlock(ip, kind = 'public') {
-    if (this.allMode) return this.needServer();
+    if (this.noWrite) return this.needServer();
     if (!this.bl) this.loadBlocks();
     this.blk = { ip, kind, hours: 24, reason: '', busy: false, error: '' };
   },

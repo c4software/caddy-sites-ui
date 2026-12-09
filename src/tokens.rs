@@ -60,9 +60,10 @@ pub struct Token {
     pub created: u64,
     /// SHA-256, hex
     sha256: String,
-    /// The token, for the page to show again (none for one taken from 0.7.x, which kept only its digest)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub secret: Option<String>,
+    /// The token itself, as 0.8 to 0.11 kept it: read to be checked, then
+    /// dropped (from 1.0 a token is shown once, its digest only is kept)
+    #[serde(default, skip_serializing)]
+    secret: Option<String>,
     #[serde(skip)]
     digest: [u8; 32],
 }
@@ -165,6 +166,15 @@ impl Tokens {
                     eprintln!("tokens: {} unreadable: every token refused", path.display());
                     return broken();
                 }
+            }
+        }
+        if t.tokens.iter().any(|k| k.secret.is_some()) {
+            for k in &mut t.tokens {
+                k.secret = None;
+            }
+            match t.save(dir) {
+                Ok(()) => eprintln!("tokens: tokens no longer kept in {FILE}, their digests only (shown once from 1.0)"),
+                Err(e) => eprintln!("tokens: tokens still in {FILE} ({e}): kept as they were"),
             }
         }
         t
@@ -302,7 +312,7 @@ impl Store {
         let token = format!("csu_{}", crate::auth::session::token());
         let id = crate::auth::session::token()[..12].to_string();
         let d = digest(&token);
-        let k = Token { id: id.clone(), name, scope, servers, created: now(), sha256: hex(&d), secret: Some(token.clone()), digest: d };
+        let k = Token { id: id.clone(), name, scope, servers, created: now(), sha256: hex(&d), secret: None, digest: d };
         let mut t = self.state.writing();
         let mut next = if t.broken { Tokens { env_off: self.env.iter().map(|e| e.var.to_string()).collect(), ..Tokens::default() } } else { t.clone() };
         next.tokens.push(k);
@@ -346,7 +356,7 @@ mod tests {
         // Kept, and read back
         let again = Store { state: RwLock::new(Tokens::load(&s.dir)), env: Vec::new(), used: Mutex::default(), dir: s.dir.clone() };
         assert_eq!(again.check(&token).map(|g| g.scope), Some(Scope::Status));
-        assert_eq!(again.state.reading().tokens[0].secret.as_deref(), Some(token.as_str()));
+        assert!(again.state.reading().tokens[0].secret.is_none() && !std::fs::read_to_string(s.dir.join(FILE)).unwrap().contains(&token));
         assert!(!again.mcp_on());
         // The environment's MCP token turned off; a refused change writes nothing
         let off = s.change(|t| {
@@ -366,6 +376,10 @@ mod tests {
         // A kept token that does not match its digest: unreadable
         std::fs::write(s.dir.join(FILE), format!("{{\"tokens\":[{{\"id\":\"a\",\"name\":\"a\",\"scope\":\"raw\",\"created\":0,\"sha256\":\"{}\",\"secret\":\"other\"}}]}}", hex(&digest("t")))).unwrap();
         assert!(Tokens::load(&s.dir).broken);
+        // One kept by 0.8 to 0.11: still works, no longer written
+        std::fs::write(s.dir.join(FILE), format!("{{\"tokens\":[{{\"id\":\"a\",\"name\":\"a\",\"scope\":\"read\",\"created\":0,\"sha256\":\"{}\",\"secret\":\"t\"}}]}}", hex(&digest("t")))).unwrap();
+        let t = Tokens::load(&s.dir);
+        assert!(!t.broken && t.tokens[0].secret.is_none() && !std::fs::read_to_string(s.dir.join(FILE)).unwrap().contains("secret"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -71,6 +71,8 @@ services:
       MODE: agent
       AGENT_TOKEN: test-agent-vps-0123456789abcdef012345678
       AGENT_NAME: vps
+      # VPS_READONLY=on docker compose up -d: a server only watched
+      AGENT_READONLY: ${VPS_READONLY:-off}
       CADDY_ADMIN: unix//config/admin.sock
       BASE_DOMAIN: vps.localhost
       GEO_DIR: "off"

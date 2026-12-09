@@ -98,7 +98,7 @@ export const core = () => ({
   goHome() { return navigate('/'); },
   newSite() {
     this.navOpen = false;
-    if (this.allMode) return this.needServer();
+    if (this.noWrite) return this.needServer();
     this.openEditor(null);
   },
   /** 08/12/2026 14:05, from seconds */
@@ -202,12 +202,17 @@ export const core = () => ({
   },
   /** All servers: a change needs one */
   needServer() {
+    if (this.serverReadOnly) return this.toast('Serveur en lecture seule (AGENT_READONLY sur son agent) : rien n’y est modifié');
     this.toast('Choisissez d’abord un serveur dans le menu');
     const pick = document.getElementById('server-pick');
     if (pick) pick.focus();
   },
   /** The server acted on, named when there are several (confirmations, editor) */
   get onServer() { return this.servers.length > 1 && !this.allMode ? this.server : ''; },
+  /** The server shown is only watched (AGENT_READONLY on its agent) */
+  get serverReadOnly() { const s = this.serverNow; return !!(s && s.read_only) && !this.allMode; },
+  /** No change from here: all servers, or a server only watched */
+  get noWrite() { return this.allMode || this.serverReadOnly; },
   get serverNow() { return this.servers.find((s) => s.name === this.server) || null; },
   serverLabel(s) { return s.name + (s.online ? '' : ' (hors ligne)'); },
   /** Short tag of a server on a site or a request (all servers only) */
@@ -357,11 +362,8 @@ export const core = () => ({
     let dashTimer = 0;
     on('server', (m) => {
       const s = this.servers.find((x) => x.name === m.server);
+      // Its sites stay shown during a break, as with one server: its card says it is down
       if (s) { s.online = m.d.online; s.error = m.d.error || ''; }
-      if (!m.d.online && this.sitesBy[m.server]) {
-        delete this.sitesBy[m.server];
-        this.mergeSites();
-      }
     });
     on('hello', (m) => {
       const srv = srvOf(m), d = m.d;

@@ -100,10 +100,38 @@ async fn agent_main(cfg: Arc<config::Config>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// User the central runs as when started as root (the image): it needs no
+/// right of root, only its state folder, which is given to it
+const CENTRAL_UID: u32 = 10001;
+
+fn leave_root(state: &std::path::Path) -> anyhow::Result<()> {
+    // SAFETY: plain system calls, with no pointer but a null list of groups
+    if unsafe { libc::geteuid() } != 0 {
+        return Ok(());
+    }
+    fn give(p: &std::path::Path) -> std::io::Result<()> {
+        std::os::unix::fs::lchown(p, Some(CENTRAL_UID), Some(CENTRAL_UID))?;
+        if p.is_dir() && !p.is_symlink() {
+            for e in std::fs::read_dir(p)? {
+                give(&e?.path())?;
+            }
+        }
+        Ok(())
+    }
+    std::fs::create_dir_all(state)?;
+    give(state).map_err(|e| anyhow::anyhow!("STATE_DIR {} : non confié à l'utilisateur {CENTRAL_UID} ({e})", state.display()))?;
+    // SAFETY: as above; groups, then group, then user (the order that leaves none of root's)
+    let ok = unsafe { libc::setgroups(0, std::ptr::null()) == 0 && libc::setgid(CENTRAL_UID) == 0 && libc::setuid(CENTRAL_UID) == 0 };
+    anyhow::ensure!(ok && unsafe { libc::geteuid() } != 0, "le central n'a pas pu quitter root : {}", std::io::Error::last_os_error());
+    eprintln!("central: running as user {CENTRAL_UID}, not root");
+    Ok(())
+}
+
 async fn central_main(cfg: Arc<config::Config>) -> anyhow::Result<()> {
     anyhow::ensure!(cfg.servers_errors.is_empty(), "{}", cfg.servers_errors.join("\n"));
     anyhow::ensure!(!cfg.servers.is_empty(), "SERVERS : au moins un agent attendu (SERVERS=nom=http://hôte:port, jeton dans SERVER_TOKEN_<NOM>)");
     anyhow::ensure!(cfg.state_dir_set, "STATE_DIR attendu : dossier des jetons et des sessions du central (anciennement sous CONF_DIR/.caddy-sites-ui : déplacez-le, voir le README)");
+    leave_root(&cfg.state_dir)?;
     let auth = auth::Auth::new(&cfg)?;
     if cfg.auth.public_url.is_none() && cfg.ui_host.is_empty() && cfg.auth.allowed_hosts.is_empty() {
         eprintln!("central: PUBLIC_URL, UI_HOST and ALLOWED_HOSTS empty: the page answers only to addresses, localhost and names without a dot (421 otherwise)");

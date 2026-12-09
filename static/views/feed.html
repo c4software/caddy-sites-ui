@@ -25,7 +25,7 @@
             <td class="py-1.5 pr-3 truncate group"><button @click="feed.q = ev.ip" class="font-mono text-neutral-300 hover:text-emerald-400" x-text="ev.ip"></button>
               <span x-show="blockedBy(ev.ip)" class="ml-1 px-1 rounded bg-rose-950 text-rose-300 text-[10px]" title="Adresse bloquée">bloquée</span>
               <span class="text-neutral-500 text-xs ml-1" x-text="where(ev)"></span>
-              <button x-show="!allMode && !blockedBy(ev.ip)" @click="askBlock(ev.ip, ev.kind)" class="ml-2 hidden group-hover:inline text-[11px] text-rose-400 hover:underline">bloquer</button></td>
+              <button x-show="!noWrite && !blockedBy(ev.ip)" @click="askBlock(ev.ip, ev.kind)" class="ml-2 hidden group-hover:inline text-[11px] text-rose-400 hover:underline">bloquer</button></td>
             <td class="py-1.5 pr-6 text-right font-mono text-neutral-500 text-xs" x-text="ev.ms + ' ms · ' + size(ev.size)"></td>
           </tr>
         </template>

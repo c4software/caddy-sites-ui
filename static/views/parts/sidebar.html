@@ -19,6 +19,7 @@
       </template>
     </select>
   </div>
+  <div x-show="serverReadOnly" role="status" class="mx-3 mb-2 rounded-md border border-neutral-700 bg-neutral-900 px-3 py-1.5 text-xs text-neutral-300">Serveur en lecture seule : consultation seulement</div>
   <div x-show="allMode && offlineNames()" role="status" class="mx-3 mb-2 rounded-md border border-rose-800 bg-rose-950/50 px-3 py-1.5 text-xs text-rose-200" x-text="'Hors ligne : ' + offlineNames()"></div>
   <div x-show="serverNow && !serverNow.online" role="status" class="mx-3 mb-2 rounded-md border border-rose-800 bg-rose-950/50 px-3 py-1.5 text-xs text-rose-200" x-text="serverNow && (serverNow.name + ' injoignable' + (serverNow.error ? ' : ' + serverNow.error : ''))"></div>
   <div class="px-3 space-y-2">

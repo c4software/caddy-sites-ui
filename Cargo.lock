@@ -203,6 +203,7 @@ dependencies = [
  "getrandom",
  "hmac",
  "hyper-util",
+ "libc",
  "maxminddb",
  "notify",
  "rust-embed",

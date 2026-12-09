@@ -44,6 +44,7 @@ pub async fn events(State(c): State<Arc<Central>>, req: Request) -> Response {
         tokio::spawn(follow(c.clone(), s.clone(), who.clone(), tx.clone(), budget.clone()));
     }
     drop(tx);
+    let open = super::Open::new(&c);
     let mut closing = c.closing.subscribe();
     let central = c.clone();
     let stop = async move {
@@ -59,7 +60,10 @@ pub async fn events(State(c): State<Arc<Central>>, req: Request) -> Response {
         }
     };
     let stream = futures_util::StreamExt::take_until(tokio_stream::wrappers::ReceiverStream::new(rx), Box::pin(stop));
-    let stream = futures_util::StreamExt::map(stream, |(e, _held)| Ok::<_, std::convert::Infallible>(e));
+    let stream = futures_util::StreamExt::map(stream, move |(e, _held)| {
+        let _open = &open;
+        Ok::<_, std::convert::Infallible>(e)
+    });
     Sse::new(stream).keep_alive(KeepAlive::default()).into_response()
 }
 
@@ -89,6 +93,8 @@ async fn follow(c: Arc<Central>, s: Arc<Server>, who: Option<String>, tx: mpsc::
         };
         tokio::select! {
             _ = tokio::time::sleep(wait) => {}
+            // Seen back by its check: no need to wait for the pause
+            _ = s.back.notified() => {}
             _ = tx.closed() => return,
         }
     }

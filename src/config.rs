@@ -72,6 +72,8 @@ pub struct Config {
     pub agent_token: Option<Secret>,
     /// Agent: its name, shown by the central (AGENT_NAME)
     pub agent_name: String,
+    /// AGENT_READONLY=on: an agent that changes nothing (a server only watched)
+    pub agent_read_only: bool,
     /// Central: the agents (SERVERS); errors found in it, refused at startup
     pub servers: Vec<ServerCfg>,
     pub servers_errors: Vec<String>,
@@ -284,6 +286,7 @@ impl Config {
             mode,
             agent_token: opt("AGENT_TOKEN").map(Secret),
             agent_name: env("AGENT_NAME", ""),
+            agent_read_only: matches!(env("AGENT_READONLY", "").trim(), "on" | "true" | "1"),
             servers,
             servers_errors,
             state_dir_set: opt("STATE_DIR").is_some(),

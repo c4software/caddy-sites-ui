@@ -177,7 +177,7 @@
 
     <section role="tabpanel" id="panel-jetons" aria-labelledby="tab-jetons" x-show="setTab === 'jetons'">
       <h2 class="text-sm font-semibold text-neutral-200">Jetons d'accès</h2>
-      <p class="text-xs text-neutral-500 mt-1 max-w-4xl">Pour ce qui appelle cette interface sans session : un outil de supervision sur <code class="font-mono">/api/status</code>, ou un agent (Claude ou tout client MCP) sur <code class="font-mono">/mcp</code>. Un jeton par usage, pour pouvoir en révoquer un sans toucher aux autres. Les jetons sont gardés dans <code class="font-mono">tokens.json</code> du dossier d'état et restent affichables ici. Le trafic qu'un agent lit vient d'Internet et peut contenir du texte qui lui est destiné : ne donnez les droits de modification qu'à un agent dont vous relisez les changements.</p>
+      <p class="text-xs text-neutral-500 mt-1 max-w-4xl">Pour ce qui appelle cette interface sans session : un outil de supervision sur <code class="font-mono">/api/status</code>, ou un agent (Claude ou tout client MCP) sur <code class="font-mono">/mcp</code>. Un jeton par usage, pour pouvoir en révoquer un sans toucher aux autres. Les jetons sont gardés dans <code class="font-mono">tokens.json</code> du dossier d'état et ne sont montrés qu'une fois, à leur création : seule leur empreinte est gardée, un jeton perdu se remplace par un nouveau. Le trafic qu'un agent lit vient d'Internet et peut contenir du texte qui lui est destiné : ne donnez les droits de modification qu'à un agent dont vous relisez les changements.</p>
 
       <div x-show="tok && tok.broken" class="mt-3 rounded-md border border-rose-800 bg-rose-950/40 px-4 py-3 text-sm text-rose-200">Le fichier des jetons est illisible : tous les jetons sont refusés. Créer un jeton le remplace ; ceux des variables d'environnement restent alors désactivés jusqu'à ce que vous les réactiviez.</div>
 
@@ -193,8 +193,8 @@
             </select>
           </label>
           <label x-show="multiServer" class="block w-full sm:w-auto max-w-full min-w-0"><span class="block text-xs text-neutral-400">Serveurs</span>
-            <select x-model="newTok.server" class="inp w-full sm:w-auto max-w-full min-w-0 mt-1">
-              <option value="">Tous les serveurs</option>
+            <select x-model="newTok.server" x-effect="fixNewServer()" class="inp w-full sm:w-auto max-w-full min-w-0 mt-1">
+              <template x-if="!writes(newTok.scope)"><option value="">Tous les serveurs</option></template>
               <template x-for="srv in servers" :key="srv.name"><option :value="srv.name" x-text="srv.name"></option></template>
             </select>
           </label>
@@ -202,7 +202,7 @@
         </div>
         <p class="text-xs text-neutral-500" x-text="scopeHelp(newTok.scope)"></p>
         <p x-show="tok && tok.read_only" class="text-xs text-amber-400">Sans connexion propre à cette page (AUTH_USER ou OIDC), les jetons ne font que lire : un jeton qui modifie pourrait créer un site menant à cette page et l'ouvrir à tous. Ceux qui avaient plus de droits lisent seulement.</p>
-        <p x-show="multiServer" class="text-xs text-neutral-500">Limité à un serveur, le jeton ne voit et ne change que lui : MCP (les autres serveurs lui sont inconnus) et <code class="font-mono">/api/status</code> (l'état de ce serveur seul). « Tous les serveurs » couvre aussi ceux ajoutés plus tard.</p>
+        <p x-show="multiServer" class="text-xs text-neutral-500">Limité à un serveur, le jeton ne voit et ne change que lui : MCP (les autres serveurs lui sont inconnus) et <code class="font-mono">/api/status</code> (l'état de ce serveur seul). « Tous les serveurs » couvre aussi ceux ajoutés plus tard : réservé aux jetons qui ne font que lire.</p>
       </div>
 
       <p x-show="tok && !tokCount()" class="mt-4 text-sm text-neutral-500">Aucun jeton : <code class="font-mono">/mcp</code> ne répond pas et <code class="font-mono">/api/status</code> demande une session.</p>
@@ -213,6 +213,7 @@
               <div class="min-w-0 flex-1 basis-48">
                 <div class="text-sm text-neutral-100 truncate" x-text="t.name"></div>
                 <div class="text-[11px] text-neutral-500" x-text="tokMeta(t)"></div>
+                <div x-show="tokWide(t)" class="text-[11px] text-amber-400">Modifie tous les serveurs, y compris ceux ajoutés plus tard : limitez-le à ceux qu'il doit changer.</div>
                 <div x-show="tokGone(t).length" class="text-[11px] text-amber-400" x-text="'Serveur absent de SERVERS : ' + tokGone(t).join(', ')"></div>
               </div>
               <select x-show="multiServer || tokGone(t).length" @change="setTokServer(t, $event.target)" x-effect="syncValue($el, tokServer(t))" class="inp w-full sm:w-auto max-w-full min-w-0" :aria-label="'Serveurs de ' + t.name">
@@ -224,13 +225,15 @@
                 <template x-for="s in SCOPES" :key="s[0]"><option :value="s[0]" x-text="s[1]" :selected="t.scope === s[0]"></option></template>
               </select>
               <div class="flex gap-2">
-                <button x-show="t.kept" @click="showToken(t)" class="btn" x-text="isShown(t) ? 'Masquer' : 'Afficher'"></button>
                 <button @click="revokeToken(t)" class="btn-del">Révoquer</button>
               </div>
             </div>
             <template x-if="isShown(t)">
               <div class="rounded-md border border-amber-700/60 bg-amber-950/30 p-3 space-y-2">
-                <p class="text-xs text-amber-300">Jeton « <span x-text="shownTok && shownTok.name"></span> » : à ne donner qu'à l'outil ou à l'agent qui l'utilise.</p>
+                <div class="flex items-start gap-2">
+                  <p class="flex-1 text-xs text-amber-300">Jeton « <span x-text="shownTok && shownTok.name"></span> » : copiez-le maintenant, il ne sera plus affiché. À ne donner qu'à l'outil ou à l'agent qui l'utilise.</p>
+                  <button @click="shownTok = null" class="btn shrink-0">Fermer</button>
+                </div>
                 <div class="flex items-center gap-2">
                   <code class="flex-1 min-w-0 font-mono text-[12px] break-all text-neutral-100" x-text="shownTok && shownTok.token"></code>
                   <button @click="copyText(shownTok.token)" class="btn shrink-0">Copier</button>

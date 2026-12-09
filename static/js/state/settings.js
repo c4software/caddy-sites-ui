@@ -280,7 +280,7 @@ export const settings = () => ({
   scopeLabel(id) { return SCOPES.find((x) => x[0] === id)?.[1] || id; },
   scopeHelp(id) { return SCOPES.find((x) => x[0] === id)?.[2] || ''; },
   tokUsed(t) { return t.used ? `utilisé le ${this.dateTime(t.used)}` : 'pas utilisé depuis le démarrage'; },
-  tokMeta(t) { return [t.created ? `créé le ${this.dateTime(t.created)}` : '', this.tokUsed(t), t.kept ? '' : 'non affichable (repris de la 0.7)'].filter(Boolean).join(' · '); },
+  tokMeta(t) { return [t.created ? `créé le ${this.dateTime(t.created)}` : '', this.tokUsed(t)].filter(Boolean).join(' · '); },
   tokList() { return this.tok ? this.tok.tokens : []; },
   envList() { return this.tok ? this.tok.env : []; },
   tokCount() { return this.tok ? this.tok.tokens.length + this.tok.env.length : 0; },
@@ -289,16 +289,14 @@ export const settings = () => ({
   /** The select of a token's rights shows what is saved */
   syncValue(el, v) { this.$nextTick(() => { el.value = v; }); },
 
-  async showToken(t) {
-    if (this.shownTok && this.shownTok.id === t.id) {
-      this.shownTok = null;
-      return;
-    }
-    try {
-      const r = await api('GET', `/api/tokens/${encodeURIComponent(t.id)}/secret`);
-      this.shownTok = { id: t.id, name: t.name, scope: t.scope, servers: t.servers, token: r.token };
-    } catch (e) {
-      this.toast(e.message, e);
+  /** Rights that change things: such a token names its servers when there are several */
+  writes(scope) { return scope === 'write' || scope === 'raw'; },
+  /** A token that writes, open to every server (made before 1.0) */
+  tokWide(t) { return this.multiServer && this.writes(t.scope) && !t.servers; },
+  /** New token: one that writes starts on the current server, not on all */
+  fixNewServer() {
+    if (this.multiServer && this.writes(this.newTok.scope) && !this.newTok.server) {
+      this.newTok.server = (this.servers.find((s) => s.name === this.server) || this.servers[0]).name;
     }
   },
   isShown(t) { return !!this.shownTok && this.shownTok.id === t.id; },

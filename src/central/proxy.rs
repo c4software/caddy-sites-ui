@@ -149,15 +149,19 @@ fn live(c: &Arc<Central>, user: Option<crate::auth::User>, body: Body) -> Body {
         }
     };
     let data = tokio_stream::StreamExt::timeout(body.into_data_stream(), STREAM_IDLE);
-    let data = tokio_stream::StreamExt::map_while(data, |r| r.ok());
+    let open = super::Open::new(c);
+    let data = tokio_stream::StreamExt::map_while(data, move |r| {
+        let _open = &open;
+        r.ok()
+    });
     Body::from_stream(data.take_until(Box::pin(stop)))
 }
 
-/// An ordinary answer whose body stops coming: broken off (never a short
-/// answer that would look complete)
 /// Longest an ordinary answer may take to come in whole
 const ANSWER_ALL: Duration = Duration::from_secs(300);
 
+/// An ordinary answer whose body stops coming: broken off (never a short
+/// answer that would look complete)
 fn idle(body: Body) -> Body {
     let data = tokio_stream::StreamExt::timeout(body.into_data_stream(), STREAM_IDLE);
     // And at most ANSWER_ALL in all: an agent that sends a little at a time does not hold it

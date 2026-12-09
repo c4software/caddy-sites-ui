@@ -35,6 +35,11 @@ pub async fn gate(State(app): State<Arc<App>>, mut req: Request, next: Next) -> 
     if !want.is_some_and(|w| bool::from(given.ct_eq(&w))) {
         return (StatusCode::UNAUTHORIZED, [(header::CACHE_CONTROL, "no-store")], Json(json!({ "error": "Jeton d'agent refusé", "detail": "" }))).into_response();
     }
+    // A server only watched: reading only (a preview of a site is reading)
+    let reads = matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD) || req.uri().path() == "/api/render";
+    if app.cfg.agent_read_only && !reads {
+        return (StatusCode::FORBIDDEN, [(header::CACHE_CONTROL, "no-store")], Json(json!({ "error": "Serveur en lecture seule (AGENT_READONLY sur son agent) : rien n'y est modifié", "detail": "" }))).into_response();
+    }
     // The author of a change, as the central names it, for the log
     let who = req.headers().get(USER_HEADER).and_then(|v| v.to_str().ok()).map(decode).filter(|w| !w.is_empty()).unwrap_or_else(|| "central".into());
     req.extensions_mut().insert(User::named(&who));
@@ -52,7 +57,7 @@ pub fn encode(v: &str) -> String {
 /// What the central asks every few seconds: out of `guard`, never waits
 /// for a change being checked by Caddy
 async fn ping(State(app): State<Arc<App>>) -> Json<serde_json::Value> {
-    Json(json!({ "api": API, "version": env!("CARGO_PKG_VERSION"), "server": app.cfg.agent_name }))
+    Json(json!({ "api": API, "version": env!("CARGO_PKG_VERSION"), "server": app.cfg.agent_name, "read_only": app.cfg.agent_read_only }))
 }
 
 pub fn router(app: Arc<App>) -> Router {

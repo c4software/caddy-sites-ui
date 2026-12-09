@@ -59,11 +59,20 @@ fn scope(app: &super::Central, s: &str) -> Result<Scope, ApiError> {
     Ok(scope)
 }
 
+/// With several servers, a token that writes names its own: "all" would open
+/// to it every server added later too
+fn named_if_writes(app: &super::Central, scope: Scope, on: &Option<Vec<String>>) -> Result<(), ApiError> {
+    if scope.write() && on.is_none() && app.servers.len() > 1 {
+        return Err(bad("Un jeton qui modifie nomme ses serveurs : « tous » l'ouvrirait aussi à ceux ajoutés plus tard"));
+    }
+    Ok(())
+}
+
 pub async fn list(State(app): Shared, agent: Option<Extension<FromMcp>>) -> ApiResult {
     not_agent(&agent)?;
     let s = &app.tokens;
     let t = s.state.reading().clone();
-    let tokens: Vec<_> = t.tokens.iter().map(|k| json!({ "id": k.id, "name": k.name, "scope": k.scope, "servers": k.servers, "created": k.created, "used": s.used(&k.id), "kept": k.secret.is_some() })).collect();
+    let tokens: Vec<_> = t.tokens.iter().map(|k| json!({ "id": k.id, "name": k.name, "scope": k.scope, "servers": k.servers, "created": k.created, "used": s.used(&k.id) })).collect();
     let env: Vec<_> = s.env.iter().map(|e| json!({ "var": e.var, "scope": e.scope, "off": t.broken || t.env_off.iter().any(|v| v == e.var), "used": s.used(e.var) })).collect();
     Ok(Json(json!({ "tokens": tokens, "env": env, "broken": t.broken, "mcp_on": s.mcp_on(), "read_only": app.auth.off() })))
 }
@@ -82,6 +91,7 @@ pub async fn create(State(app): Shared, agent: Option<Extension<FromMcp>>, Json(
     let name = clean_name(&b.name).ok_or_else(|| bad("Nom du jeton manquant"))?;
     let scope = scope(&app, &b.scope)?;
     let on = servers(&app, &b.servers)?;
+    named_if_writes(&app, scope, &on)?;
     let (id, token) = app.tokens.create(name.clone(), scope, on.clone()).map_err(not_saved)?;
     eprintln!("tokens: {} ({scope:?}{}) made on the settings page", crate::app::loggable(&name), on_text(&on));
     Ok(Json(json!({ "id": id, "token": token })))
@@ -110,6 +120,12 @@ pub async fn edit(State(app): Shared, agent: Option<Extension<FromMcp>>, Path(id
     let name = b.name.as_deref().map(|n| clean_name(n).ok_or_else(|| bad("Nom du jeton manquant"))).transpose()?;
     let scope = b.scope.as_deref().map(|x| scope(&app, x)).transpose()?;
     let on = b.servers.as_ref().map(|v| servers(&app, v)).transpose()?;
+    if scope.is_some() || on.is_some() {
+        let t = app.tokens.state.reading();
+        if let Some(k) = t.tokens.iter().find(|k| k.id == id) {
+            named_if_writes(&app, scope.unwrap_or(k.scope), on.as_ref().unwrap_or(&k.servers))?;
+        }
+    }
     let what = scope.map(|s| format!(" ({s:?})")).unwrap_or_default() + &on.as_ref().map(|o| if o.is_some() { on_text(o) } else { " on all servers".into() }).unwrap_or_default();
     app.tokens
         .change(|t| {
@@ -168,18 +184,6 @@ pub async fn env(State(app): Shared, agent: Option<Extension<FromMcp>>, Path(var
         .map_err(refused)?;
     eprintln!("tokens: {var} turned {} on the settings page", if b.off { "off" } else { "on" });
     ok()
-}
-
-/// A token made on the page, shown again
-pub async fn secret(State(app): Shared, agent: Option<Extension<FromMcp>>, Path(id): Path<String>) -> ApiResult {
-    not_agent(&agent)?;
-    let t = app.tokens.state.reading();
-    let k = t.tokens.iter().find(|k| k.id == id).ok_or_else(|| refused(Refused::NotFound))?;
-    let Some(token) = k.secret.clone() else {
-        return Err(ApiError(StatusCode::GONE, "Jeton repris de la version 0.7 : seule son empreinte est connue, créez-en un autre pour l’afficher".into(), String::new()));
-    };
-    eprintln!("tokens: {} shown on the settings page", crate::app::loggable(&k.name));
-    Ok(Json(json!({ "token": token })))
 }
 
 /// The MCP server for the page: on or off, and every tool with the right it needs

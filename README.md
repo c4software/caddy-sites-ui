@@ -289,6 +289,14 @@ with the agent's token as a bearer and the user's name for the agents' change lo
 encrypted and private, never the Internet. An agent answers only with its token (`/healthz` aside), the
 central checks each one every 15 s (`/api/ping`, version included) and shows one that does not answer.
 
+A server only watched (traffic, certificates, state, never a change) has `AGENT_READONLY: on` on its agent:
+the agent itself refuses changes, the page offers none there.
+
+Nothing runs in the background: the central checks its agents (every 15 s, every 3 s one that is down) only
+while the page is open, or the page, MCP or `/api/status` was used in the last minute; a request after a quiet
+time checks first. The agents read their access log as it is written, check the sites' targets only while
+someone looks, take out expired blocks, and refresh the geolocation database once a month.
+
 Each agent has its own address and token (the central refuses the same twice) and says its `AGENT_NAME`:
 the central logs a server that answers under another name.
 
@@ -324,6 +332,11 @@ With the compose file of 0.x (`caddy` and `caddy-ui`):
    not read the sites' hosts). Everything about Caddy stays on the agent (`CONF_DIR`, `CADDY_*`, `LOG_*`,
    `GEO_DIR`, `HEALTH_INTERVAL`, `DOCKER_HOST`, `BASE_DOMAIN`, `HOME_*`, `ACME_EMAIL`, `UI_HOST`, `SNIPPET_*`…);
    the agent says in its log which of the page's settings it ignores.
+
+Tokens are no longer shown again (copy them where they are used before the upgrade, or make new ones), and
+with several servers one that writes names its servers.
+
+The central runs as user 10001 rather than root: at its start it gives it its `STATE_DIR` (files included).
 
 Without a login of the page's own (no `AUTH_USER`, no OIDC), MCP tokens now read only: give the central a login
 to keep the `write` and `raw` rights (see *Login*).
@@ -476,17 +489,20 @@ a name and its rights:
 
 With several servers, a token opens all of them (those added later too) or only some, chosen when it is made
 and changed in its line: limited to one, it sees and changes that one only, for MCP (the others are unknown
-to it) and for `/api/status`.
+to it) and for `/api/status`. A token that changes things (`write`, `raw`) names its servers: "all" is for
+those that only read. One made before 1.0 that writes everywhere is shown with a warning, to be limited.
 
 Without a login of the page's own, every token reads only (`write` and `raw` are refused, and those made before
 read only): see *Login*.
 
 Tokens are kept in `tokens.json` of `STATE_DIR` of the central (0600, beside the session key, which gives as much) and compared
-by their SHA-256; the page shows one again on demand, with the `claude mcp add` or `curl` command. The list shows
+by their SHA-256: only the digest is kept, the token itself is shown once, when it is made, with the
+`claude mcp add` or `curl` command (a token lost is replaced by a new one). The list shows
 when each was made and last used (since the start); rights change and a token is revoked from there, at once. `MCP_TOKEN` (with `MCP_WRITE`) and `STATUS_TOKEN` from the environment work as well
 and are listed with them; the page can turn them off. A file that cannot be read refuses every token until the
 page makes a new one. An MCP tool cannot see or change the tokens. The single MCP token of 0.7.0 to 0.7.3
-(`mcp.json`) is taken into the list at the first start (its digest only: it cannot be shown).
+(`mcp.json`) is taken into the list at the first start; those that 0.8 to 0.11 kept to show again keep
+working, their text is taken out of `tokens.json` at the first start of 1.0.
 
 ## MCP server
 
@@ -527,6 +543,7 @@ claude mcp add --transport http caddy https://caddy-ui.example.com/mcp --header 
 | `AUTH` | | central: `off` to run without a login of its own with several servers (see *Login*) |
 | `AGENT_TOKEN` | | agent: the token the central gives (32 printable characters at least, `openssl rand -hex 32`) |
 | `AGENT_NAME` | | agent: a name for its log and its `/api/info` (the page shows the central's names, `SERVERS`) |
+| `AGENT_READONLY` | `off` | agent: `on` for a server only watched: it refuses every change, whatever the central asks |
 | `SERVERS` | | central: the agents, `name=http://host:port,…` (lower case, digits and `-`) |
 | `SERVER_TOKEN_<NAME>` | | central: each agent's `AGENT_TOKEN` |
 | `CONF_DIR` | `/etc/caddy` | Caddyfile directory (read-write) |
@@ -600,7 +617,7 @@ Layout:
 agents, the central and an OpenID Connect provider (Dex).
 
 CI (`.github/workflows/build.yml`) runs Clippy and the tests on each push and pull request. A `vX.Y.Z` tag
-builds the image (`linux/amd64`) and publishes it to `ghcr.io/c4software/caddy-sites-ui` as `X.Y.Z`,
+builds the image (`linux/amd64` and `linux/arm64`) and publishes it to `ghcr.io/c4software/caddy-sites-ui` as `X.Y.Z`,
 `latest` and the date. A daily check rebuilds the last tag when the Caddy base image changes, and a weekly
 build picks up Alpine fixes.
 

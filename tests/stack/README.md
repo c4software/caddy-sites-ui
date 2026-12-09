@@ -25,5 +25,7 @@ Then open <http://localhost:38090> and log in through Dex:
 | 38081 | Caddy of `vps` (`Host: app.vps.localhost`…) |
 | 5556 | Dex (`dex.localhost`: the browser reaches it on 127.0.0.1, the central by a Docker network alias) |
 
+`VPS_READONLY=on docker compose up -d` makes `vps` a server only watched (`AGENT_READONLY`).
+
 Everything the stack writes is in `run/` (configurations, logs, tokens, sessions): `./reset.sh` stops it
 and removes it. Every token, secret and password here is a test value: never reuse them.

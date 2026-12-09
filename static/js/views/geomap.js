@@ -116,7 +116,7 @@ export const geomap = {
       el('div', { class: 'mt-2 flex gap-4' },
         el('button', { class: 'text-emerald-400 hover:underline', onclick: () => this.ui.showIp(s.ip) }, 'Voir ses requêtes →'),
         // Blocking is each server's: not from all servers
-        this.ui.allMode ? null : this.ui.blockedBy(s.ip)
+        this.ui.noWrite ? null : this.ui.blockedBy(s.ip)
           ? el('span', { class: 'text-rose-300' }, 'Bloquée')
           : el('button', { class: 'text-rose-400 hover:underline', onclick: () => this.ui.askBlock(s.ip, s.kind) }, 'Bloquer…')));
   },
