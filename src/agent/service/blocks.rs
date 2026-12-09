@@ -23,10 +23,7 @@ fn base_snippets(r: &Snippets) -> Vec<String> {
 fn ours(app: &App, name: &str, found: &[snippets::SnippetInfo]) -> bool {
     match found.iter().find(|s| s.name == name) {
         None => true,
-        Some(s) => {
-            let body = snippets::bodies(&app.cfg.conf_dir, &app.cfg.caddyfile).remove(name).unwrap_or_default();
-            blocks::ranges_of(&body).is_some() && s.body.starts_with(&format!("({name})"))
-        }
+        Some(s) => blocks::ranges_of(app.bodies().get(name).map_or(&[][..], Vec::as_slice)).is_some() && s.body.starts_with(&format!("({name})")),
     }
 }
 
