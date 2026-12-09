@@ -2,7 +2,7 @@
 //! sites by traffic, and the state of targets, certificates and blocks.
 
 use crate::util::sync::Locked;
-use super::stats::hosts_of;
+use crate::agent::service::traffic::hosts_of;
 use super::Shared;
 use crate::http::error::{internal, ApiResult};
 use crate::sites;
@@ -69,9 +69,9 @@ pub async fn get(State(app): Shared, Query(p): Query<Period>) -> ApiResult {
     }
     let checked = health.len();
 
-    let certs = Some(super::certs::certs_view(&app, &list));
+    let certs = Some(crate::agent::service::certs::certs_view(&app, &list));
     let mut cert_states: HashMap<&str, u64> = HashMap::new();
-    let mut soonest: Option<&super::certs::CertUse> = None;
+    let mut soonest: Option<&crate::agent::service::certs::CertUse> = None;
     for c in certs.iter().flat_map(|v| &v.certs).filter(|c| !c.used.is_empty()) {
         *cert_states.entry(c.state).or_default() += 1;
         if soonest.is_none_or(|s| s.cert.not_after > c.cert.not_after) {
@@ -80,7 +80,7 @@ pub async fn get(State(app): Shared, Query(p): Query<Period>) -> ApiResult {
     }
     let soonest = soonest.map(|c| json!({ "names": c.cert.names, "not_after": c.cert.not_after, "state": c.state }));
 
-    let blocks = super::blocks::state(&app);
+    let blocks = crate::agent::service::blocks::state(&app);
     let figures = |r: &crate::stats::Report| {
         json!({
             "total": r.total, "bytes": r.bytes, "classes": r.classes,

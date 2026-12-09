@@ -1,11 +1,11 @@
 //! Settings page: the access tokens (MCP server and /api/status), made,
 //! changed and revoked here; those of the environment may be turned off.
 
-type Shared = State<std::sync::Arc<super::Central>>;
+type Shared = State<std::sync::Arc<crate::central::Central>>;
 use crate::http::error::{bad, internal, ok, ApiError, ApiResult};
-use crate::mcp::FromMcp;
+use crate::central::mcp::FromMcp;
 use crate::util::sync::ReadWrite;
-use crate::tokens::{clean_name, Refused, Scope};
+use crate::central::tokens::{clean_name, Refused, Scope};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
@@ -34,7 +34,7 @@ fn refused(r: Refused) -> ApiError {
 }
 
 /// Servers of a token: null for all, or names of the central's servers (one at least)
-fn servers(app: &super::Central, v: &serde_json::Value) -> Result<Option<Vec<String>>, ApiError> {
+fn servers(app: &crate::central::Central, v: &serde_json::Value) -> Result<Option<Vec<String>>, ApiError> {
     if v.is_null() {
         return Ok(None);
     }
@@ -52,7 +52,7 @@ fn servers(app: &super::Central, v: &serde_json::Value) -> Result<Option<Vec<Str
     Ok(Some(names))
 }
 
-fn scope(app: &super::Central, s: &str) -> Result<Scope, ApiError> {
+fn scope(app: &crate::central::Central, s: &str) -> Result<Scope, ApiError> {
     let scope = Scope::parse(s).ok_or_else(|| bad("Droits inconnus : status, read, write ou raw"))?;
     if scope.write() && app.auth.off() {
         return Err(bad("Sans connexion propre à cette page (AUTH_USER ou OIDC), un jeton ne fait que lire : un jeton qui modifie pourrait créer un site menant à cette page, et l'ouvrir à tous"));
@@ -62,7 +62,7 @@ fn scope(app: &super::Central, s: &str) -> Result<Scope, ApiError> {
 
 /// With several servers, a token that writes names its own: "all" would open
 /// to it every server added later too
-fn wide(app: &super::Central, scope: Scope, on: &Option<Vec<String>>) -> bool {
+fn wide(app: &crate::central::Central, scope: Scope, on: &Option<Vec<String>>) -> bool {
     scope.write() && on.is_none() && app.servers.len() > 1
 }
 
@@ -189,7 +189,7 @@ pub async fn env(State(app): Shared, agent: Option<Extension<FromMcp>>, Path(var
 /// The MCP server for the page: on or off, and every tool with the right it needs
 pub async fn mcp(State(app): Shared, agent: Option<Extension<FromMcp>>) -> ApiResult {
     not_agent(&agent)?;
-    Ok(Json(json!({ "on": app.tokens.mcp_on(), "tools": crate::mcp::catalog() })))
+    Ok(Json(json!({ "on": app.tokens.mcp_on(), "tools": crate::central::mcp::catalog() })))
 }
 
 #[derive(Deserialize)]

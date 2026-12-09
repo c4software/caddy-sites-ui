@@ -3,15 +3,12 @@
 
 use crate::util::sync::Locked;
 use super::Shared;
-use crate::app::App;
 use crate::http::error::ApiResult;
 use crate::util::time::now;
-use crate::logs;
 use axum::extract::{Query, State};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -51,48 +48,7 @@ pub struct RecentQuery {
 pub async fn recent(State(app): Shared, Query(q): Query<RecentQuery>) -> ApiResult {
     let hosts: Vec<String> =
         q.host.unwrap_or_default().split(',').map(|h| h.trim().to_lowercase()).filter(|h| !h.is_empty()).collect();
-    Ok(Json(json!({ "events": recent_events(&app, &hosts) })))
-}
-
-/// Last requests, all of them or those of some hosts
-pub fn recent_events(app: &App, hosts: &[String]) -> Value {
-    let agg = app.logs.agg.locked();
-    let mut events: Vec<&logs::Event> = agg
-        .recent
-        .iter()
-        .rev()
-        .filter(|e| hosts.is_empty() || hosts.iter().any(|h| crate::util::net::host_name(&e.host) == *h))
-        .take(logs::RECENT_SENT)
-        .collect();
-    events.reverse();
-    json!(events)
-}
-
-/// Per host: last 24 h, last hour, and requests per hour
-pub fn host_stats(app: &App) -> Value {
-    let minute = (now() / 60.0) as i64;
-    let agg = app.logs.agg.locked();
-    let stats: HashMap<&String, Value> = agg
-        .hosts
-        .iter()
-        .map(|(host, minutes)| {
-            let (mut day, mut hour) = (logs::Bucket::default(), 0);
-            let mut spark = vec![0u64; 24];
-            // The last 24 hours only: older minutes wait for the next prune
-            for (m, b) in minutes.range(minute - 1439..) {
-                day.total += b.total;
-                day.blocked += b.blocked;
-                day.errors += b.errors;
-                if *m > minute - 60 {
-                    hour += b.total;
-                }
-                let h = ((minute - m) / 60).clamp(0, 23) as usize;
-                spark[23 - h] += b.total;
-            }
-            (host, json!({ "day": day, "hour": hour, "spark": spark }))
-        })
-        .collect();
-    json!(stats)
+    Ok(Json(json!({ "events": crate::agent::service::traffic::recent_events(&app, &hosts) })))
 }
 
 #[derive(Deserialize)]

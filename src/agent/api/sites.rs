@@ -1,7 +1,7 @@
 //! Site files: list, create, edit, enable/disable, delete, preview.
 
 use super::Shared;
-use crate::app::App;
+use crate::agent::app::App;
 use crate::http::error::{bad, internal, ok, ApiError, ApiResult};
 use crate::caddy::Op;
 use crate::sites;

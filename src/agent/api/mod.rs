@@ -9,10 +9,10 @@ mod settings;
 mod sites;
 mod stats;
 mod status;
-pub mod stream;
+mod stream;
 mod traffic;
 
-use crate::app::App;
+use crate::agent::app::App;
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
@@ -124,9 +124,7 @@ mod tests {
 
     fn app_state(tag: &str) -> (std::path::PathBuf, Router, Arc<App>) {
         let (dir, cfg) = crate::caddy::tests::fake(tag);
-        let geo = Arc::new(crate::geo::Geo::new(None));
-        let logs = Arc::new(crate::logs::Logs::new(cfg.clone(), geo.clone()));
-        let app = Arc::new(App::new(cfg, logs, geo));
+        let app = Arc::new(App::open(cfg));
         (dir, router(app.clone()).with_state(app.clone()), app)
     }
 

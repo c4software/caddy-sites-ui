@@ -49,7 +49,10 @@ struct ConfCache {
 }
 
 impl App {
-    pub fn new(cfg: Arc<Config>, logs: Arc<Logs>, geo: Arc<Geo>) -> App {
+    /// The agent's state, with its log follower and geolocation (started apart)
+    pub fn open(cfg: Arc<Config>) -> App {
+        let geo = Arc::new(Geo::new(cfg.geo_dir.clone()));
+        let logs = Arc::new(Logs::new(cfg.clone(), geo.clone()));
         App {
             settings: RwLock::new(settings::load(&cfg.conf_dir, &cfg.snippets)),
             caddy: Caddy::new(cfg.clone()),

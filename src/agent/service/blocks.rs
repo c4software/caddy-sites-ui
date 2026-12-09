@@ -1,16 +1,14 @@
-//! Blocked addresses: list, block, unblock, and the one-time setup that
-//! makes the block snippet apply to every site (see `crate::blocks`).
+//! Blocked addresses: their state, written in the block snippet, the
+//! one-time setup that makes it apply to every site, and their expiry
+//! (see `crate::blocks`)
 
-use super::Shared;
-use crate::app::{read_conf, App};
-use crate::http::error::{bad, ok, ApiError, ApiResult};
-use crate::util::time::now_secs;
+use crate::agent::app::{read_conf, App};
 use crate::blocks::{self, Block};
 use crate::caddy::Op;
+use crate::http::error::{bad, ApiError};
 use crate::settings;
-use axum::extract::State;
-use axum::Json;
-use serde::{Deserialize, Serialize};
+use crate::util::time::now_secs;
+use serde::Serialize;
 use serde_json::json;
 
 /// Base snippets of the form, each once
@@ -94,64 +92,14 @@ pub async fn write(app: &App, entries: Vec<Block>) -> Result<(), ApiError> {
     Ok(())
 }
 
-pub async fn list(State(app): Shared) -> ApiResult {
-    Ok(Json(json!(state(&app))))
-}
-
-#[derive(Deserialize)]
-pub struct BlockBody {
-    ip: String,
-    /// Hours; none or 0 for a permanent block
-    hours: Option<u64>,
-    #[serde(default)]
-    reason: String,
-}
-
-pub async fn add(State(app): Shared, Json(b): Json<BlockBody>) -> ApiResult {
-    let ip = blocks::normalize(&b.ip).map_err(bad)?;
-    let reason: String = b.reason.trim().chars().take(200).collect();
-    let t = now_secs() as i64;
-    let until = match b.hours {
-        None | Some(0) => None,
-        Some(h) if h <= blocks::MAX_HOURS => Some(t + h as i64 * 3600),
-        Some(_) => return Err(bad("Durée trop longue : choisissez « sans limite »")),
-    };
-    let mut entries = app.saved().blocks;
-    match entries.iter_mut().find(|e| e.ip == ip) {
-        Some(e) => (e.until, e.reason) = (until, if reason.is_empty() { e.reason.clone() } else { reason }),
-        None => entries.push(Block { ip, reason, added: t, until }),
-    }
-    if entries.len() > blocks::MAX_ENTRIES {
-        return Err(bad(format!("Trop d'adresses bloquées (au plus {}) : CrowdSec convient mieux à ce volume", blocks::MAX_ENTRIES)));
-    }
-    write(&app, entries).await?;
-    ok()
-}
-
-#[derive(Deserialize)]
-pub struct IpBody {
-    ip: String,
-}
-
-pub async fn remove(State(app): Shared, Json(b): Json<IpBody>) -> ApiResult {
-    let mut entries = app.saved().blocks;
-    let before = entries.len();
-    let ip = blocks::normalize(&b.ip).unwrap_or_else(|_| b.ip.trim().to_string());
-    entries.retain(|e| e.ip != ip);
-    if entries.len() == before {
-        return Err(bad(format!("Adresse non bloquée : {}", b.ip)));
-    }
-    write(&app, entries).await?;
-    ok()
-}
-
 fn foreign(name: &str) -> ApiError {
     bad(format!("Le snippet {name} n'a pas été écrit par cette page : renommez-le ou retirez-le"))
 }
 
+
 /// Makes blocking apply everywhere, in one change checked by Caddy:
 /// the snippet, `import` in the base snippets, `order abort first`
-pub async fn setup(State(app): Shared) -> ApiResult {
+pub async fn setup(app: &App) -> Result<(), ApiError> {
     let saved = app.saved();
     let name = saved.block_snippet.clone();
     let bases = base_snippets(&saved.roles);
@@ -159,7 +107,7 @@ pub async fn setup(State(app): Shared) -> ApiResult {
         return Err(bad("Aucun snippet de base choisi dans les réglages : le blocage n'aurait pas d'effet"));
     }
     let found = settings::discover(&app.cfg.conf_dir, &app.cfg.caddyfile);
-    if !ours(&app, &name, &found) {
+    if !ours(app, &name, &found) {
         return Err(foreign(&name));
     }
     // Every file changed, each read once, the Caddyfile included
@@ -193,8 +141,8 @@ pub async fn setup(State(app): Shared) -> ApiResult {
     let i = text_of(app.cfg.caddyfile.clone(), &mut files)?;
     files[i].1 = blocks::with_abort_first(&files[i].1).map_err(bad)?;
     app.caddy.apply(files.into_iter().map(|(p, t)| Op::Write(p, t)).collect()).await?;
-    app.push("blocks", &json!(state(&app)));
-    ok()
+    app.push("blocks", &json!(state(app)));
+    Ok(())
 }
 
 /// Takes out the blocks that expired; called every minute

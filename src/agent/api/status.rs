@@ -4,7 +4,7 @@
 //! nothing, the monitoring tool polls this and decides when to warn.
 
 use crate::util::sync::Locked;
-use super::stats::hosts_of;
+use crate::agent::service::traffic::hosts_of;
 use super::Shared;
 use crate::http::error::{internal, ApiResult};
 use crate::util::time::now_secs;
@@ -21,7 +21,7 @@ pub async fn get(State(app): Shared) -> ApiResult {
     // now when nobody asked for a while (the checks had stopped)
     app.health.asked();
     if let Some(every) = app.cfg.health_interval {
-        if app.health.refresh(every.saturating_mul(2), || crate::app::upstreams_of(&list)).await {
+        if app.health.refresh(every.saturating_mul(2), || crate::agent::app::upstreams_of(&list)).await {
             app.push("health", &json!(app.health.snapshot()));
         }
     }
@@ -69,7 +69,7 @@ pub async fn get(State(app): Shared) -> ApiResult {
     errors.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
     // Certificates in use that expire soon or have expired
-    let certs_all = super::certs::certs_view(&app, &list);
+    let certs_all = crate::agent::service::certs::certs_view(&app, &list);
     let certs: Vec<Value> = certs_all
         .certs
         .iter()

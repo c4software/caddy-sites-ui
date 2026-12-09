@@ -1,13 +1,8 @@
-//! Certificates of the sites: which one serves each host, until when.
+//! Certificates of the sites: which one serves each host, until when
 
-use super::Shared;
-use crate::app::App;
-use crate::http::error::{internal, ApiResult};
+use crate::agent::app::App;
 use crate::certs;
-use axum::extract::State;
-use axum::Json;
 use serde::Serialize;
-use serde_json::json;
 
 /// A host of an enabled site
 #[derive(Serialize)]
@@ -55,9 +50,4 @@ pub fn certs_view(app: &App, list: &[crate::sites::SiteInfo]) -> CertsView {
     }
     let certs = all.into_iter().zip(serves).map(|(cert, used)| CertUse { state: certs::state(&cert, now), cert, used }).collect();
     CertsView { readable, dir: app.cfg.caddy_data_dir.clone(), certs, missing }
-}
-
-pub async fn list(State(app): Shared) -> ApiResult {
-    let list = app.site_list().map_err(|e| internal("Lecture des sites impossible", e))?;
-    Ok(Json(json!(certs_view(&app, &list))))
 }

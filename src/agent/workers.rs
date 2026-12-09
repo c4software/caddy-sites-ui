@@ -1,0 +1,71 @@
+//! Background work of the agent: statistics and site list for the open
+//! pages, expiry of blocks, checks of the sites' targets
+
+use super::app::App;
+use super::service;
+use serde_json::json;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Every minute: statistics while a page is open, and the site list when
+/// the files were changed by hand
+pub fn spawn_ticker(app: Arc<App>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        tick.tick().await;
+        loop {
+            tick.tick().await;
+            if app.ui.receiver_count() == 0 {
+                continue;
+            }
+            // A change is being applied: files may be about to be put back,
+            // and the change sends the site list itself when done
+            let Ok(_idle) = app.edit.try_lock() else { continue };
+            app.push("stats", &json!({ "stats": service::traffic::host_stats(&app), "info": service::info(&app) }));
+            app.notify_sites();
+        }
+    });
+}
+
+/// Every minute: takes out the blocks that expired
+pub fn spawn_blocks(app: Arc<App>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // Not at startup: Caddy may start after this container
+        tick.tick().await;
+        loop {
+            tick.tick().await;
+            service::blocks::expire(&app).await;
+        }
+    });
+}
+
+/// Every HEALTH_INTERVAL seconds (30): checks the targets of the enabled
+/// sites, and sends their state to the pages when one changed. Off with 0.
+/// Only while a page is open or a monitoring tool reads /api/status, and
+/// after a change of the sites.
+pub fn spawn_health(app: Arc<App>) {
+    let Some(every) = app.cfg.health_interval else {
+        eprintln!("health: off (HEALTH_INTERVAL=0)");
+        return;
+    };
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(every));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                _ = tick.tick() => {
+                    if !app.health.wanted(app.ui.receiver_count()) {
+                        continue;
+                    }
+                }
+                _ = app.health.now.notified() => tick.reset(),
+            }
+            if app.health.run(app.upstreams()).await {
+                app.push("health", &json!(app.health.snapshot()));
+            }
+        }
+    });
+}

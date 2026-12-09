@@ -17,18 +17,10 @@ pub struct Period {
     hours: Option<i64>,
 }
 
-/// Hosts of a site, as requests name them, each once
-pub(super) fn hosts_of(site: &crate::sites::SiteInfo) -> Vec<String> {
-    let mut hosts: Vec<String> = site.hosts.iter().map(|h| crate::util::net::address_host(h)).collect();
-    hosts.sort();
-    hosts.dedup();
-    hosts
-}
-
 pub async fn site(State(app): Shared, Path(name): Path<String>, Query(p): Query<Period>) -> ApiResult {
     let list = app.site_list().map_err(|e| internal("Dossier des sites illisible", e))?;
     let site = list.into_iter().find(|s| s.name == name).ok_or_else(|| bad(format!("Site inconnu : {name}")))?;
-    let hosts = hosts_of(&site);
+    let hosts = crate::agent::service::traffic::hosts_of(&site);
     let max = app.cfg.backlog_days.max(1) as i64 * 24;
     let hours = p.hours.unwrap_or(24).clamp(1, max);
     let now = crate::util::time::now_secs() as i64;

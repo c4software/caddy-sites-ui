@@ -1,7 +1,7 @@
 //! Settings page: snippet roles, access restrictions, snippets as text.
 
 use super::Shared;
-use crate::app::{read_conf, App};
+use crate::agent::app::{read_conf, App};
 use crate::http::error::{bad, ok, ApiResult};
 use crate::caddy::Op;
 use crate::config::AccessProfile;
