@@ -3,7 +3,7 @@
 
 import { api, apiAll } from '../lib/api.js';
 import { mergeIps } from '../lib/merge.js';
-import { CLASSES, KIND, ago, blocked, el, flag, now, num, statusClass } from '../lib/format.js';
+import { CLASSES, KIND, ago, blocked, el, flag, now, num, regionName, statusClass } from '../lib/format.js';
 import { isLight } from '../lib/theme.js';
 
 export const SINCE = [['1 h', 3600], ['1 j', 86400], ['3 j', 259200], ['7 j', 604800], ['Tout', 0]];
@@ -117,7 +117,7 @@ export const geomap = {
       ...(s.hosts || []).map(([h, n]) => el('div', { class: 'flex justify-between gap-4' }, el('span', {}, this.ui.shortHost(h)), el('span', { class: 'text-neutral-500' }, num(n)))));
     return el('div', { class: 'min-w-56' },
       el('div', { class: 'text-sm font-semibold' }, `${flag(s.cc)} ${s.ip}`),
-      el('div', { class: 'text-neutral-400' }, [s.city, s.country].filter(Boolean).join(', ') || KIND[s.kind]?.label || ''),
+      el('div', { class: 'text-neutral-400' }, [s.city, regionName(s.cc) || s.country].filter(Boolean).join(', ') || KIND[s.kind]?.label || ''),
       el('div', { class: 'mt-1.5' }, `${num(s.count)} requêtes · vu ${ago(s.last)}`),
       statuses,
       hosts,

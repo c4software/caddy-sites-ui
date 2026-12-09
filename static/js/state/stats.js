@@ -200,7 +200,7 @@ export const stats = () => ({
     };
   },
 
-  countryName(c) { return countryName(c.cc, c.name); },
+  countryName(c) { return countryName(c.cc); },
   /** Width of a row's bar in a top list */
   share(n, list) { return `${(n / Math.max(1, ...list.map((x) => x.count))) * 100}%`; },
 });

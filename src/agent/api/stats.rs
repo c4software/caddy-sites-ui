@@ -9,7 +9,6 @@ use axum::extract::{Path, Query, State};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
-use std::collections::HashMap;
 
 #[derive(Deserialize)]
 pub struct Period {
@@ -25,7 +24,7 @@ pub async fn site(State(app): Shared, Path(name): Path<String>, Query(p): Query<
     let hours = p.hours.unwrap_or(24).clamp(1, max);
     let now = crate::util::time::now_secs() as i64;
     // Statistics read under the lock, the answer built after
-    let (r, ips, names) = {
+    let (r, ips) = {
         let agg = app.logs.agg.locked();
         let r = agg.detail.report(&hosts, now - (hours - 1) * 3600, now);
         // Clients with what is known of them
@@ -37,20 +36,9 @@ pub async fn site(State(app): Shared, Path(name): Path<String>, Query(p): Query<
                 json!({ "ip": ip, "count": n, "kind": s.map(|s| s.kind), "cc": s.map(|s| &s.cc), "city": s.map(|s| &s.city), "country": s.map(|s| &s.country) })
             })
             .collect();
-        // Names of the listed countries, from the addresses seen: stops once all are found
-        let mut names: HashMap<String, String> = HashMap::new();
-        let wanted = r.countries.iter().filter(|(cc, _)| cc.len() == 2).count();
-        for s in agg.ips.values() {
-            if names.len() >= wanted {
-                break;
-            }
-            if !s.cc.is_empty() && !names.contains_key(&s.cc) && r.countries.iter().any(|(cc, _)| *cc == s.cc) {
-                names.insert(s.cc.clone(), s.country.clone());
-            }
-        }
-        (r, ips, names)
+        (r, ips)
     };
-    let countries: Vec<_> = r.countries.iter().map(|(cc, n)| json!({ "cc": cc, "name": names.get(cc.as_str()), "count": n })).collect();
+    let countries: Vec<_> = r.countries.iter().map(|(cc, n)| json!({ "cc": cc, "count": n })).collect();
     let paths: Vec<_> = r.paths.iter().map(|(p, n)| json!({ "path": p, "count": n })).collect();
     Ok(Json(json!({
         "site": site.name,

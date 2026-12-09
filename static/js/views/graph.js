@@ -2,7 +2,7 @@
 // requests as moving dots. Mounted when the view is shown; the animation and
 // the listeners stop when it is left.
 
-import { CLASSES, KIND, ago, blocked, flag, now, num, statusClass } from '../lib/format.js';
+import { CLASSES, KIND, ago, blocked, flag, now, num, regionName, statusClass } from '../lib/format.js';
 import { live } from '../lib/live.js';
 import { isLight } from '../lib/theme.js';
 
@@ -111,8 +111,8 @@ export const graph = {
         ? { id: `c:${ev.ip}`, label: ev.ip, full: `${ev.ip} · ${kind.label}` }
         : { id: `k:${ev.kind}`, label: kind.label, full: kind.label };
     }
-    if (group === 'cc') return { id: `cc:${ev.cc || '?'}`, label: `${flag(ev.cc)} ${ev.cc || '?'}`, full: ev.country || 'Pays inconnu' };
-    return { id: `c:${ev.ip}`, label: `${flag(ev.cc)} ${ev.ip}`, full: ev.ip, sub: [ev.city, ev.country].filter(Boolean).join(', ') };
+    if (group === 'cc') return { id: `cc:${ev.cc || '?'}`, label: `${flag(ev.cc)} ${ev.cc || '?'}`, full: regionName(ev.cc) || ev.country || 'Pays inconnu' };
+    return { id: `c:${ev.ip}`, label: `${flag(ev.cc)} ${ev.ip}`, full: ev.ip, sub: [ev.city, regionName(ev.cc) || ev.country].filter(Boolean).join(', ') };
   },
 
   node(id, props, ts, near) {

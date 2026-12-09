@@ -44,13 +44,31 @@ export function decode(s) {
   }
 }
 
+const REGIONS = (() => {
+  try {
+    return new Intl.DisplayNames(['fr'], { type: 'region' });
+  } catch {
+    return null;
+  }
+})();
+
+/** Name of a country from its ISO code, in French by the browser (the code when it has none) */
+export function regionName(cc) {
+  if (!cc || !/^[A-Za-z]{2}$/.test(cc)) return '';
+  try {
+    return REGIONS?.of(cc.toUpperCase()) || cc;
+  } catch {
+    return cc;
+  }
+}
+
 /** Name of a country of the statistics: code, or a kind of network */
-export function countryName(cc, name) {
+export function countryName(cc) {
   if (cc === 'local') return 'Réseau local';
   if (cc === 'tailscale') return 'Tailscale';
   if (!cc) return 'Autres';
   if (cc === '?') return 'Pays inconnu';
-  return `${flag(cc)} ${name || cc}`;
+  return `${flag(cc)} ${regionName(cc) || cc}`;
 }
 export const num = (n) => Number(n || 0).toLocaleString('fr-FR');
 
@@ -111,8 +129,9 @@ export const KIND = {
 /** Where a request comes from, for a line of text */
 export function where(ev, short) {
   if (ev.kind !== 'public') return KIND[ev.kind]?.label || '';
-  if (short) return `${flag(ev.cc)} ${ev.city || ev.country || ev.cc || ''}`;
-  return `${flag(ev.cc)} ${ev.city ? ev.city + ', ' : ''}${ev.country || ev.cc || '?'}`;
+  const country = regionName(ev.cc) || ev.country;
+  if (short) return `${flag(ev.cc)} ${ev.city || country || ''}`;
+  return `${flag(ev.cc)} ${ev.city ? ev.city + ', ' : ''}${country || '?'}`;
 }
 
 export const dateTime = (ts) => new Date(ts * 1000).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
