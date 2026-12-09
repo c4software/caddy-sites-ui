@@ -25,7 +25,7 @@
           <button @click="locate(ev)" class="w-full text-left px-4 py-2 border-b border-neutral-900 hover:bg-neutral-900/70" :class="ev._fresh && 'row-new'" :title="ev.ua">
             <div class="flex items-center gap-2 text-[13px]">
               <span class="px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold" :style="{ color: cls(ev).color, background: cls(ev).color + '1f' }" x-text="ev.status || '✕'"></span>
-              <span class="truncate"><span class="text-neutral-500 font-mono" x-text="ev.method"></span> <span class="text-neutral-100" x-text="shortHost(ev.host)"></span><span class="text-neutral-400 font-mono" x-text="ev.path"></span></span>
+              <span class="truncate"><span class="text-neutral-500 font-mono" x-text="ev.method"></span> <span x-show="serverTag(ev)" class="srv-tag" x-text="serverTag(ev)"></span> <span class="text-neutral-100" x-text="shortHost(ev.host)"></span><span class="text-neutral-400 font-mono" x-text="ev.path"></span></span>
               <span class="ml-auto text-[11px] text-neutral-500 font-mono" x-text="clock(ev.ts)"></span>
             </div>
             <div class="mt-0.5 text-[11px] text-neutral-500 truncate" x-text="ev.ip + ' · ' + where(ev) + ' · ' + ev.ms + ' ms'"></div>

@@ -8,15 +8,28 @@ export function toLogin() {
 
 /** Server the page works on: its agent's API is /api/s/<server>/… at the central */
 let server = '';
+/** « All servers »: reads go to each one (apiAll), nothing is changed */
+export const ALL = '*';
 /** The central's own data: never a server's */
 const CENTRAL = ['/api/servers', '/api/tokens', '/api/mcp'];
+const central = (url) => !url.startsWith('/api/') || CENTRAL.some((p) => url === p || url.startsWith(p + '/') || url.startsWith(p + '?'));
 
 export function setServer(name) { server = name; }
 
-/** /api/x of the current server, as the central serves it */
+/** /api/x of the current server, as the central serves it (all servers:
+ *  their merged live stream, and the status of all) */
 export function apiUrl(url) {
-  if (!server || !url.startsWith('/api/') || CENTRAL.some((p) => url === p || url.startsWith(p + '/') || url.startsWith(p + '?'))) return url;
+  if (!server || central(url)) return url;
+  if (server === ALL) return url === '/api/events' ? '/api/all/events' : url;
   return '/api/s/' + encodeURIComponent(server) + url.slice(4);
+}
+
+/** The same read from each server, at once: [{ server, ok, data | error }],
+ *  in the order given; a server that does not answer in 20 s is given up */
+export async function apiAll(url, names) {
+  const one = (name) => request('GET', '/api/s/' + encodeURIComponent(name) + url.slice(4), undefined, AbortSignal.timeout(20000));
+  const all = await Promise.allSettled(names.map(one));
+  return all.map((r, i) => (r.status === 'fulfilled' ? { server: names[i], ok: true, data: r.value } : { server: names[i], ok: false, error: (r.reason && r.reason.message) || String(r.reason) }));
 }
 
 export class ApiError extends Error {
@@ -27,7 +40,15 @@ export class ApiError extends Error {
 }
 
 export async function api(method, url, body, signal) {
-  const r = await fetch(apiUrl(url), {
+  // All servers: a change, or a read meant for one server, must say which
+  if (server === ALL && !central(url) && url !== '/api/status' && url !== '/api/events') {
+    throw new ApiError('Choisissez d’abord un serveur', url);
+  }
+  return request(method, apiUrl(url), body, signal);
+}
+
+async function request(method, url, body, signal) {
+  const r = await fetch(url, {
     method,
     signal,
     redirect: 'manual',

@@ -45,6 +45,8 @@ export const feed = () => ({
   /** Periods of the feed, in hours: 0 is the live feed, -1 dates typed */
   get feedPeriods() {
     const days = this.info?.backlog_days || 7;
+    // All servers: the live feed only (each one's logs are searched on its own)
+    if (this.allMode) return [[0, 'Direct']];
     return [[0, 'Direct'], [1, '1 h'], [6, '6 h'], [24, '24 h'], [24 * days, `${days} j`], [-1, 'Dates…']];
   },
 
@@ -120,6 +122,7 @@ export const feed = () => ({
   /** Route handler of /flux/:site? and /direct/:site? (also when only the site changes) */
   feedRoute(ctx) {
     const name = decode(ctx.params.site || '');
+    if (name && this.leaveAll(name, location.pathname)) return;
     if (name !== (this.feed.site?.name || '')) {
       this.feed.site = name ? { name, hosts: this.siteHosts(name) } : null;
       this.feed.siteEvents = null;
@@ -135,7 +138,7 @@ export const feed = () => ({
       ++searchSeq;
     }
     if (this.feed.period) this.feedSearch();
-    else if (this.feed.site?.hosts.length) this.loadSiteEvents();
+    else if (this.feed.site?.hosts.length && !this.allMode) this.loadSiteEvents();
     else this.feedRefresh();
   },
 

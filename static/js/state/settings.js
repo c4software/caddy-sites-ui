@@ -53,16 +53,20 @@ export const settings = () => ({
     if (this.$refs.setBody) this.$refs.setBody.scrollTop = 0;
     this.$nextTick(() => this.centerTab(this.$refs.setTabs));
   },
+  /** Tabs shown: all servers, only the page's own (a server's settings need it chosen) */
+  setTabs() { return this.allMode ? SETTINGS_TABS.filter((x) => !this.serverTabId(x[0])) : SETTINGS_TABS; },
+  serverTabId(id) { return id !== 'mcp' && id !== 'jetons'; },
   /** A tab of the server shown (not the page's own tokens and MCP) */
   serverTab() { return this.setTab !== 'mcp' && this.setTab !== 'jetons'; },
   /** Arrows, Home and End move between the tabs */
   tabKey(e) {
-    const n = SETTINGS_TABS.length;
-    const i = SETTINGS_TABS.findIndex((x) => x[0] === this.setTab);
+    const tabs = this.setTabs();
+    const n = tabs.length;
+    const i = tabs.findIndex((x) => x[0] === this.setTab);
     const next = { ArrowRight: (i + 1) % n, ArrowLeft: (i - 1 + n) % n, Home: 0, End: n - 1 }[e.key];
     if (next === undefined) return;
     e.preventDefault();
-    this.openSetTab(SETTINGS_TABS[next][0]);
+    this.openSetTab(tabs[next][0]);
     this.$nextTick(() => this.$refs.setTabs?.querySelector('[aria-selected="true"]')?.focus());
   },
   /** On a phone the tabs scroll in their track: the open one is brought into view */
@@ -111,11 +115,15 @@ export const settings = () => ({
     } catch {
       return; // server unreachable: already shown
     }
-    this.loadSettings().catch((e) => this.toast('Réglages illisibles', e));
+    if (this.allMode) {
+      if (this.serverTabId(this.setTab)) this.setTab = 'jetons';
+    } else {
+      this.loadSettings().catch((e) => this.toast('Réglages illisibles', e));
+      this.loadHistoryFiles();
+    }
     this.shownTok = null;
     this.loadTokens().catch((e) => this.toast('Jetons illisibles', e));
     this.loadMcp().catch((e) => this.toast('Serveur MCP illisible', e));
-    this.loadHistoryFiles();
   },
 
   roleLine(r, name) { return r.key === 'public' ? `import ${name} <zone> <requêtes/min>` : `import ${name}`; },

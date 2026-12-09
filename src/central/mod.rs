@@ -5,11 +5,11 @@
 //! The agents are listed in SERVERS, each with its token; they are asked
 //! every few seconds whether they answer, and in which version.
 
+mod mux;
 mod proxy;
 mod tokens;
 
 use crate::config::{Config, ServerCfg};
-use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, put};
 use axum::{Json, Router};
@@ -132,12 +132,38 @@ async fn servers(axum::extract::State(c): axum::extract::State<Arc<Central>>) ->
 }
 
 /// /api/status with a single server: its own (monitoring set up before the
-/// central keeps working); with several, which one must be said
+/// central keeps working); with several, each one's and the totals, not ok
+/// when one does not answer
 async fn status(axum::extract::State(c): axum::extract::State<Arc<Central>>, req: axum::extract::Request) -> Response {
-    match c.servers.as_slice() {
-        [one] => proxy::relay(&c, one.clone(), "/status", req).await,
-        _ => (StatusCode::BAD_REQUEST, Json(json!({ "error": "Plusieurs serveurs : lisez /api/s/<serveur>/status", "detail": "" }))).into_response(),
+    if let [one] = c.servers.as_slice() {
+        return proxy::relay(&c, one.clone(), "/status", req).await;
     }
+    let all = c.servers.iter().map(|s| proxy::get_json(&c, s, "/api/status", Duration::from_secs(20)));
+    let answers = futures_util::future::join_all(all).await;
+    let mut servers = serde_json::Map::new();
+    let mut ok = true;
+    let mut sums = [0u64; 4];
+    const SUMMED: [&str; 4] = ["targets_down", "errors_5min", "refused_5min", "certs_expiring"];
+    for (s, a) in c.servers.iter().zip(answers) {
+        match a {
+            Ok(v) => {
+                ok &= v["ok"].as_bool().unwrap_or(false);
+                for (sum, key) in sums.iter_mut().zip(SUMMED) {
+                    *sum += v[key].as_u64().unwrap_or(0);
+                }
+                servers.insert(s.cfg.name.clone(), v);
+            }
+            Err(e) => {
+                ok = false;
+                servers.insert(s.cfg.name.clone(), json!({ "ok": false, "error": format!("{} injoignable : {e}", s.cfg.name) }));
+            }
+        }
+    }
+    let mut out = json!({ "ok": ok, "servers": servers, "ts": crate::tokens::now() });
+    for (sum, key) in sums.iter().zip(SUMMED) {
+        out[key] = json!(sum);
+    }
+    Json(out).into_response()
 }
 
 /// The API of the central: its own data, and the agents' behind /api/s/<server>/
@@ -151,6 +177,7 @@ pub fn api_router(c: Arc<Central>) -> Router<Arc<Central>> {
         .route("/api/tokens/{id}", put(tokens::edit).delete(tokens::revoke))
         .route("/api/tokens/{id}/secret", get(tokens::secret))
         .route("/api/tokens/env/{var}", put(tokens::env))
+        .route("/api/all/events", get(mux::events))
         .route("/api/s/{server}/{*rest}", any(proxy::handle))
         .layer(axum::middleware::from_fn_with_state(c, guard))
         // Configuration and logs are not kept by a cache (the browser's, a proxy's)
@@ -176,6 +203,7 @@ async fn guard(axum::extract::State(_c): axum::extract::State<Arc<Central>>, req
 mod tests {
     use super::*;
     use axum::body::Body;
+    use axum::http::StatusCode;
     use axum::http::Request as HttpRequest;
     use tower::ServiceExt;
 
@@ -205,6 +233,24 @@ mod tests {
         c.check(&c.servers[0]).await;
         let r = api_router(c.clone()).route("/mcp", axum::routing::any(crate::mcp::handle)).with_state(c.clone());
         (dir, r, c, stop)
+    }
+
+    #[tokio::test]
+    async fn merged_stream() {
+        let (dir, r, _c, stop) = central_state("mux").await;
+        let res = r.clone().oneshot(HttpRequest::builder().uri("/api/all/events").body(Body::empty()).unwrap()).await.unwrap();
+        assert!(res.headers()["content-type"].to_str().unwrap().starts_with("text/event-stream"));
+        let mut body = res.into_body().into_data_stream();
+        let mut seen = String::new();
+        while !seen.contains("event: hello") {
+            let b = tokio::time::timeout(Duration::from_secs(5), futures_util::StreamExt::next(&mut body)).await.unwrap().unwrap().unwrap();
+            seen.push_str(&String::from_utf8_lossy(&b));
+        }
+        assert!(seen.contains("event: server") && seen.contains(r#""online":true"#));
+        assert!(seen.contains(r#"data: {"server":"local","d":{"#));
+        drop(body);
+        let _ = stop.send(());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     async fn send(r: &Router, method: &str, path: &str, headers: &[(&str, &str)]) -> StatusCode {
@@ -499,8 +545,11 @@ mod tests {
         assert_eq!(go("GET", "/api/s/a/sites", true).await.unwrap().status(), StatusCode::UNAUTHORIZED);
         assert_eq!(go("GET", "/api/s/zz/status", true).await.unwrap().status(), StatusCode::UNAUTHORIZED);
         assert_eq!(go("GET", "/api/s/a/status/x", true).await.unwrap().status(), StatusCode::UNAUTHORIZED);
-        // Several servers: which one must be said
-        assert_eq!(go("GET", "/api/status", true).await.unwrap().status(), StatusCode::BAD_REQUEST);
+        // Several servers: each one's, and the totals
+        let res = go("GET", "/api/status", true).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let v = body_of(res).await;
+        assert!(v["servers"]["a"].is_object() && v["servers"]["b"].is_object() && v["targets_down"].is_u64());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

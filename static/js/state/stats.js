@@ -42,6 +42,7 @@ export const stats = () => ({
 
   statsRoute(ctx) {
     const name = decode(ctx.params.site || '');
+    if (this.leaveAll(name, '/site/' + encodeURIComponent(name))) return;
     if (name !== this.stName) this.siteRaw = false;
     this.stName = name;
     this.st = null;
@@ -72,6 +73,7 @@ export const stats = () => ({
     this.siteLog = [];
     try {
       await this.ready;
+      if (this.allMode) return;
     } catch {
       return;
     }
@@ -97,6 +99,8 @@ export const stats = () => ({
   siteCertsError: '',
   async loadSiteCerts() {
     try {
+      await this.ready;
+      if (this.allMode) return;
       this.certs = await api('GET', '/api/certs');
       this.siteCertsError = '';
     } catch (e) {
@@ -123,6 +127,7 @@ export const stats = () => ({
     } catch {
       return;
     }
+    if (this.allMode) return; // leaving for the site's server
     const name = this.stName;
     const seq = ++statsSeq;
     try {
@@ -139,13 +144,13 @@ export const stats = () => ({
     this.loadStats();
   },
 
-  openStats(s) { navigate(`/site/${encodeURIComponent(s.name)}`); },
+  openStats(s) { this.openOn(s, `/site/${encodeURIComponent(s.name)}`); },
   get stSite() { return this.sites.find((s) => s.name === this.stName); },
   /** Certificates serving this site */
   get siteCerts() { return (this.certs?.certs || []).filter((c) => c.used.some((u) => u.site === this.stName)); },
   /** Actions of the site page, and of a row's menu (opening is the row itself) */
   pageActions() { return this.siteActions.filter((a) => this.stSite && (!a.when || a.when(this.stSite))); },
-  menuActions() { return this.siteActions.filter((a) => a.id !== 'open'); },
+  menuActions() { return this.allMode ? [] : this.siteActions.filter((a) => a.id !== 'open'); },
   /** Everything that can be done with a site, in the order of its toolbar */
 
   get siteActions() {

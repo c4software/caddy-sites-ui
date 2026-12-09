@@ -1,6 +1,7 @@
 // Certificates view: expiry of each certificate and the sites it serves.
 
-import { api } from '../lib/api.js';
+import { api, apiAll } from '../lib/api.js';
+import { mergeCerts } from '../lib/merge.js';
 
 /** State computed by the server: label and colour */
 const STATES = {
@@ -31,7 +32,8 @@ export const certs = () => ({
       return;
     }
     try {
-      this.certs = await api('GET', '/api/certs');
+      this.certs = this.allMode ? mergeCerts(await apiAll('/api/certs', this.serverNames())) : await api('GET', '/api/certs');
+      for (const f of (this.certs && this.certs.failed) || []) this.toast(`Certificats de ${f.server} illisibles`, new Error(f.error));
     } catch (e) {
       this.toast('Certificats illisibles', e);
     }
@@ -64,5 +66,7 @@ export const certs = () => ({
     return span > 0 ? Math.min(100, Math.max(0, ((Date.now() / 1000 - c.not_before) / span) * 100)) : 100;
   },
   /** A certificate, whatever its place in the list (filters, refresh) */
-  certKey(c) { return `${c.names[0]}|${c.not_after}`; },
+  /** A site using a certificate: its page, on the certificate's server */
+  openCertSite(c, u) { this.openOn({ server: c.server || '' }, '/site/' + encodeURIComponent(u.site)); },
+  certKey(c) { return `${c.server || ''}|${c.names[0]}|${c.not_after}`; },
 });

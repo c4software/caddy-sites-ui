@@ -13,11 +13,13 @@
   <div x-show="multiServer" class="px-3 pb-2">
     <label for="server-pick" class="block text-[11px] font-medium tracking-wider text-neutral-500 uppercase mb-1">Serveur</label>
     <select id="server-pick" class="inp w-full py-1.5 text-sm" @change="onServerPick($event)" x-effect="syncServer($el)">
+      <option value="*" :selected="allMode">Tous les serveurs</option>
       <template x-for="s in servers" :key="s.name">
         <option :value="s.name" :selected="s.name === server" x-text="serverLabel(s)"></option>
       </template>
     </select>
   </div>
+  <div x-show="allMode && offlineNames()" role="status" class="mx-3 mb-2 rounded-md border border-rose-800 bg-rose-950/50 px-3 py-1.5 text-xs text-rose-200" x-text="'Hors ligne : ' + offlineNames()"></div>
   <div x-show="serverNow && !serverNow.online" role="status" class="mx-3 mb-2 rounded-md border border-rose-800 bg-rose-950/50 px-3 py-1.5 text-xs text-rose-200" x-text="serverNow && (serverNow.name + ' injoignable' + (serverNow.error ? ' : ' + serverNow.error : ''))"></div>
   <div class="px-3 space-y-2">
     <button @click="newSite()" class="w-full flex items-center gap-2 px-3 py-2 rounded-md border border-emerald-700/60 bg-emerald-950/40 text-emerald-400 text-sm hover:bg-emerald-900/40">
@@ -32,7 +34,7 @@
   </div>
   <nav class="mt-4">
     <div class="px-4 mb-1 text-[11px] font-medium tracking-wider text-neutral-500 uppercase">Outils</div>
-    <template x-for="v in NAV" :key="v.id">
+    <template x-for="v in navItems()" :key="v.id">
       <a :href="v.path" @click="navOpen = false" class="flex items-center gap-3 px-4 py-2 text-sm text-neutral-300 hover:bg-neutral-800/60" :class="(view === v.id || (v.group && v.group.includes(view))) && 'bg-neutral-800 text-neutral-50'">
         <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2"><path :d="v.icon"/></svg>
         <span x-text="v.label"></span>
@@ -43,11 +45,11 @@
     Sites <span class="ml-auto normal-case tracking-normal text-neutral-600" title="Requêtes de la dernière heure">1 h</span>
   </div>
   <div class="flex-1 min-h-0 overflow-y-auto pb-3">
-    <template x-for="s in sideActive" :key="s.name">
+    <template x-for="s in sideActive" :key="s.key">
       <button @click="openStats(s)" :title="'Page de ' + (s.hosts[0] || s.name)" class="w-full flex items-center gap-2.5 px-4 py-1 text-left text-sm hover:bg-neutral-800/60" :class="!s.enabled && 'opacity-40'">
         <span class="relative w-5 h-5 shrink-0 rounded-full grid place-items-center text-[10px] font-semibold text-white" :style="{ background: avatarColor(s.name) }"><span x-text="initial(s)"></span><span x-show="siteDown(s)" class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-neutral-900" title="Cible injoignable"></span></span>
-        <span class="truncate" x-text="shortHost(s.hosts[0] || s.name)"></span>
-        <span x-show="(traffic[s.name] && traffic[s.name].hour)" class="ml-auto text-[10px] px-1.5 rounded-full" :class="(traffic[s.name] && traffic[s.name].blocked) ? 'bg-rose-900/60 text-rose-300' : 'bg-neutral-800 text-neutral-400'" x-text="num((traffic[s.name] && traffic[s.name].hour))"></span>
+        <span class="truncate" x-text="shortHost(s.hosts[0] || s.name)"></span><span x-show="allMode" class="srv-tag shrink-0 !text-[10px]" x-text="s.server"></span>
+        <span x-show="(trafficOf(s).hour)" class="ml-auto text-[10px] px-1.5 rounded-full bg-neutral-800 text-neutral-400" :title="sideCountTitle(s)" x-text="num(trafficOf(s).hour)"></span>
       </button>
     </template>
     <p x-show="!sideActive.length && !search" class="px-4 py-1 text-xs text-neutral-600">Aucune requête dans l'heure</p>
@@ -57,11 +59,11 @@
     </button>
     <template x-if="sideQuietOpen">
       <div>
-        <template x-for="s in sideQuiet" :key="s.name">
+        <template x-for="s in sideQuiet" :key="s.key">
           <button @click="openStats(s)" :title="'Page de ' + (s.hosts[0] || s.name)" class="w-full flex items-center gap-2.5 px-4 py-1 text-left text-sm hover:bg-neutral-800/60" :class="!s.enabled && 'opacity-40'">
             <span class="relative w-5 h-5 shrink-0 rounded-full grid place-items-center text-[10px] font-semibold text-white" :style="{ background: avatarColor(s.name) }"><span x-text="initial(s)"></span><span x-show="siteDown(s)" class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-neutral-900" title="Cible injoignable"></span></span>
-            <span class="truncate" x-text="shortHost(s.hosts[0] || s.name)"></span>
-            <span x-show="(traffic[s.name] && traffic[s.name].hour)" class="ml-auto text-[10px] px-1.5 rounded-full" :class="(traffic[s.name] && traffic[s.name].blocked) ? 'bg-rose-900/60 text-rose-300' : 'bg-neutral-800 text-neutral-400'" x-text="num((traffic[s.name] && traffic[s.name].hour))"></span>
+            <span class="truncate" x-text="shortHost(s.hosts[0] || s.name)"></span><span x-show="allMode" class="srv-tag shrink-0 !text-[10px]" x-text="s.server"></span>
+            <span x-show="(trafficOf(s).hour)" class="ml-auto text-[10px] px-1.5 rounded-full bg-neutral-800 text-neutral-400" :title="sideCountTitle(s)" x-text="num(trafficOf(s).hour)"></span>
           </button>
         </template>
       </div>

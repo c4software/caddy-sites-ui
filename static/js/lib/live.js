@@ -6,12 +6,12 @@ export const MAX_EVENTS = 2000;
 export const live = {
   /** Last requests, all sites */
   events: [],
-  /** Known site host → requests received since the last statistics */
+  /** Server ('' with one) → known site host → requests received since the last statistics */
   counts: new Map(),
-  /** Hosts of the site files */
-  known: new Set(),
-  /** Wildcard addresses among them (`*.example.com`) */
-  wild: [],
+  /** Server → hosts of its site files */
+  known: new Map(),
+  /** Server → wildcard addresses among them (`*.example.com`) */
+  wild: new Map(),
   /** Arrival times over the last minute */
   times: [],
   /** Requests not yet shown in the feed */

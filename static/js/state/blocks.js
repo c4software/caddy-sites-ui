@@ -2,6 +2,7 @@
 // feed, the map or the statistics to block one address.
 
 import { api } from '../lib/api.js';
+import { navigate } from './core.js';
 
 /** Durations offered, in hours (0: no limit) */
 export const BLOCK_DURATIONS = [
@@ -70,6 +71,7 @@ export const blocks = () => ({
   blNew: '',
 
   async loadBlocks() {
+    if (this.allMode) return;
     try {
       this.bl = await api('GET', '/api/blocks');
     } catch (e) {
@@ -80,6 +82,8 @@ export const blocks = () => ({
   basesWithout() { return ((this.bl && this.bl.bases) || []).filter((x) => !x.imports); },
 
   async blocksEnter() {
+    // Blocks are a server's: all servers, the dashboard
+    if (this.allMode) return navigate('/');
     try {
       await this.ready;
     } catch {
@@ -91,6 +95,7 @@ export const blocks = () => ({
   blockedBy(ip) { return ip && this.bl?.entries.find((e) => covers(e.ip, ip)); },
 
   askBlock(ip, kind = 'public') {
+    if (this.allMode) return this.needServer();
     if (!this.bl) this.loadBlocks();
     this.blk = { ip, kind, hours: 24, reason: '', busy: false, error: '' };
   },

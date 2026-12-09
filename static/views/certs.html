@@ -19,7 +19,7 @@
         <article class="rounded-lg border border-neutral-800 bg-neutral-900/40 px-4 py-3" :class="!c.used.length && 'opacity-50'">
           <div class="flex flex-wrap items-start gap-x-6 gap-y-3">
             <div class="min-w-0 flex-1 basis-64">
-              <div class="font-medium text-neutral-100 truncate" x-text="c.names[0]" :title="c.names.join('\n')"></div>
+              <div class="font-medium text-neutral-100 truncate"><span x-show="serverTag(c)" class="srv-tag mr-1.5" x-text="serverTag(c)"></span><span x-text="c.names[0]" :title="c.names.join('\n')"></span></div>
               <div class="text-xs text-neutral-500 truncate">
                 <span x-text="certSource(c.source)"></span><span x-show="c.issuer && c.issuer !== certSource(c.source)" x-text="' · ' + c.issuer"></span>
                 <span x-show="c.names.length > 1" x-text="' · +' + (c.names.length - 1) + (c.names.length > 2 ? ' autres noms' : ' autre nom')"></span>
@@ -27,7 +27,7 @@
               <div class="mt-2 flex flex-wrap items-center gap-1.5">
                 <span class="text-xs text-neutral-500 mr-1" x-text="c.used.length ? c.used.length + (c.used.length > 1 ? ' sites' : ' site') : 'aucun site actif'"></span>
                 <template x-for="(u, j) in (certOpen[certKey(c)] ? c.used : c.used.slice(0, 24))" :key="j">
-                  <a :href="'/site/' + enc(u.site)" class="px-2 py-0.5 rounded-md border border-neutral-800 bg-neutral-900 text-xs text-neutral-300 hover:border-neutral-600 hover:text-neutral-50" :title="u.host" x-text="u.site"></a>
+                  <a :href="'/site/' + enc(u.site)" @click.prevent="openCertSite(c, u)" class="px-2 py-0.5 rounded-md border border-neutral-800 bg-neutral-900 text-xs text-neutral-300 hover:border-neutral-600 hover:text-neutral-50" :title="u.host" x-text="u.site"></a>
                 </template>
                 <button x-show="c.used.length > 24" @click="certOpen[certKey(c)] = !certOpen[certKey(c)]" class="px-2 py-0.5 text-xs text-emerald-400 hover:underline" x-text="certOpen[certKey(c)] ? 'moins' : '+' + (c.used.length - 24)"></button>
               </div>

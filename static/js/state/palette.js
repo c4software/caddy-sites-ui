@@ -2,6 +2,10 @@
 // few letters of its name, address, description or target.
 
 import { NAV, navigate } from './core.js';
+import { apiAll } from '../lib/api.js';
+
+/** Sites of the other servers, for the palette: read again after 30 s */
+let others = { at: 0, sites: [] };
 
 /** Entries shown at most */
 const MAX = 12;
@@ -21,9 +25,22 @@ export const palette = () => ({
   /** Open palette: text typed and entry selected */
   pal: null,
 
+  /** Sites of the other servers (one server shown): found by the palette too */
+  palOthers: [],
+  async loadPalOthers() {
+    if (!this.multiServer || this.allMode) return;
+    if (Date.now() - others.at > 30000) {
+      const names = this.serverNames().filter((n) => n !== this.server);
+      const all = await apiAll('/api/sites', names);
+      others = { at: Date.now(), sites: all.filter((r) => r.ok).flatMap((r) => r.data.sites.map((x) => ({ ...x, server: r.server, key: r.server + '/' + x.name }))) };
+    }
+    this.palOthers = others.sites;
+  },
+
   openPalette() {
     this.navOpen = false;
     this.pal = { q: '', i: 0 };
+    this.loadPalOthers().catch(() => {});
     this.$nextTick(() => document.getElementById('palette-input')?.focus());
   },
   closePalette() { this.pal = null; },
@@ -56,7 +73,7 @@ export const palette = () => ({
   get palItems() {
     if (!this.pal) return [];
     const words = this.pal.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const sites = this.sites
+    const sites = [...this.sites, ...this.palOthers]
       .map((s) => {
         const text = [s.hosts.join(' '), s.name, s.description, s.features.upstreams.join(' ')].join(' ').toLowerCase();
         return { s, score: words.length ? score(text, words) : this.trafficOf(s).hour || 0 };
@@ -64,12 +81,12 @@ export const palette = () => ({
       .filter((x) => x.score >= 0)
       .sort((a, b) => b.score - a.score || Number(b.s.enabled) - Number(a.s.enabled))
       .map(({ s }) => ({
-        key: `site:${s.name}`,
+        key: `site:${s.key || s.name}`,
         site: s,
         label: s.hosts[0] || s.name,
         detail: s.description.split('\n')[0] || s.features.upstreams[0] || this.noTarget(s),
       }));
-    const pages = [...NAV, { id: 'new', label: 'Nouveau site' }]
+    const pages = [...this.navItems(), { id: 'new', label: 'Nouveau site' }]
       .filter((p) => !words.length || score(p.label.toLowerCase(), words) >= 0)
       .map((p) => ({ key: `page:${p.id}`, page: p, label: p.label, detail: p.id === 'new' ? 'Formulaire' : 'Page' }));
     const out = [...sites, ...pages].slice(0, MAX);
@@ -80,7 +97,7 @@ export const palette = () => ({
   palGo(item) {
     this.closePalette();
     if (item.site) return this.openStats(item.site);
-    if (item.page.id === 'new') return this.openEditor(null);
+    if (item.page.id === 'new') return this.newSite();
     navigate(item.page.path);
   },
 });

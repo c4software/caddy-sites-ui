@@ -45,10 +45,29 @@ export const sites = () => ({
   layout: stored('sites-layout') || (window.innerWidth < 768 ? 'grid' : 'list'),
 
   applySites(d) {
-    this.sites = d.sites;
+    // `key` names a site in lists and counters: its name, or server/name for all servers
+    this.sites = d.sites.map((s) => ({ ...s, server: '', key: s.name }));
     if (d.roles) this.info.snippets = d.roles;
-    live.known = new Set(d.sites.flatMap((s) => s.hosts.map(hostKey)));
-    live.wild = [...live.known].filter((h) => h.startsWith('*.'));
+    this.knowHosts();
+  },
+  /** All servers: the sites of each, in the order of the servers */
+  mergeSites() {
+    this.sites = this.servers.flatMap((srv) => (this.sitesBy[srv.name] || []).map((s) => ({ ...s, server: srv.name, key: srv.name + '/' + s.name })));
+    this.knowHosts();
+    const later = this.leaveLater;
+    if (later && this.sites.length) {
+      this.leaveLater = null;
+      this.leaveAll(later[0], later[1]);
+    }
+  },
+  knowHosts() {
+    live.known = new Map();
+    live.wild = new Map();
+    for (const s of this.sites) {
+      if (!live.known.has(s.server)) live.known.set(s.server, new Set());
+      for (const h of s.hosts.map(hostKey)) live.known.get(s.server).add(h);
+    }
+    for (const [srv, hosts] of live.known) live.wild.set(srv, [...hosts].filter((h) => h.startsWith('*.')));
     this.computeTraffic();
     this.feedSitesChanged();
   },
@@ -75,8 +94,10 @@ export const sites = () => ({
     const all = {};
     for (const site of this.sites) {
       const out = { total: 0, blocked: 0, errors: 0, hour: 0, spark: new Array(24).fill(0) };
-      for (const h of hostsOf(site, this.stats, live.counts)) {
-        const st = this.stats[h];
+      const stats = site.server ? this.statsBy[site.server] || {} : this.stats;
+      const counts = live.counts.get(site.server) || new Map();
+      for (const h of hostsOf(site, stats, counts)) {
+        const st = stats[h];
         if (st) {
           out.total += st.day.total;
           out.blocked += st.day.blocked;
@@ -84,7 +105,7 @@ export const sites = () => ({
           out.hour += st.hour;
           st.spark.forEach((v, i) => (out.spark[i] += v));
         }
-        const c = live.counts.get(h);
+        const c = counts.get(h);
         if (c) {
           out.total += c.total;
           out.blocked += c.blocked;
@@ -94,18 +115,24 @@ export const sites = () => ({
         }
       }
       out.max = Math.max(1, ...out.spark);
-      all[site.name] = out;
+      all[site.key] = out;
     }
     this.traffic = all;
   },
 
-  trafficOf(s) { return this.traffic[s.name] || NO_TRAFFIC; },
+  trafficOf(s) { return this.traffic[s.key || s.name] || NO_TRAFFIC; },
   bar(st, v) { return v ? Math.max(1, (v / st.max) * 20) : 0; },
 
+  /** Colour of a site's initial: from its name, never red (kept for what goes wrong) */
   avatarColor(name) {
     let h = 0;
     for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
-    return `hsl(${h} 55% 45%)`;
+    return `hsl(${40 + (h * 270) / 360} 55% 45%)`;
+  },
+  /** Requests of the last hour, in the menu: refused ones are said, not shown as an error */
+  sideCountTitle(s) {
+    const t = this.trafficOf(s);
+    return `${this.num(t.hour)} requêtes dans l’heure · ${this.num(t.blocked)} refusées et ${this.num(t.errors)} erreurs serveur sur 24 h`;
   },
   initial(s) { return this.shortHost(s.hosts[0] || s.name)[0]?.toUpperCase() || '?'; },
   hostsOf(s) { return s.hosts.length ? s.hosts : [s.name]; },
@@ -128,33 +155,39 @@ export const sites = () => ({
       default: return true;
     }
   },
-  get shown() { return this.sites.filter((s) => this.matchesSearch(s) && this.matchesFilter(s, this.filter)); },
+  get shown() { return this.sites.filter((s) => this.matchesSearch(s) && this.matchesFilter(s, this.filter) && this.matchesServer(s)); },
+  /** All servers: the sites of one only ('' for all) */
+  serverFilter: '',
+  matchesServer(s) { return !this.serverFilter || s.server === this.serverFilter; },
+  serverCount(name) { return this.sites.filter((s) => s.server === name && this.matchesSearch(s) && this.matchesFilter(s, this.filter)).length; },
   get sideSites() { return this.sites.filter((s) => this.matchesSearch(s)); },
   /** Sidebar: sites with requests in the last hour or a target down first; the
    *  others folded (all shown while searching). Order kept: no jumps on each update */
   get sideActive() { return this.sideSites.filter((s) => this.search || this.sideBusy(s)); },
   get sideQuiet() { return this.search ? [] : this.sideSites.filter((s) => !this.sideBusy(s)); },
-  sideBusy(s) { return s.enabled && (this.traffic[s.name]?.hour > 0 || this.siteDown(s)); },
+  sideBusy(s) { return s.enabled && (this.trafficOf(s).hour > 0 || this.siteDown(s)); },
   sideQuietOpen: stored('side-quiet') === 'open',
   toggleSideQuiet() {
     this.sideQuietOpen = !this.sideQuietOpen;
     store('side-quiet', this.sideQuietOpen ? 'open' : 'closed');
   },
-  filterCount(f) { return this.sites.filter((s) => this.matchesSearch(s) && this.matchesFilter(s, f)).length; },
+  filterCount(f) { return this.sites.filter((s) => this.matchesSearch(s) && this.matchesFilter(s, f) && this.matchesServer(s)).length; },
   setLayout(l) {
     this.layout = l;
     store('sites-layout', l);
   },
 
+  /** Checks of the targets of a site's server */
+  healthOf(s) { return (s && s.server ? this.healthBy[s.server] : this.health) || {}; },
   /** Check of a target, if it was checked */
-  upHealth(u) { return this.health[u]; },
+  upHealth(u, s) { return this.healthOf(s)[u]; },
   /** An enabled site with a target that does not answer */
-  siteDown(s) { return s.enabled && s.features.upstreams.some((u) => this.health[u]?.ok === false); },
-  upstreamsTitle(s) { return s.features.upstreams.map((u) => u + ' · ' + this.healthTitle(u)).join('\n'); },
+  siteDown(s) { return s.enabled && s.features.upstreams.some((u) => this.healthOf(s)[u]?.ok === false); },
+  upstreamsTitle(s) { return s.features.upstreams.map((u) => u + ' · ' + this.healthTitle(u, s)).join('\n'); },
 
-  healthTitle(u) {
-    const h = this.health[u];
-    if (!h) return this.info?.health_checks === false ? 'Non vérifiée (HEALTH_INTERVAL=0)' : 'Non vérifiée (adresse locale, socket ou valeur variable)';
+  healthTitle(u, s) {
+    const h = this.healthOf(s)[u];
+    if (!h) return this.infoOf(s)?.health_checks === false ? 'Non vérifiée (HEALTH_INTERVAL=0)' : 'Non vérifiée (adresse locale, socket ou valeur variable)';
     return `${h.ok ? 'Répond' : `Injoignable : ${h.error}`} depuis ${new Date(h.since * 1000).toLocaleString('fr-FR')}`;
   },
 
@@ -176,7 +209,7 @@ export const sites = () => ({
   badges(s) {
     const f = s.features;
     const b = [];
-    const access = this.info.snippets.access.find((a) => a.snippet === f.access);
+    const access = (this.infoOf(s).snippets?.access || []).find((a) => a.snippet === f.access);
     if (access) b.push(['bg-sky-950 text-sky-300 border-sky-800', access.label]);
     else if (f.access) b.push(['bg-sky-950 text-sky-300 border-sky-800', f.access]);
     else if (f.http_only) b.push(['bg-neutral-800 text-neutral-300 border-neutral-700', 'HTTP']);

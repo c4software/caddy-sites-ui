@@ -1,7 +1,8 @@
 // Dashboard (/): key figures of all sites, the sites by traffic, and the
 // state of targets, certificates and blocks, as cards.
 
-import { api } from '../lib/api.js';
+import { api, apiAll } from '../lib/api.js';
+import { mergeOverview } from '../lib/merge.js';
 import { countryName } from '../lib/format.js';
 import { STAT_CLASSES, periods } from './stats.js';
 
@@ -26,7 +27,9 @@ export const dashboard = () => ({
     const seq = ++dashSeq;
     try {
       await this.ready;
-      const d = await api('GET', `/api/overview?hours=${this.dashHours}`);
+      const url = `/api/overview?hours=${this.dashHours}`;
+      const d = this.allMode ? mergeOverview(await apiAll(url, this.serverNames())) : await api('GET', url);
+      if (!d) throw new Error('Aucun serveur ne répond');
       if (seq === dashSeq) this.dash = d;
     } catch (e) {
       if (seq === dashSeq) this.toast('Tableau de bord illisible', e);
@@ -81,8 +84,10 @@ export const dashboard = () => ({
 
   certCount(state) { return this.dash?.certs?.states?.[state] || 0; },
   dashCountry(c) { return countryName(c.cc); },
-  openSite(name) {
-    const s = this.sites.find((x) => x.name === name);
+  /** A site of the dashboard (`server` set for all servers) */
+  openSite(row) {
+    const s = this.sites.find((x) => x.name === (row.name || row.site) && x.server === (row.server || ''));
     if (s) this.openStats(s);
   },
+  dashRowKey(x) { return (x.server || '') + '/' + (x.name || x.site) + (x.upstream || ''); },
 });

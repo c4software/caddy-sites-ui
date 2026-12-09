@@ -1,7 +1,7 @@
 // Page state shared by every view: start, live stream, navigation, toasts,
 // confirmation dialog and display helpers.
 
-import { api, apiUrl, setServer, toLogin } from '../lib/api.js';
+import { ALL, api, apiAll, apiUrl, setServer, toLogin } from '../lib/api.js';
 import { CLASSES, store, stored, blocked, clock, covers, dateTime, hostKey, num, size, statusClass, where } from '../lib/format.js';
 import { MAX_EVENTS, live, nextId } from '../lib/live.js';
 import { geomap } from '../views/geomap.js';
@@ -38,11 +38,12 @@ const SERVER_KEY = 'server';
 
 /** The server of the address (?s=), else the last one shown, else the first that answers */
 function pickServer(list) {
-  const known = (n) => n && list.some((s) => s.name === n);
+  const known = (n) => n && (list.some((s) => s.name === n) || (n === ALL && list.length > 1));
   const asked = new URLSearchParams(location.search).get('s');
   if (known(asked)) return asked;
   const last = stored(SERVER_KEY);
   if (known(last)) return last;
+  if (list.length > 1) return ALL;
   return (list.find((s) => s.online) || list[0] || { name: '' }).name;
 }
 
@@ -62,6 +63,15 @@ export const core = () => ({
   servers: [],
   server: '',
   centralVersion: '',
+  /** All servers: each one's info, statistics, target checks and sites, from its stream */
+  infoBy: {},
+  /** All servers: whose info the page shows */
+  infoServer: '',
+  /** All servers: a site's page asked before the sites came */
+  leaveLater: null,
+  statsBy: {},
+  healthBy: {},
+  sitesBy: {},
   /** Login: { mode: off | password | oidc, user } */
   me: null,
   /** Resolved once /api/info is read: views that need it wait for it */
@@ -86,7 +96,11 @@ export const core = () => ({
   enc(s) { return encodeURIComponent(s); },
   reloadPage() { location.reload(); },
   goHome() { return navigate('/'); },
-  newSite() { this.navOpen = false; this.openEditor(null); },
+  newSite() {
+    this.navOpen = false;
+    if (this.allMode) return this.needServer();
+    this.openEditor(null);
+  },
   /** 08/12/2026 14:05, from seconds */
   dateShort(t) { return new Date(t * 1000).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }); },
   /** 08/12/2026, from seconds */
@@ -106,7 +120,11 @@ export const core = () => ({
       this.server = pickServer(this.servers);
       setServer(this.server);
       this.keepServerInUrl();
-      this.info = await api('GET', '/api/info');
+      if (this.allMode) {
+        await this.loadAllInfo();
+        this.routeAll();
+      }
+      else this.info = await api('GET', '/api/info');
       this.me = await fetch('/auth/info', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
     } catch (e) {
       this.fatal = this.server ? e.message : `Serveur injoignable : ${e.message}`;
@@ -114,8 +132,8 @@ export const core = () => ({
     }
     // Everything else comes from the stream: last requests, sites, statistics
     this.connect();
-    // The settings view loads them itself
-    if (location.pathname !== '/reglages') this.loadSettings().catch(() => {});
+    // The settings view loads them itself (all servers: no server's settings)
+    if (location.pathname !== '/reglages' && !this.allMode) this.loadSettings().catch(() => {});
     setInterval(() => this.flush(), 300);
     setInterval(() => this.loadServers().catch(() => {}), 30000);
     setInterval(() => {
@@ -134,15 +152,68 @@ export const core = () => ({
     this.centralVersion = r.version || '';
   },
   get multiServer() { return this.servers.length > 1; },
+  /** « All servers »: reads of each one put together, no change */
+  get allMode() { return this.server === ALL; },
+  serverNames() { return this.servers.map((s) => s.name); },
+  offlineNames() { return this.servers.filter((s) => !s.online).map((s) => s.name).join(', '); },
+  /** Menu: blocks are a server's (all servers: choose one first) */
+  navItems() { return this.allMode ? NAV.filter((n) => n.id !== 'blocages') : NAV; },
+  /** The page's info: the first server that answers (its map centre, its
+   *  domain); each one's kept for its own sites */
+  async loadAllInfo() {
+    const all = await apiAll('/api/info', this.serverNames());
+    for (const r of all) if (r.ok) this.infoBy[r.server] = r.data;
+    const first = all.find((r) => r.ok);
+    if (!first) throw new Error(all.map((r) => r.error).join(' · ') || 'Aucun serveur ne répond');
+    this.infoServer = first.server;
+    this.info = { ...first.data };
+  },
+  serverVersion(name) {
+    const s = this.servers.find((x) => x.name === name);
+    return s && s.version ? 'v' + s.version : '';
+  },
+  /** Info of a site's server (its snippets' labels, its domain) */
+  infoOf(s) { return (s && s.server && this.infoBy[s.server]) || this.info; },
+  /** A site's page on its own server: from all servers or another one, the page switches to it */
+  openOn(s, path) {
+    if (s.server && s.server !== this.server) location.assign(path + '?s=' + encodeURIComponent(s.server));
+    else navigate(path);
+  },
+  /** All servers: a page of one site (an old link, a typed address) goes to its server,
+   *  or to the list when several have it. True when it left. */
+  leaveAll(name, path) {
+    if (!this.allMode) return false;
+    const on = this.sites.filter((s) => s.name === name);
+    if (on.length === 1) this.openOn(on[0], path);
+    else if (this.sites.length || !name) navigate('/sites');
+    else this.leaveLater = [name, path]; // sites not read yet: done when they come
+    return true;
+  },
+  /** All servers, on load: a page of one server (an old link) leaves for its own */
+  routeAll() {
+    const [, first, site] = location.pathname.split('/');
+    if (first === 'blocages') location.replace('/?s=' + encodeURIComponent(ALL));
+    else if ((first === 'site' || first === 'flux') && site) this.leaveAll(decodeURIComponent(site), location.pathname);
+  },
+  /** All servers: a change needs one */
+  needServer() {
+    this.toast('Choisissez d’abord un serveur dans le menu');
+    const pick = document.getElementById('server-pick');
+    if (pick) pick.focus();
+  },
   get serverNow() { return this.servers.find((s) => s.name === this.server) || null; },
   serverLabel(s) { return s.name + (s.online ? '' : ' (hors ligne)'); },
+  /** Short tag of a server on a site or a request (all servers only) */
+  serverTag(x) { return this.allMode && x && x.server ? x.server : ''; },
   /** Another server: the page starts again on it (its own sites, logs, settings) */
-  switchServer(name) {
+  switchServer(name, remember = true) {
     if (!name || name === this.server) return;
-    store(SERVER_KEY, name);
+    if (remember) store(SERVER_KEY, name);
     const first = `/${location.pathname.split('/')[1] || ''}`;
     // A site's page belongs to its server: the list of the other's sites, or the same view without the site
-    const path = first === '/site' || first === '/stats' ? '/sites' : (first === '/flux' || first === '/direct') ? first : location.pathname;
+    const path = first === '/site' || first === '/stats' ? '/sites'
+      : (first === '/flux' || first === '/direct') ? first
+      : first === '/blocages' && name === ALL ? '/' : location.pathname;
     location.assign(path + '?s=' + encodeURIComponent(name));
   },
   onServerPick(e) { this.switchServer(e.target.value); },
@@ -238,6 +309,7 @@ export const core = () => ({
     const on = (name, fn) => es.addEventListener(name, (m) => {
       try { fn(JSON.parse(m.data)); } catch (e) { console.error(name, e); }
     });
+    if (this.allMode) return this.connectAll(es, on);
     // On every (re)connection: the whole state, replacing the previous one
     on('hello', (d) => {
       Object.assign(this.info, d.info);
@@ -270,26 +342,86 @@ export const core = () => ({
     });
   },
 
-  addEvents(list, fresh) {
+  /** All servers: each agent's events, with its name, one state per server */
+  connectAll(es, on) {
+    es.onmessage = null;
+    const srvOf = (m) => m.server;
+    let dashTimer = 0;
+    on('server', (m) => {
+      const s = this.servers.find((x) => x.name === m.server);
+      if (s) { s.online = m.d.online; s.error = m.d.error || ''; }
+      if (!m.d.online && this.sitesBy[m.server]) {
+        delete this.sitesBy[m.server];
+        this.mergeSites();
+      }
+    });
+    on('hello', (m) => {
+      const srv = srvOf(m), d = m.d;
+      this.infoBy[srv] = d.info;
+      if (srv === this.infoServer && d.info) this.info = { ...d.info };
+      live.events = live.events.filter((e) => e.server !== srv);
+      live.pending = live.pending.filter((e) => e.server !== srv);
+      for (const ev of d.recent || []) ev.server = srv;
+      this.addEvents(d.recent || [], false, true);
+      this.statsBy[srv] = d.stats || {};
+      this.healthBy[srv] = d.health || {};
+      live.counts.delete(srv);
+      if (d.sites) this.sitesBy[srv] = d.sites.sites;
+      this.mergeSites();
+      if (this.feedOn) this.feedEnter();
+      if (graph.canvas) graph.rebuild();
+      if (geomap.map) geomap.load();
+    });
+    on('req', (m) => {
+      m.d.server = m.server;
+      this.addEvents([m.d], true);
+    });
+    on('sites', (m) => {
+      this.sitesBy[m.server] = m.d.sites;
+      this.mergeSites();
+    });
+    on('health', (m) => (this.healthBy[m.server] = m.d));
+    on('stats', (m) => {
+      this.statsBy[m.server] = m.d.stats;
+      // Its info here is in part: what changes every minute
+      if (m.d.info) this.infoBy[m.server] = { ...this.infoBy[m.server], ...m.d.info };
+      if (m.d.info && m.server === this.infoServer) Object.assign(this.info, m.d.info);
+      live.counts.delete(m.server);
+      this.computeTraffic();
+      // Each server sends its own every minute: the dashboard is read again once
+      if (this.view === 'tableau') {
+        clearTimeout(dashTimer);
+        dashTimer = setTimeout(() => this.loadDash(), 3000);
+      }
+    });
+  },
+
+  addEvents(list, fresh, sorted = false) {
     for (const ev of list) {
       ev._id = nextId();
       live.events.push(ev);
       if (!fresh) continue;
       live.times.push(ev.ts);
       const h = hostKey(ev.host);
-      // Hosts of the sites, those under a wildcard address included
-      if (live.known.has(h) || live.wild.some((w) => covers(w, h))) {
-        const c = live.counts.get(h) || { total: 0, blocked: 0, errors: 0 };
+      const srv = ev.server || '';
+      // Hosts of the sites, those under a wildcard address included (each server its own)
+      const known = live.known.get(srv);
+      if (known && (known.has(h) || (live.wild.get(srv) || []).some((w) => covers(w, h)))) {
+        if (!live.counts.has(srv)) live.counts.set(srv, new Map());
+        const counts = live.counts.get(srv);
+        const c = counts.get(h) || { total: 0, blocked: 0, errors: 0 };
         c.total++;
         if (blocked(ev.status)) c.blocked++;
         if (ev.status >= 500) c.errors++;
-        live.counts.set(h, c);
+        counts.set(h, c);
         live.dirty = true;
       }
       live.pending.push(ev);
       geomap.add(ev);
       graph.add(ev);
     }
+    // Several servers: in time order before the oldest go
+    if (sorted) live.events.sort((a, b) => a.ts - b.ts);
     if (live.events.length > MAX_EVENTS) live.events.splice(0, live.events.length - MAX_EVENTS);
     if (live.pending.length > FEED_MAX) live.pending.splice(0, live.pending.length - FEED_MAX);
   },

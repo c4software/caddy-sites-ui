@@ -173,6 +173,11 @@ fn reason(e: &hyper_util::client::legacy::Error) -> String {
 
 /// A GET to the agent's API, for the central itself
 pub async fn get_json(c: &Central, s: &Server, path: &str, wait: Duration) -> Result<Value, String> {
+    get_json_max(c, s, path, wait, 1 << 20).await
+}
+
+/// A GET to the agent's API, read up to `max` bytes
+pub async fn get_json_max(c: &Central, s: &Server, path: &str, wait: Duration, max: usize) -> Result<Value, String> {
     let req = axum::http::Request::get(format!("{}{path}", s.cfg.url))
         .header(header::AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {}", s.cfg.token.0)).map_err(|_| "jeton illisible".to_string())?)
         .body(Body::empty())
@@ -187,7 +192,7 @@ pub async fn get_json(c: &Central, s: &Server, path: &str, wait: Duration) -> Re
         s if !s.is_success() => return Err(format!("réponse {s}")),
         _ => {}
     }
-    let bytes = tokio::time::timeout(wait, axum::body::to_bytes(Body::new(res.into_body()), 1 << 20)).await.map_err(|_| "réponse trop lente".to_string())?.map_err(|e| e.to_string())?;
+    let bytes = tokio::time::timeout(wait, axum::body::to_bytes(Body::new(res.into_body()), max)).await.map_err(|_| "réponse trop lente".to_string())?.map_err(|e| e.to_string())?;
     serde_json::from_slice(&bytes).map_err(|_| "réponse illisible".into())
 }
 

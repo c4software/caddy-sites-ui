@@ -2,11 +2,12 @@
   <header class="min-h-14 shrink-0 px-4 lg:px-6 py-2 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-neutral-800">
     <h1 class="hidden lg:block text-lg font-semibold">Réglages</h1>
     <div class="range" role="tablist" aria-label="Sections des réglages" x-ref="setTabs" x-init="centerTab($el)">
-      <template x-for="[id, label] in SETTINGS_TABS" :key="id">
+      <template x-for="[id, label] in setTabs()" :key="id">
         <button type="button" role="tab" :id="'tab-' + id" :aria-controls="'panel-' + id" :aria-selected="setTab === id ? 'true' : 'false'" :tabindex="setTab === id ? 0 : -1" @click="openSetTab(id)" @keydown="tabKey($event)" x-text="label"></button>
       </template>
     </div>
-    <span x-show="multiServer && serverTab()" class="text-sm text-neutral-400" x-text="'Serveur ' + server"></span>
+    <span x-show="multiServer && !allMode && serverTab()" class="text-sm text-neutral-400" x-text="'Serveur ' + server"></span>
+    <span x-show="allMode" class="text-sm text-neutral-500">Réglages d’un serveur (formulaire, accès, snippets, supervision, historique) : choisissez-le dans le menu</span>
     <span x-show="settings && (setTab === 'form' || setTab === 'acces')" class="hidden lg:inline text-sm text-neutral-500" x-text="settings && 'enregistrés dans ' + settings.file"></span>
   </header>
   <div class="flex-1 min-h-0 overflow-y-auto px-4 lg:px-6 py-6 space-y-8 max-w-5xl" x-ref="setBody">

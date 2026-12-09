@@ -1,7 +1,8 @@
 // World map of client addresses (Leaflet). Mounted when the map view is shown,
 // removed when it is left; requests that arrive meanwhile are drawn live.
 
-import { api } from '../lib/api.js';
+import { api, apiAll } from '../lib/api.js';
+import { mergeIps } from '../lib/merge.js';
 import { CLASSES, KIND, ago, blocked, el, flag, now, num, statusClass } from '../lib/format.js';
 import { isLight } from '../lib/theme.js';
 
@@ -138,9 +139,11 @@ export const geomap = {
     const since = this.ui.mapInfo.since;
     const gen = ++this.gen;
     try {
-      const d = await api('GET', `/api/ips${since ? `?since=${since}` : ''}`);
+      const url = `/api/ips${since ? `?since=${since}` : ''}`;
+      const d = this.ui.allMode ? mergeIps(await apiAll(url, this.ui.serverNames())) : await api('GET', url);
       // A newer request (another period, view left) took over
       if (gen !== this.gen || !this.map) return;
+      for (const f of d.failed || []) this.ui.toast(`Carte : ${f.server} injoignable`, new Error(f.error));
       this.ips = new Map(d.ips.map((s) => [s.ip, s]));
       for (const [ip, m] of this.markers) {
         if (!this.ips.has(ip)) { m.remove(); this.markers.delete(ip); }
