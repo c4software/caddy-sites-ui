@@ -57,7 +57,7 @@ async fn main() -> anyhow::Result<()> {
         Some(config::RunMode::Agent) => agent_main(cfg).await,
         Some(config::RunMode::Central) => central_main(cfg).await,
         None => {
-            eprintln!("MODE=agent (à côté de chaque Caddy) ou MODE=central (la page) attendu : depuis la 1.0, la page pilote un agent par serveur ; voir « Migration vers la 1.0 » dans le README");
+            eprintln!("MODE=agent (à côté de chaque Caddy) ou MODE=central (la page) attendu : depuis la 1.0, la page pilote un agent par serveur ; voir « Migrating to 1.0 » dans le README");
             std::process::exit(2);
         }
     }

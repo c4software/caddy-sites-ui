@@ -24,6 +24,8 @@ use crate::sync::ReadWrite;
 
 /// Seconds between two checks of the agents
 const CHECK_EVERY: u64 = 15;
+/// An agent seen down is checked again this often
+const RETRY_DOWN: Duration = Duration::from_secs(3);
 
 pub type HttpClient = Client<HttpConnector, axum::body::Body>;
 
@@ -103,16 +105,27 @@ impl Central {
         }
     }
 
-    /// Every CHECK_EVERY seconds, all the agents at once
+    /// The agents' checks, all at once
     pub fn spawn_checks(self: &Arc<Self>) {
         let c = self.clone();
         tokio::spawn(async move {
-            let mut tick = tokio::time::interval(Duration::from_secs(CHECK_EVERY));
+            // Every CHECK_EVERY; one seen down every RETRY_DOWN, so that an agent
+            // starting after the central (or back up) is used within seconds
+            let mut tick = tokio::time::interval(RETRY_DOWN);
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut last: Vec<Option<std::time::Instant>> = vec![None; c.servers.len()];
             loop {
                 tick.tick().await;
-                let all = c.servers.iter().map(|s| c.check(s));
-                futures_util::future::join_all(all).await;
+                let due: Vec<usize> = (0..c.servers.len())
+                    .filter(|&i| {
+                        let down = !c.servers[i].seen.reading().online;
+                        last[i].is_none_or(|t| down || t.elapsed() >= Duration::from_secs(CHECK_EVERY))
+                    })
+                    .collect();
+                for &i in &due {
+                    last[i] = Some(std::time::Instant::now());
+                }
+                futures_util::future::join_all(due.iter().map(|&i| c.check(&c.servers[i]))).await;
             }
         });
     }
@@ -141,7 +154,13 @@ async fn status(axum::extract::State(c): axum::extract::State<Arc<Central>>, req
     if let [one] = shown.as_slice() {
         return proxy::relay(&c, (*one).clone(), "/status", req).await;
     }
-    let all = shown.iter().map(|s| proxy::get_json(&c, s, "/api/status", Duration::from_secs(20)));
+    let all = shown.iter().map(|s| async {
+        // Another protocol: not read (its answer could be taken for this one's)
+        if let Some(e) = s.seen.reading().incompatible.then(|| s.seen.reading().error.clone()) {
+            return Err(e);
+        }
+        proxy::get_json(&c, s, "/api/status", Duration::from_secs(20)).await
+    });
     let answers = futures_util::future::join_all(all).await;
     let mut servers = serde_json::Map::new();
     let mut ok = true;

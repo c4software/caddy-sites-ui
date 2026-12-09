@@ -54,8 +54,9 @@ export const sites = () => ({
   mergeSites() {
     this.sites = this.servers.flatMap((srv) => (this.sitesBy[srv.name] || []).map((s) => ({ ...s, server: srv.name, key: srv.name + '/' + s.name })));
     this.knowHosts();
+    // A site's page asked before: once every server up has said its sites
     const later = this.leaveLater;
-    if (later && this.sites.length) {
+    if (later && this.servers.filter((x) => x.online).every((x) => this.sitesBy[x.name])) {
       this.leaveLater = null;
       this.leaveAll(later[0], later[1]);
     }

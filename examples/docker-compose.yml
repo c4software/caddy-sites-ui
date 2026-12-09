@@ -7,7 +7,7 @@
 # Two containers of the same image: the agent (MODE=agent) next to Caddy,
 # with its files, logs and certificates, and the page (MODE=central), which
 # drives it. Another server only runs Caddy and an agent, reached by the
-# central through a private network (see the README, « Plusieurs serveurs »).
+# central through a private network (see the README, « Several servers »).
 #
 # On first start, the agent writes conf/Caddyfile, conf/snippets.caddy
 # and conf/caddy-sites-ui.json; Caddy starts once they exist. Sites are then
@@ -63,6 +63,9 @@ services:
   caddy-ui:
     image: ghcr.io/c4software/caddy-sites-ui:latest
     restart: unless-stopped
+    depends_on:
+      caddy-agent:
+        condition: service_healthy
     environment:
       MODE: central
       # The agents: name=http://host:port, each with SERVER_TOKEN_<NAME>

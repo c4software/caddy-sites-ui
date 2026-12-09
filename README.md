@@ -161,6 +161,9 @@ services:
   caddy-ui:
     image: ghcr.io/c4software/caddy-sites-ui:latest
     restart: unless-stopped
+    depends_on:
+      caddy-agent:
+        condition: service_healthy
     environment:
       MODE: central
       # The agents: name=http://host:port, each with SERVER_TOKEN_<NAME>
@@ -280,9 +283,11 @@ of every server. The MCP server and the tokens are the central's (see *Access to
 With the compose file of 0.x (`caddy` and `caddy-ui`):
 
 1. Rename the `caddy-ui` service to `caddy-agent`, add `MODE: agent` and `AGENT_TOKEN` (from `.env`), keep its
-   volumes except `./state`, and point Caddy's `depends_on` to it.
+   volumes except `./state`, remove its `ports` (the central publishes the page now), and point Caddy's
+   `depends_on` to it.
 2. Add a `caddy-ui` service with `MODE: central`, `SERVERS: local=http://caddy-agent:8080`,
-   `SERVER_TOKEN_LOCAL` (the same token), the `./state:/state` volume and the published port. Keeping the
+   `SERVER_TOKEN_LOCAL` (the same token), the `./state:/state` volume, the published port, and a
+   `depends_on` on `caddy-agent` (healthy), as in the compose file above. Keeping the
    name `caddy-ui` keeps the site of the page (`UI_UPSTREAM`, `caddy-ui:8080`) as it is.
 3. Move the page's settings to the central: `OIDC_*`, `AUTH_*`, `PUBLIC_URL`, `SESSION_*`, `TRUSTED_PROXIES`,
    `MCP_TOKEN`, `MCP_WRITE`, `STATUS_TOKEN`, `ALLOWED_HOSTS` (add the page's own name to it: the central does
@@ -410,7 +415,7 @@ the pages lead to the login and the API answers 401. Open without one: the login
 no data), `/healthz` for the container's healthcheck, `/mcp` and `/api/status` with an access token. Each change is logged with its author (`change: PUT /api/sites/app by alice: 200`).
 
 In every mode, the page answers only to the names it knows: an IP address, `localhost`, a name without a dot
-(a container), `PUBLIC_URL`, `UI_HOST` and `ALLOWED_HOSTS`; any other `Host` gets 421. A web
+(a container), `PUBLIC_URL` and `ALLOWED_HOSTS` of the central; any other `Host` gets 421. A web
 page cannot then reach it through a name of its own pointed here (DNS rebinding). Site text typed in the editor
 may import snippets only, not files, and may not use `{file.…}`. Whatever its form, the text is read
 (imports, snippets, `{$VAR}`) by `caddy adapt` as the `nobody` user, which cannot read the session key or this
@@ -478,7 +483,7 @@ claude mcp add --transport http caddy https://caddy-ui.example.com/mcp --header 
 |---|---|---|
 | `MODE` | | `agent` (next to each Caddy) or `central` (the page) |
 | `AGENT_TOKEN` | | agent: the token the central gives (32 printable characters at least, `openssl rand -hex 32`) |
-| `AGENT_NAME` | | agent: its name, shown in the page's version line |
+| `AGENT_NAME` | | agent: a name for its log and its `/api/info` (the page shows the central's names, `SERVERS`) |
 | `SERVERS` | | central: the agents, `name=http://host:port,…` (lower case, digits and `-`) |
 | `SERVER_TOKEN_<NAME>` | | central: each agent's `AGENT_TOKEN` |
 | `CONF_DIR` | `/etc/caddy` | Caddyfile directory (read-write) |

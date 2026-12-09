@@ -27,7 +27,7 @@
               <div class="mt-2 flex flex-wrap items-center gap-1.5">
                 <span class="text-xs text-neutral-500 mr-1" x-text="c.used.length ? c.used.length + (c.used.length > 1 ? ' sites' : ' site') : 'aucun site actif'"></span>
                 <template x-for="(u, j) in (certOpen[certKey(c)] ? c.used : c.used.slice(0, 24))" :key="j">
-                  <a :href="'/site/' + enc(u.site)" @click.prevent="openCertSite(c, u)" class="px-2 py-0.5 rounded-md border border-neutral-800 bg-neutral-900 text-xs text-neutral-300 hover:border-neutral-600 hover:text-neutral-50" :title="u.host" x-text="u.site"></a>
+                  <a :href="'/site/' + enc(u.site) + (c.server ? '?s=' + enc(c.server) : '')" @click.prevent="openCertSite(c, u)" class="px-2 py-0.5 rounded-md border border-neutral-800 bg-neutral-900 text-xs text-neutral-300 hover:border-neutral-600 hover:text-neutral-50" :title="u.host" x-text="u.site"></a>
                 </template>
                 <button x-show="c.used.length > 24" @click="certOpen[certKey(c)] = !certOpen[certKey(c)]" class="px-2 py-0.5 text-xs text-emerald-400 hover:underline" x-text="certOpen[certKey(c)] ? 'moins' : '+' + (c.used.length - 24)"></button>
               </div>

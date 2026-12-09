@@ -123,8 +123,7 @@ async fn read(c: &Central, s: &Server, who: Option<&str>, tx: &mpsc::Sender<Even
         };
         for (event, data) in parser.push(&chunk)? {
             let event = if event.is_empty() { "req".to_string() } else { event };
-            // A name the page knows: letters, digits, - and _ (an event line cannot be split here)
-            if !event.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+            if !accepted(&event, &data) {
                 continue;
             }
             if tx.send(wrap(name, &event, &data)).await.is_err() {
@@ -132,6 +131,13 @@ async fn read(c: &Central, s: &Server, who: Option<&str>, tx: &mpsc::Sender<Even
             }
         }
     }
+}
+
+/// An agent's event passed on: a name the page knows (letters, digits, - and _:
+/// an event line cannot be split here), not `server` (the central's own), and
+/// one JSON value as data, so that an agent speaks for itself only
+fn accepted(event: &str, data: &str) -> bool {
+    event != "server" && event.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') && serde_json::from_str::<serde::de::IgnoredAny>(data).is_ok()
 }
 
 /// Server-Sent Events, read as they come in pieces
@@ -185,7 +191,15 @@ impl Parser {
 
 #[cfg(test)]
 mod tests {
-    use super::Parser;
+    use super::{accepted, Parser};
+
+    #[test]
+    fn agent_speaks_for_itself() {
+        assert!(accepted("sites", r#"{"sites":[]}"#) && accepted("req", "{}"));
+        assert!(!accepted("server", r#"{"online":false}"#));
+        assert!(!accepted("sites", r#"null,"server":"a","d":{"sites":[]}"#));
+        assert!(!accepted("a\rb", "{}") && !accepted("sites", ""));
+    }
 
     #[test]
     fn parse_in_pieces() {

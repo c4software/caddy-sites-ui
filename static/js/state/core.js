@@ -2,7 +2,7 @@
 // confirmation dialog and display helpers.
 
 import { ALL, api, apiAll, apiUrl, setServer, toLogin } from '../lib/api.js';
-import { CLASSES, store, stored, blocked, clock, covers, dateTime, hostKey, num, size, statusClass, where } from '../lib/format.js';
+import { CLASSES, decode, store, stored, blocked, clock, covers, dateTime, hostKey, num, size, statusClass, where } from '../lib/format.js';
 import { MAX_EVENTS, live, nextId } from '../lib/live.js';
 import { geomap } from '../views/geomap.js';
 import { graph } from '../views/graph.js';
@@ -183,17 +183,22 @@ export const core = () => ({
    *  or to the list when several have it. True when it left. */
   leaveAll(name, path) {
     if (!this.allMode) return false;
+    // Every server up has said its sites: the one with that name, or the list (none, or several)
+    const known = this.servers.filter((x) => x.online).every((x) => this.sitesBy[x.name]);
+    if (name && !known) {
+      this.leaveLater = [name, path];
+      return true;
+    }
     const on = this.sites.filter((s) => s.name === name);
     if (on.length === 1) this.openOn(on[0], path);
-    else if (this.sites.length || !name) navigate('/sites');
-    else this.leaveLater = [name, path]; // sites not read yet: done when they come
+    else navigate('/sites');
     return true;
   },
   /** All servers, on load: a page of one server (an old link) leaves for its own */
   routeAll() {
     const [, first, site] = location.pathname.split('/');
     if (first === 'blocages') location.replace('/?s=' + encodeURIComponent(ALL));
-    else if ((first === 'site' || first === 'flux') && site) this.leaveAll(decodeURIComponent(site), location.pathname);
+    else if ((first === 'site' || first === 'flux' || first === 'direct') && site) this.leaveAll(decode(site), location.pathname);
   },
   /** All servers: a change needs one */
   needServer() {
@@ -289,7 +294,8 @@ export const core = () => ({
     const es = (stream = new EventSource(apiUrl('/api/events')));
     es.onopen = () => {
       this.conn = 'on';
-      if (this.multiServer) this.loadServers().catch(() => {});
+      // The state seen when the stream broke, read again
+      if (this.servers.length) this.loadServers().catch(() => {});
     };
     es.onerror = () => {
       // Closed (expired session, not an event stream): the browser stops trying
