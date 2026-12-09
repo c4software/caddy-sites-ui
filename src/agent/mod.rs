@@ -86,10 +86,6 @@ pub async fn run(cfg: Arc<Config>) -> anyhow::Result<()> {
     if !cfg.agent_read_only {
         workers::spawn_blocks(app.clone());
     }
-    // Alerts were taken out in 0.4.0: say so to those who had set them
-    if ["ALERTS", "ALERT_WEBHOOK_URL", "ALERT_TELEGRAM_TOKEN", "ALERT_TELEGRAM_CHAT"].iter().any(|v| std::env::var(v).is_ok_and(|s| !s.trim().is_empty())) {
-        eprintln!("alerts: no longer sent by caddy-sites-ui (ALERTS, ALERT_* ignored); poll /api/status from a monitoring tool, see the README");
-    }
     // Settings of the page, now the central's: say where they went
     let moved: Vec<&str> = ["OIDC_ISSUER", "AUTH_USER", "MCP_TOKEN", "STATUS_TOKEN", "PUBLIC_URL"].into_iter().filter(|v| std::env::var(v).is_ok_and(|s| !s.trim().is_empty())).collect();
     if !moved.is_empty() {

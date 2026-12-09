@@ -119,7 +119,6 @@ export const stats = () => ({
     return 'Aucun certificat trouvé';
   },
   /** Old address of the page */
-  statsRedirect(ctx) { navigate(`/site/${ctx.params.site}`); },
 
   async loadStats() {
     try {

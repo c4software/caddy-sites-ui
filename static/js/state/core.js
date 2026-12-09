@@ -30,7 +30,6 @@ export const TRAFFIC_TABS = [
 ];
 
 /** Older links (#flux…) still lead to the right page */
-const LEGACY_HASH = { '#sites': '/sites', '#flux': '/flux', '#carte': '/carte', '#visu': '/visualiseur', '#reglages': '/reglages' };
 
 export const FEED_MAX = 400;
 
@@ -253,9 +252,6 @@ export const core = () => ({
 
   /** Global route handler: which view is shown, and what it loads */
   onRoute(ctx) {
-    const legacy = LEGACY_HASH[location.hash];
-    // Navigating from a handler replaces the route, without a history entry
-    if (legacy) return navigate(legacy);
     const first = `/${ctx.path.split('/')[1] || ''}`;
     this.view = NAV.find((n) => n.path === first)?.id || TRAFFIC_TABS.find((x) => x[1] === first)?.[0] || (first === '/site' ? 'site' : '');
     this.navOpen = false;

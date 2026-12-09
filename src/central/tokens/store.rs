@@ -14,8 +14,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 
 const FILE: &str = "tokens.json";
-/// Kept by 0.7.0 to 0.7.3 (one MCP token): taken over once
-const OLD_FILE: &str = "mcp.json";
 const MAX_NAME: usize = 60;
 
 /// What a token opens, each one more than the one before
@@ -60,10 +58,6 @@ pub struct Token {
     pub created: u64,
     /// SHA-256, hex
     sha256: String,
-    /// The token itself, as 0.8 to 0.11 kept it: read to be checked, then
-    /// dropped (from 1.0 a token is shown once, its digest only is kept)
-    #[serde(default, skip_serializing)]
-    secret: Option<String>,
     #[serde(skip)]
     digest: [u8; 32],
 }
@@ -141,7 +135,7 @@ impl Tokens {
         let path = dir.join(FILE);
         let text = match std::fs::read_to_string(&path) {
             Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Tokens::take_old(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Tokens::default(),
             Err(e) => {
                 eprintln!("tokens: {} unreadable ({e}): every token refused", path.display());
                 return broken();
@@ -152,70 +146,13 @@ impl Tokens {
             return broken();
         };
         for k in &mut t.tokens {
-            match unhex(&k.sha256).filter(|d| k.secret.as_deref().is_none_or(|s| digest(s) == *d)) {
+            match unhex(&k.sha256) {
                 Some(d) => k.digest = d,
                 None => {
                     eprintln!("tokens: {} unreadable: every token refused", path.display());
                     return broken();
                 }
             }
-        }
-        if t.tokens.iter().any(|k| k.secret.is_some()) {
-            for k in &mut t.tokens {
-                k.secret = None;
-            }
-            match t.save(dir) {
-                Ok(()) => eprintln!("tokens: tokens no longer kept in {FILE}, their digests only (shown once from 1.0)"),
-                Err(e) => eprintln!("tokens: tokens still in {FILE} ({e}): kept as they were"),
-            }
-        }
-        t
-    }
-
-    /// The single MCP token of 0.7.x becomes one of the list
-    fn take_old(dir: &Path) -> Tokens {
-        #[derive(Deserialize)]
-        struct Old {
-            token_sha256: Option<String>,
-            write: String,
-            changed: u64,
-        }
-        let path = dir.join(OLD_FILE);
-        let text = match std::fs::read_to_string(&path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Tokens::default(),
-            Err(e) => {
-                eprintln!("tokens: {} unreadable ({e}): every token refused", path.display());
-                return Tokens { broken: true, ..Tokens::default() };
-            }
-        };
-        let old = serde_json::from_str::<Old>(&text).ok();
-        let scope = old.as_ref().and_then(|o| match o.write.as_str() {
-            "off" => Some(Scope::Read),
-            "on" => Some(Scope::Write),
-            "raw" => Some(Scope::Raw),
-            _ => None,
-        });
-        let (Some(old), Some(scope)) = (old, scope) else {
-            eprintln!("tokens: {} unreadable: every token refused", path.display());
-            return Tokens { broken: true, ..Tokens::default() };
-        };
-        // The page had MCP set: MCP_TOKEN no longer applied
-        let mut t = Tokens { env_off: vec!["MCP_TOKEN".into()], ..Tokens::default() };
-        if let Some(sha) = old.token_sha256 {
-            let Some(d) = unhex(&sha) else {
-                eprintln!("tokens: {} unreadable: every token refused", path.display());
-                return Tokens { broken: true, ..Tokens::default() };
-            };
-            t.tokens.push(Token { id: crate::util::crypto::token()[..12].to_string(), name: "MCP".into(), scope, servers: None, created: old.changed, sha256: sha, secret: None, digest: d });
-        }
-        if let Err(e) = t.save(dir) {
-            eprintln!("tokens: {OLD_FILE} not taken into {FILE} ({e}): every token refused");
-            return Tokens { broken: true, ..Tokens::default() };
-        }
-        match std::fs::remove_file(&path) {
-            Ok(()) => eprintln!("tokens: {OLD_FILE} taken into {FILE}"),
-            Err(e) => eprintln!("tokens: {OLD_FILE} taken into {FILE}, not removed ({e})"),
         }
         t
     }
@@ -311,7 +248,7 @@ impl Store {
         let token = format!("csu_{}", crate::util::crypto::token());
         let id = crate::util::crypto::token()[..12].to_string();
         let d = digest(&token);
-        let k = Token { id: id.clone(), name, scope, servers, created: now(), sha256: hex(&d), secret: None, digest: d };
+        let k = Token { id: id.clone(), name, scope, servers, created: now(), sha256: hex(&d), digest: d };
         let mut t = self.state.writing();
         let mut next = if t.broken { Tokens { env_off: self.env.iter().map(|e| e.var.to_string()).collect(), ..Tokens::default() } } else { t.clone() };
         next.tokens.push(k);
@@ -357,7 +294,7 @@ mod tests {
         // Kept, and read back
         let again = Store { state: RwLock::new(Tokens::load(&s.dir)), env: Vec::new(), used: Mutex::default(), dir: s.dir.clone() };
         assert_eq!(again.check(&token).map(|g| g.scope), Some(Scope::Status));
-        assert!(again.state.reading().tokens[0].secret.is_none() && !std::fs::read_to_string(s.dir.join(FILE)).unwrap().contains(&token));
+        assert!(!std::fs::read_to_string(s.dir.join(FILE)).unwrap().contains(&token));
         assert!(!again.mcp_on());
         // The environment's MCP token turned off; a refused change writes nothing
         let off = s.change(|t| {
@@ -374,13 +311,6 @@ mod tests {
         assert!(matches!(broken.change(|_| Ok::<_, Refused>(())), Err(Refused::Broken)));
         let (_, fresh) = broken.create("x".into(), Scope::Read, None).unwrap();
         assert!(broken.check(&fresh).is_some() && broken.check(&"s".repeat(40)).is_none());
-        // A kept token that does not match its digest: unreadable
-        std::fs::write(s.dir.join(FILE), format!("{{\"tokens\":[{{\"id\":\"a\",\"name\":\"a\",\"scope\":\"raw\",\"created\":0,\"sha256\":\"{}\",\"secret\":\"other\"}}]}}", hex(&digest("t")))).unwrap();
-        assert!(Tokens::load(&s.dir).broken);
-        // One kept by 0.8 to 0.11: still works, no longer written
-        std::fs::write(s.dir.join(FILE), format!("{{\"tokens\":[{{\"id\":\"a\",\"name\":\"a\",\"scope\":\"read\",\"created\":0,\"sha256\":\"{}\",\"secret\":\"t\"}}]}}", hex(&digest("t")))).unwrap();
-        let t = Tokens::load(&s.dir);
-        assert!(!t.broken && t.tokens[0].secret.is_none() && !std::fs::read_to_string(s.dir.join(FILE)).unwrap().contains("secret"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -396,19 +326,6 @@ mod tests {
         assert_eq!(Store::load(&cfg).check(&"m".repeat(40)).map(|g| g.scope), Some(Scope::Read));
         cfg.servers.truncate(1);
         assert_eq!(Store::load(&cfg).check(&"m".repeat(40)).map(|g| g.scope), Some(Scope::Write));
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn old_file() {
-        let (dir, s) = store("tokens-old");
-        std::fs::create_dir_all(&s.dir).unwrap();
-        let d = digest("old-token");
-        std::fs::write(s.dir.join(OLD_FILE), format!("{{\"token_sha256\":\"{}\",\"write\":\"raw\",\"changed\":5}}", hex(&d))).unwrap();
-        let t = Tokens::load(&s.dir);
-        assert_eq!((t.tokens.len(), t.tokens[0].scope, t.tokens[0].created, t.env_off.clone()), (1, Scope::Raw, 5, vec!["MCP_TOKEN".to_string()]));
-        assert!(!s.dir.join(OLD_FILE).exists() && s.dir.join(FILE).exists());
-        assert_eq!(Tokens::load(&s.dir), t);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

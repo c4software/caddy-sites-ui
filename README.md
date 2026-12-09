@@ -455,7 +455,7 @@ then an automation on these sensors (above 0 for a few minutes, above a threshol
 notification. Uptime Kuma (*HTTP(s) - Json Query*, `ok`) or Gatus (`[BODY].ok == true`) work the same way.
 
 Up to 0.3.0 the tool sent alerts itself (`ALERT_TELEGRAM_*`, `ALERT_WEBHOOK_URL`, `ALERTS`): these
-variables are now ignored, with a line in the agent's log at startup.
+variables are now ignored.
 
 ## Login
 
@@ -524,9 +524,7 @@ by their SHA-256: only the digest is kept, the token itself is shown once, when 
 `claude mcp add` or `curl` command (a token lost is replaced by a new one). The list shows
 when each was made and last used (since the start); rights change and a token is revoked from there, at once. `MCP_TOKEN` (with `MCP_WRITE`) and `STATUS_TOKEN` from the environment work as well
 and are listed with them; the page can turn them off. A file that cannot be read refuses every token until the
-page makes a new one. An MCP tool cannot see or change the tokens. The single MCP token of 0.7.0 to 0.7.3
-(`mcp.json`) is taken into the list at the first start; those that 0.8 to 0.11 kept to show again keep
-working, their text is taken out of `tokens.json` at the first start of 1.0.
+page makes a new one. An MCP tool cannot see or change the tokens.
 
 ## MCP server
 
