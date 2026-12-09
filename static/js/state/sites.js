@@ -33,10 +33,6 @@ export const sites = () => ({
   FILTERS,
   NO_TRAFFIC,
   sites: [],
-  /** Statistics per host, from the server */
-  stats: {},
-  /** State of each target checked by the server: { ok, error, since } */
-  health: {},
   /** Counters per site name, computed from stats + live requests */
   traffic: {},
   search: '',
@@ -44,17 +40,15 @@ export const sites = () => ({
   // Saved choice; without one, cards on narrow screens (the table needs width)
   layout: stored('sites-layout') || (window.innerWidth < 768 ? 'grid' : 'list'),
 
-  applySites(d) {
+  /** A server's sites (and its snippet roles); the list shows every server's, in their order */
+  setSites(srv, d) {
+    this.sitesBy[srv] = d.sites;
+    if (d.roles) this.setInfo(srv, { snippets: d.roles });
     // `key` names a site in lists and counters: its name, or server/name for all servers
-    this.sites = d.sites.map((s) => ({ ...s, server: '', key: s.name }));
-    if (d.roles) this.info.snippets = d.roles;
+    const names = this.allMode ? this.serverNames() : [''];
+    this.sites = names.flatMap((n) => (this.sitesBy[n] || []).map((s) => ({ ...s, server: n, key: n ? n + '/' + s.name : s.name })));
     this.knowHosts();
-  },
-  /** All servers: the sites of each, in the order of the servers */
-  mergeSites() {
-    this.sites = this.servers.flatMap((srv) => (this.sitesBy[srv.name] || []).map((s) => ({ ...s, server: srv.name, key: srv.name + '/' + s.name })));
-    this.knowHosts();
-    // A site's page asked before: once every server up has said its sites
+    // All servers, a site's page asked before: once every server up has said its sites
     const later = this.leaveLater;
     if (later && this.servers.filter((x) => x.online).every((x) => this.sitesBy[x.name])) {
       this.leaveLater = null;
@@ -78,10 +72,10 @@ export const sites = () => ({
       const d = await api('GET', '/api/sites');
       // The list only (the statistics come with the stream): kept when absent
       if (d.stats) {
-        this.stats = d.stats;
-        live.counts = new Map();
+        this.statsBy[''] = d.stats;
+        live.counts.delete('');
       }
-      this.applySites(d);
+      this.setSites('', d);
     } catch (e) {
       if (!quiet) this.toast('Lecture des sites impossible', e);
     }
@@ -98,7 +92,7 @@ export const sites = () => ({
     const all = {};
     for (const site of this.sites) {
       const out = { total: 0, blocked: 0, errors: 0, hour: 0, spark: new Array(24).fill(0) };
-      const stats = site.server ? this.statsBy[site.server] || {} : this.stats;
+      const stats = this.statsBy[site.server] || {};
       const counts = live.counts.get(site.server) || new Map();
       for (const h of hostsOf(site, stats, counts)) {
         const st = stats[h];
@@ -182,7 +176,7 @@ export const sites = () => ({
   },
 
   /** Checks of the targets of a site's server */
-  healthOf(s) { return (s && s.server ? this.healthBy[s.server] : this.health) || {}; },
+  healthOf(s) { return this.healthBy[(s && s.server) || ''] || {}; },
   /** Check of a target, if it was checked */
   upHealth(u, s) { return this.healthOf(s)[u]; },
   /** An enabled site with a target that does not answer */

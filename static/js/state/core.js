@@ -62,9 +62,10 @@ export const core = () => ({
   servers: [],
   server: '',
   centralVersion: '',
-  /** All servers: each one's info, statistics, target checks and sites, from its stream */
+  /** Each server's info, statistics, target checks and sites, from its stream
+   *  (by name; '' when one server is shown) */
   infoBy: {},
-  /** All servers: whose info the page shows */
+  /** Whose info the page shows (all servers: the first that answers) */
   infoServer: '',
   /** All servers: a site's page asked before the sites came */
   leaveLater: null,
@@ -312,94 +313,76 @@ export const core = () => ({
         setTimeout(() => this.connect(), 15000);
       } else this.conn = 'retry';
     };
+    // One server: requests come as unnamed messages
     es.onmessage = (m) => {
       try { this.addEvents([JSON.parse(m.data)], true); } catch { /* line ignored */ }
     };
+    // One server: its own events; all servers: each one's, with its name
+    // (one state per server, '' for the only one)
+    const all = this.allMode;
     const on = (name, fn) => es.addEventListener(name, (m) => {
-      try { fn(JSON.parse(m.data)); } catch (e) { console.error(name, e); }
+      try {
+        const v = JSON.parse(m.data);
+        if (all) fn(v.server, v.d);
+        else fn('', v);
+      } catch (e) { console.error(name, e); }
     });
-    if (this.allMode) return this.connectAll(es, on);
-    // On every (re)connection: the whole state, replacing the previous one
-    on('hello', (d) => {
-      Object.assign(this.info, d.info);
-      live.events = [];
-      live.pending = [];
-      this.addEvents(d.recent, false);
-      this.stats = d.stats;
-      this.health = d.health || {};
-      live.counts = new Map();
-      if (d.sites) this.applySites(d.sites);
+    if (all) es.onmessage = null;
+    let dashTimer = 0;
+    on('server', (srv, d) => {
+      const s = this.servers.find((x) => x.name === srv);
+      // Its sites stay shown during a break: its card says it is down
+      if (s) { s.online = d.online; s.error = d.error || ''; }
+    });
+    // On every (re)connection: the whole state of that server, replacing the previous one
+    on('hello', (srv, d) => {
+      this.setInfo(srv, d.info);
+      const other = (e) => (e.server || '') !== srv;
+      live.events = live.events.filter(other);
+      live.pending = live.pending.filter(other);
+      if (srv) for (const ev of d.recent || []) ev.server = srv;
+      this.addEvents(d.recent || [], false, all);
+      this.statsBy[srv] = d.stats || {};
+      this.healthBy[srv] = d.health || {};
+      live.counts.delete(srv);
+      if (d.sites) this.setSites(srv, d.sites);
       else this.computeTraffic();
       if (this.feedOn) this.feedEnter();
       if (graph.canvas) graph.rebuild();
       if (geomap.map) geomap.load();
-      this.loadBlocks();
+      if (!all) this.loadBlocks();
     });
-    on('sites', (d) => {
-      this.applySites(d);
+    on('req', (srv, d) => {
+      d.server = srv;
+      this.addEvents([d], true);
+    });
+    on('sites', (srv, d) => {
+      this.setSites(srv, d);
       // A site enabled or its addresses changed: its certificate may differ
-      if (this.view === 'site') this.loadSiteCerts();
+      if (!all && this.view === 'site') this.loadSiteCerts();
     });
-    on('blocks', (d) => (this.bl = d));
-    on('health', (d) => (this.health = d));
-    on('stats', (d) => {
-      if (this.view === 'tableau') this.loadDash();
-      Object.assign(this.info, d.info);
-      this.stats = d.stats;
-      live.counts = new Map();
+    // Blocks are a server's: none with all servers
+    on('blocks', (srv, d) => { if (!all) this.bl = d; });
+    on('health', (srv, d) => (this.healthBy[srv] = d));
+    on('stats', (srv, d) => {
+      this.statsBy[srv] = d.stats;
+      // Its info here is in part: what changes every minute
+      if (d.info) this.setInfo(srv, d.info);
+      live.counts.delete(srv);
       this.computeTraffic();
+      // All servers send theirs every minute: the dashboard is read again once
+      if (this.view === 'tableau') {
+        clearTimeout(dashTimer);
+        dashTimer = setTimeout(() => this.loadDash(), all ? 3000 : 0);
+      }
     });
   },
 
-  /** All servers: each agent's events, with its name, one state per server */
-  connectAll(es, on) {
-    es.onmessage = null;
-    const srvOf = (m) => m.server;
-    let dashTimer = 0;
-    on('server', (m) => {
-      const s = this.servers.find((x) => x.name === m.server);
-      // Its sites stay shown during a break, as with one server: its card says it is down
-      if (s) { s.online = m.d.online; s.error = m.d.error || ''; }
-    });
-    on('hello', (m) => {
-      const srv = srvOf(m), d = m.d;
-      this.infoBy[srv] = d.info;
-      if (srv === this.infoServer && d.info) this.info = { ...d.info };
-      live.events = live.events.filter((e) => e.server !== srv);
-      live.pending = live.pending.filter((e) => e.server !== srv);
-      for (const ev of d.recent || []) ev.server = srv;
-      this.addEvents(d.recent || [], false, true);
-      this.statsBy[srv] = d.stats || {};
-      this.healthBy[srv] = d.health || {};
-      live.counts.delete(srv);
-      if (d.sites) this.sitesBy[srv] = d.sites.sites;
-      this.mergeSites();
-      if (this.feedOn) this.feedEnter();
-      if (graph.canvas) graph.rebuild();
-      if (geomap.map) geomap.load();
-    });
-    on('req', (m) => {
-      m.d.server = m.server;
-      this.addEvents([m.d], true);
-    });
-    on('sites', (m) => {
-      this.sitesBy[m.server] = m.d.sites;
-      this.mergeSites();
-    });
-    on('health', (m) => (this.healthBy[m.server] = m.d));
-    on('stats', (m) => {
-      this.statsBy[m.server] = m.d.stats;
-      // Its info here is in part: what changes every minute
-      if (m.d.info) this.infoBy[m.server] = { ...this.infoBy[m.server], ...m.d.info };
-      if (m.d.info && m.server === this.infoServer) Object.assign(this.info, m.d.info);
-      live.counts.delete(m.server);
-      this.computeTraffic();
-      // Each server sends its own every minute: the dashboard is read again once
-      if (this.view === 'tableau') {
-        clearTimeout(dashTimer);
-        dashTimer = setTimeout(() => this.loadDash(), 3000);
-      }
-    });
+  /** A server's info, in part or whole; the page's own when it is the one shown */
+  setInfo(srv, part) {
+    if (!part) return;
+    this.infoBy[srv] = { ...this.infoBy[srv], ...part };
+    if (srv === this.infoServer) Object.assign(this.info, part);
   },
 
   addEvents(list, fresh, sorted = false) {
@@ -463,7 +446,7 @@ export const core = () => ({
   /** A host without the base domain (all servers: any server's) */
   shortHost(h) {
     h = String(h ?? '').replace(/^https?:\/\//, '');
-    const bases = this.allMode ? Object.values(this.infoBy).map((i) => i && i.base_domain) : [this.info?.base_domain];
+    const bases = [this.info, ...Object.values(this.infoBy)].map((i) => i && i.base_domain);
     const base = bases.filter((b) => b && h.endsWith(`.${b}`)).sort((a, b) => b.length - a.length)[0];
     return base ? h.slice(0, -base.length - 1) : h;
   },
