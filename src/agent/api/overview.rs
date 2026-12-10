@@ -23,7 +23,7 @@ const TOP_SITES: usize = 8;
 pub async fn get(State(app): Shared, Query(p): Query<Period>) -> ApiResult {
     let max = app.cfg.backlog_days.max(1) as i64 * 24;
     let hours = p.hours.unwrap_or(24).clamp(1, max);
-    let now = crate::util::time::now_secs() as i64;
+    let now = crate::util::time::now_secs();
     let list = app.site_list().map_err(|e| internal("Dossier des sites illisible", e))?;
     let site_hosts: Vec<(&sites::SiteInfo, Vec<String>)> = list
         .iter()

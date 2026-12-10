@@ -82,7 +82,7 @@ fn locations() {
     let mut zone = spec.clone();
     zone.protect = Some(Protect { zone: "app_mcp".into(), rate: 600 });
     assert!(zone.check(&sn()).unwrap_err().contains("zone"));
-    let mut redirect = spec.clone();
+    let mut redirect = spec;
     redirect.kind = Kind::Redirect;
     redirect.redirect_to = "https://x.example.com".into();
     (redirect.streaming, redirect.insecure_tls) = (false, false);
@@ -239,7 +239,7 @@ fn redirect_and_static() {
     for bad in ["srv", "/srv/../etc", "/srv/a b", "/srv/{x}"] {
         assert!(SiteSpec { root: bad.into(), ..s.clone() }.check(&sn()).is_err(), "{bad}");
     }
-    assert!(SiteSpec { streaming: true, ..s.clone() }.check(&sn()).is_err());
+    assert!(SiteSpec { streaming: true, ..s }.check(&sn()).is_err());
     // Two actions in one site, or root without file_server: text mode
     assert!(SiteSpec::from_text("a.example.com {\n\timport base_hsts\n\tredir https://b.example.com permanent\n\treverse_proxy a:1\n}\n", &sn()).is_none());
     assert!(SiteSpec::from_text("a.example.com {\n\timport base_hsts\n\troot * /srv\n}\n", &sn()).is_none());

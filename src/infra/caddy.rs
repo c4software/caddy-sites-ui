@@ -193,7 +193,7 @@ impl Caddy {
                         })
                     }
                 };
-                saved.push((path.clone(), old));
+                saved.push((path, old));
             }
         }
         for op in &ops {

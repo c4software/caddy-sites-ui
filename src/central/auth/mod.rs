@@ -56,14 +56,14 @@ pub struct Auth {
     keys: session::Keys,
     /// Login settings, short hash: sessions made with other ones are not taken
     fingerprint: String,
-    hours: u64,
+    hours: i64,
     secure: bool,
     /// Failed logins by client address, and the proxies telling it
     throttle: throttle::Throttle,
     /// Names the page may be asked by (against DNS rebinding), besides the sites' hosts
     hosts: Vec<String>,
     /// Sessions ended by a logout: id → end (seconds), kept in `revoked_file`
-    revoked: Mutex<HashMap<String, u64>>,
+    revoked: Mutex<HashMap<String, i64>>,
     revoked_file: PathBuf,
     /// Bumped at each logout: live streams check whether theirs ended
     pub logouts: tokio::sync::watch::Sender<u64>,
@@ -76,7 +76,7 @@ struct Session {
     /// Login settings it was made with (mode and fingerprint)
     m: String,
     /// End (seconds)
-    e: u64,
+    e: i64,
     /// Id, for a logout
     j: String,
 }
@@ -152,7 +152,7 @@ impl Auth {
         format!("{}csu{suffix}", if self.secure { "__Host-" } else { "" })
     }
 
-    fn set_cookie(&self, suffix: &str, value: &str, max_age: u64) -> HeaderValue {
+    fn set_cookie(&self, suffix: &str, value: &str, max_age: i64) -> HeaderValue {
         let secure = if self.secure { "; Secure" } else { "" };
         let c = format!("{}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}", self.cookie_name(suffix));
         HeaderValue::from_str(&c).unwrap_or_else(|_| HeaderValue::from_static(""))
@@ -224,7 +224,7 @@ impl Auth {
             std::future::pending::<()>().await;
         };
         tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
+            _ = tokio::time::sleep(Duration::from_secs(wait.max(0).unsigned_abs())) => {}
             _ = revoked => {}
         }
     }

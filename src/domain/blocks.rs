@@ -49,9 +49,10 @@ pub fn normalize(input: &str) -> Result<String, String> {
     let p: Option<u8> = prefix.map(|p| p.parse().map_err(|_| format!("plage invalide : {s}"))).transpose()?;
     // An IPv4 written as IPv6 (::ffff:a.b.c.d): as IPv4, its range 96 less
     let (addr, p) = match (addr, p) {
-        (IpAddr::V6(v6), p) if v6.to_ipv4_mapped().is_some() && p.is_none_or(|p| p >= 96) => {
-            (IpAddr::V4(v6.to_ipv4_mapped().unwrap()), p.map(|p| p - 96))
-        }
+        (IpAddr::V6(v6), p) if p.is_none_or(|p| p >= 96) => match v6.to_ipv4_mapped() {
+            Some(v4) => (IpAddr::V4(v4), p.map(|p| p - 96)),
+            None => (addr, p),
+        },
         x => x,
     };
     let Some(p) = p else { return Ok(addr.to_string()) };

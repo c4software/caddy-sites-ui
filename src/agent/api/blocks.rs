@@ -27,13 +27,13 @@ pub struct BlockBody {
 pub async fn add(State(app): Shared, Json(b): Json<BlockBody>) -> ApiResult {
     let ip = blocks::normalize(&b.ip).map_err(bad)?;
     let reason: String = b.reason.trim().chars().take(200).collect();
-    let t = now_secs() as i64;
+    let t = now_secs();
     let until = match b.hours {
         None | Some(0) => None,
         Some(h) if h <= blocks::MAX_HOURS => Some(t + h as i64 * 3600),
         Some(_) => return Err(bad("Durée trop longue : choisissez « sans limite »")),
     };
-    let mut entries = app.saved().blocks;
+    let mut entries = app.blocks();
     match entries.iter_mut().find(|e| e.ip == ip) {
         Some(e) => (e.until, e.reason) = (until, if reason.is_empty() { e.reason.clone() } else { reason }),
         None => entries.push(Block { ip, reason, added: t, until }),
@@ -51,7 +51,7 @@ pub struct IpBody {
 }
 
 pub async fn remove(State(app): Shared, Json(b): Json<IpBody>) -> ApiResult {
-    let mut entries = app.saved().blocks;
+    let mut entries = app.blocks();
     let before = entries.len();
     let ip = blocks::normalize(&b.ip).unwrap_or_else(|_| b.ip.trim().to_string());
     entries.retain(|e| e.ip != ip);

@@ -11,12 +11,12 @@ pub fn now() -> f64 {
     since_epoch().as_secs_f64()
 }
 
-/// Unix time, whole seconds
-pub fn now_secs() -> u64 {
-    since_epoch().as_secs()
+/// Unix time, whole seconds: the type of every date the program keeps
+pub fn now_secs() -> i64 {
+    i64::try_from(since_epoch().as_secs()).unwrap_or(i64::MAX)
 }
 
 /// Unix time, milliseconds
 pub fn now_ms() -> u64 {
-    since_epoch().as_millis() as u64
+    u64::try_from(since_epoch().as_millis()).unwrap_or(u64::MAX)
 }

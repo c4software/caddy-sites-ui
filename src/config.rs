@@ -111,7 +111,7 @@ pub struct Config {
     /// Docker API for container suggestions: unix:// socket or tcp:// socket proxy
     pub docker: Option<crate::infra::docker::Endpoint>,
     /// Seconds between two checks of the targets; none: not checked
-    pub health_interval: Option<u64>,
+    pub health_interval: Option<i64>,
     pub base_domain: String,
     pub home: Home,
     pub snippets: Snippets,
@@ -130,7 +130,7 @@ pub struct AuthConfig {
     pub password: Option<String>,
     /// Signs the session cookies; none: a key kept in STATE_DIR
     pub session_secret: Option<String>,
-    pub session_hours: u64,
+    pub session_hours: i64,
     /// Address of the page as the browser sees it (https://…), for the OIDC callback
     pub public_url: Option<String>,
     /// Bearer token that may read /api/status without a session
@@ -265,7 +265,7 @@ impl Config {
             password_hash: opt("AUTH_PASSWORD_HASH"),
             password: var("AUTH_PASSWORD").filter(|v| !v.is_empty()),
             session_secret: opt("SESSION_SECRET"),
-            session_hours: env("SESSION_HOURS", "168").trim().parse().unwrap_or(168).clamp(1, 24 * 90),
+            session_hours: env("SESSION_HOURS", "168").trim().parse::<u64>().unwrap_or(168).clamp(1, 24 * 90).cast_signed(),
             public_url: opt("PUBLIC_URL").map(|u| u.trim_end_matches('/').to_string()),
             status_token: opt("STATUS_TOKEN"),
             insecure_cookies: on("AUTH_INSECURE_COOKIES"),
@@ -309,7 +309,7 @@ impl Config {
             docker: crate::infra::docker::endpoint(&env("DOCKER_HOST", "unix:///var/run/docker.sock")),
             health_interval: match env("HEALTH_INTERVAL", "30").parse::<u64>() {
                 Ok(0) => None,
-                Ok(s) => Some(s.max(5)),
+                Ok(s) => Some(i64::try_from(s.max(5)).unwrap_or(i64::MAX)),
                 Err(_) => Some(30),
             },
             base_domain: env("BASE_DOMAIN", "example.com"),

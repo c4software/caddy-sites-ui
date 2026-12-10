@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 pub async fn get(State(app): Shared) -> ApiResult {
-    let t = now_secs() as i64;
+    let t = now_secs();
     let list = app.site_list().map_err(|e| internal("sites illisibles", e))?;
 
     // Targets that do not answer, with the enabled sites using them. Checked
@@ -32,14 +32,14 @@ pub async fn get(State(app): Shared) -> ApiResult {
             by_target.entry(u.as_str()).or_default().push(site.name.clone());
         }
     }
-    let mut down: Vec<(&str, Vec<String>, u64, String)> = by_target
+    let mut down: Vec<(&str, Vec<String>, i64, String)> = by_target
         .into_iter()
         .filter_map(|(u, sites)| health.get(u).filter(|h| !h.ok).map(|h| (u, sites, h.since, h.error.clone())))
         .collect();
     down.sort();
     let down: Vec<Value> = down
         .into_iter()
-        .map(|(u, sites, since, error)| json!({ "target": u, "sites": sites, "since": since, "minutes": (t - since as i64).max(0) / 60, "error": error }))
+        .map(|(u, sites, since, error)| json!({ "target": u, "sites": sites, "since": since, "minutes": (t - since).max(0) / 60, "error": error }))
         .collect();
 
     // Last 5 whole minutes and the current one

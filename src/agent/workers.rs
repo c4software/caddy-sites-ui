@@ -52,7 +52,7 @@ pub fn spawn_health(app: Arc<App>) {
         return;
     };
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(std::time::Duration::from_secs(every));
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(every.unsigned_abs()));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {

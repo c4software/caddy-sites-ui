@@ -19,7 +19,7 @@ fn discover(app: &App) -> Vec<snippets::SnippetInfo> {
 pub async fn get(State(app): Shared) -> ApiResult {
     let found = discover(&app);
     Ok(Json(json!({
-        "roles": app.saved().roles,
+        "roles": app.snippets(),
         "snippets": found,
         "snippets_file": app.snippets_file(&found),
         "used": app.usage(),

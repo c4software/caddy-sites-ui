@@ -26,7 +26,7 @@ use std::time::Duration;
 
 /// Nothing runs in the background: the agents are checked while the page,
 /// MCP or a monitoring tool was used this recently, or a stream is open
-const IN_USE: u64 = 60;
+const IN_USE: i64 = 60;
 
 pub type HttpClient = Client<HttpConnector, axum::body::Body>;
 
@@ -39,7 +39,7 @@ pub struct Seen {
     pub incompatible: bool,
     pub error: String,
     /// Seconds
-    pub last_ok: u64,
+    pub last_ok: i64,
     /// AGENT_READONLY on the agent: the page offers no change there
     pub read_only: bool,
     /// When it was last checked (none: never)
@@ -56,7 +56,7 @@ pub struct Server {
 /// What uses the central: when last, and the streams open
 #[derive(Default)]
 pub struct Use {
-    last: std::sync::atomic::AtomicU64,
+    last: std::sync::atomic::AtomicI64,
     open: std::sync::atomic::AtomicUsize,
     wake: tokio::sync::Notify,
     /// One check of the agents at a time when a request finds them not checked lately

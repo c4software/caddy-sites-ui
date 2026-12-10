@@ -25,7 +25,7 @@ const MAX_ITEMS: usize = 16;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     /// Unix seconds
-    pub t: u64,
+    pub t: i64,
     /// Name of the token used
     pub token: String,
     pub tool: String,
@@ -211,7 +211,7 @@ mod tests {
     fn kept_and_cut() {
         let dir = std::env::temp_dir().join(format!("csu-mcplog-{}-{}", std::process::id(), crate::util::crypto::token()));
         let log = Log::load(&dir);
-        let e = |i: usize, write: bool| Entry { t: i as u64, token: "Claude".into(), tool: "x".into(), args: "{}".into(), write, ok: true, error: None, ms: 1 };
+        let e = |i: usize, write: bool| Entry { t: i64::try_from(i).unwrap(), token: "Claude".into(), tool: "x".into(), args: "{}".into(), write, ok: true, error: None, ms: 1 };
         for i in 0..2 * MAX + 5 {
             log.add(e(i, i % 2 == 0));
         }
@@ -219,7 +219,7 @@ mod tests {
         assert_eq!(again.entries.locked().len(), MAX);
         assert!(*again.file.locked() < 2 * MAX);
         let r = again.recent(3, true);
-        assert_eq!(r[0].t, (2 * MAX + 4) as u64);
+        assert_eq!(r[0].t, i64::try_from(2 * MAX + 4).unwrap());
         assert!(r.iter().all(|x| x.write));
         // A line cut by a crash: the rest is kept, and the file written again
         let path = dir.join(FILE);

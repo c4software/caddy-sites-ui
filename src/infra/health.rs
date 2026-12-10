@@ -7,7 +7,7 @@
 use crate::util::sync::Locked;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -17,7 +17,7 @@ const TARGET_TIMEOUT: Duration = Duration::from_secs(6);
 /// Addresses of a name tried
 const MAX_ADDRS: usize = 4;
 /// How long the checks go on after a monitoring tool asked (seconds)
-const WATCHED: u64 = 15 * 60;
+const WATCHED: i64 = 15 * 60;
 /// Targets checked at the same time
 const PARALLEL: usize = 16;
 
@@ -34,7 +34,7 @@ pub struct Health {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub error: String,
     /// Since when it is in this state (seconds)
-    pub since: u64,
+    pub since: i64,
 }
 
 #[derive(Default)]
@@ -43,8 +43,8 @@ pub struct Checks {
     /// Check again now (after a change of the sites)
     pub now: tokio::sync::Notify,
     /// When the last check ended, and when a monitoring tool last asked (seconds)
-    checked: AtomicU64,
-    asked: AtomicU64,
+    checked: AtomicI64,
+    asked: AtomicI64,
     /// One check at a time: two would write the state out of order
     running: tokio::sync::Mutex<()>,
 }
@@ -159,7 +159,7 @@ impl Checks {
 
     /// Checks when the state is older than `max_age` seconds (a check
     /// running meanwhile is waited for, and counts); true when a state changed
-    pub async fn refresh(&self, max_age: u64, upstreams: impl FnOnce() -> Vec<String>) -> bool {
+    pub async fn refresh(&self, max_age: i64, upstreams: impl FnOnce() -> Vec<String>) -> bool {
         if self.age() <= max_age {
             return false;
         }
@@ -171,8 +171,8 @@ impl Checks {
     }
 
     /// Seconds since the last check (all of them when there was none)
-    pub fn age(&self) -> u64 {
-        (crate::util::time::now_secs()).saturating_sub(self.checked.load(Ordering::Relaxed))
+    pub fn age(&self) -> i64 {
+        crate::util::time::now_secs().saturating_sub(self.checked.load(Ordering::Relaxed))
     }
 
     /// A monitoring tool asked for the state: the checks go on for a while
@@ -182,7 +182,7 @@ impl Checks {
 
     /// Checks are needed while a page is open, or a monitoring tool asked lately
     pub fn wanted(&self, pages: usize) -> bool {
-        pages > 0 || (crate::util::time::now_secs()).saturating_sub(self.asked.load(Ordering::Relaxed)) < WATCHED
+        pages > 0 || crate::util::time::now_secs().saturating_sub(self.asked.load(Ordering::Relaxed)) < WATCHED
     }
 
     pub fn snapshot(&self) -> HashMap<String, Health> {

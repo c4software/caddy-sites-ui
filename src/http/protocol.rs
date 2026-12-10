@@ -11,13 +11,13 @@ pub const USER_HEADER: &str = "x-csu-user";
 #[derive(Clone)]
 pub struct User {
     pub name: String,
-    pub end: u64,
+    pub end: i64,
     pub id: String,
 }
 
 impl User {
     /// A user of no session (the MCP token, the central as an agent sees it)
     pub fn named(name: &str) -> User {
-        User { name: name.to_string(), end: u64::MAX, id: String::new() }
+        User { name: name.to_string(), end: i64::MAX, id: String::new() }
     }
 }

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 /// Kind of the signed cookie of a login under way
 const PENDING_KIND: &str = "oidc-login";
 /// How long a login may take at the provider
-pub const PENDING_SECS: u64 = 600;
+pub const PENDING_SECS: i64 = 600;
 /// Provider settings are read again after this
 const META_TTL: Duration = Duration::from_secs(3600);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
@@ -37,7 +37,7 @@ pub struct Pending {
     nonce: String,
     verifier: String,
     pub next: String,
-    exp: u64,
+    exp: i64,
 }
 
 pub struct Oidc {
@@ -196,7 +196,7 @@ impl Oidc {
                     }
                 }
                 Ok(_) => eprintln!("auth: OIDC userinfo for another subject, ignored"),
-                Err(e) => eprintln!("auth: OIDC userinfo: {}", crate::util::text::loggable(&e.to_string())),
+                Err(e) => eprintln!("auth: OIDC userinfo: {}", crate::util::text::loggable(&e)),
             }
         }
         let groups = strings(&claims[&self.cfg.groups_claim]);
@@ -228,7 +228,7 @@ impl Oidc {
         if !aud.contains(&self.cfg.client_id) || azp == Some(false) || (aud.len() > 1 && azp.is_none()) {
             return Err("id_token for another client".into());
         }
-        if c["exp"].as_u64().is_none_or(|e| e.saturating_add(60) < now()) {
+        if c["exp"].as_i64().is_none_or(|e| e.saturating_add(60) < now()) {
             return Err("id_token expired".into());
         }
         if c["nonce"].as_str() != Some(nonce) {
@@ -352,7 +352,7 @@ mod tests {
             assert!(o.check_id_token(&jwt(c), "https://id.example.com", "n").is_err(), "{k}");
         }
         // Several audiences: this one must be the authorized party
-        let mut c = good.clone();
+        let mut c = good;
         c["aud"] = serde_json::json!(["csu", "other"]);
         assert!(o.check_id_token(&jwt(c.clone()), "https://id.example.com", "n").is_err());
         c["azp"] = serde_json::json!("csu");

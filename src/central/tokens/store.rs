@@ -55,7 +55,7 @@ pub struct Token {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub servers: Option<Vec<String>>,
     /// Unix seconds
-    pub created: u64,
+    pub created: i64,
     /// SHA-256, hex
     sha256: String,
     #[serde(skip)]
@@ -103,7 +103,7 @@ pub struct Store {
     pub state: RwLock<Tokens>,
     pub env: Vec<EnvToken>,
     /// Last use of each token since the start (id → Unix seconds)
-    used: Mutex<HashMap<String, u64>>,
+    used: Mutex<HashMap<String, i64>>,
     dir: PathBuf,
 }
 
@@ -224,7 +224,7 @@ impl Store {
         !t.broken && (t.tokens.iter().any(|k| k.scope.mcp()) || self.env.iter().any(|e| e.scope.mcp() && !t.env_off.iter().any(|v| v == e.var)))
     }
 
-    pub fn used(&self, id: &str) -> Option<u64> {
+    pub fn used(&self, id: &str) -> Option<i64> {
         self.used.locked().get(id).copied()
     }
 

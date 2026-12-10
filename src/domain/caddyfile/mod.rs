@@ -72,7 +72,9 @@ pub fn tokenize(line: &str) -> Option<Vec<String>> {
 
 /// Reads a Caddyfile fragment into a tree of directives and blocks.
 pub fn parse(text: &str) -> Result<Vec<Node>, String> {
-    let mut stack: Vec<Node> = vec![Node { tokens: vec![], children: Some(vec![]), span: (0, 0) }];
+    // Top level, then the blocks still open with what they hold so far
+    let mut root: Vec<Node> = Vec::new();
+    let mut open: Vec<(Node, Vec<Node>)> = Vec::new();
     for (n, line) in text.lines().enumerate() {
         let mut tokens = tokenize(line).ok_or_else(|| format!("line {}: unclosed quote", n + 1))?;
         if tokens.is_empty() {
@@ -82,15 +84,15 @@ pub fn parse(text: &str) -> Result<Vec<Node>, String> {
             return Err(format!("line {}: heredoc", n + 1));
         }
         if tokens.len() == 1 && tokens[0] == "}" {
-            if stack.len() < 2 {
+            let Some((mut node, children)) = open.pop() else {
                 return Err(format!("line {}: unexpected }}", n + 1));
-            }
-            let mut node = stack.pop().unwrap();
+            };
             node.span.1 = n;
-            stack.last_mut().unwrap().children.as_mut().unwrap().push(node);
+            node.children = Some(children);
+            open.last_mut().map_or(&mut root, |(_, c)| c).push(node);
             continue;
         }
-        let opens = tokens.last().map(|t| t == "{").unwrap_or(false);
+        let opens = tokens.last().is_some_and(|t| t == "{");
         if opens {
             tokens.pop();
         }
@@ -98,16 +100,17 @@ pub fn parse(text: &str) -> Result<Vec<Node>, String> {
         if tokens.iter().any(|t| t == "{" || t == "}") {
             return Err(format!("line {}: brace in the middle of a line", n + 1));
         }
+        let node = Node { tokens, children: None, span: (n, n) };
         if opens {
-            stack.push(Node { tokens, children: Some(vec![]), span: (n, n) });
-            continue;
+            open.push((node, Vec::new()));
+        } else {
+            open.last_mut().map_or(&mut root, |(_, c)| c).push(node);
         }
-        stack.last_mut().unwrap().children.as_mut().unwrap().push(Node { tokens, children: None, span: (n, n) });
     }
-    if stack.len() != 1 {
+    if !open.is_empty() {
         return Err("unclosed block".into());
     }
-    Ok(stack.pop().unwrap().children.unwrap())
+    Ok(root)
 }
 
 /// Comment lines at the top of the file, before anything else

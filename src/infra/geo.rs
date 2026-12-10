@@ -31,15 +31,15 @@ const MAX_AGE: Duration = Duration::from_secs(33 * 86400);
 const MAX_DB: u64 = 400 << 20;
 
 /// (year, month) of a Unix timestamp
-fn year_month(secs: u64) -> (i64, u32) {
+fn year_month(secs: i64) -> (i64, i64) {
     // Civil date from days since 1970-01-01 (H. Hinnant's algorithm)
-    let z = (secs / 86400) as i64 + 719468;
+    let z = secs.div_euclid(86400) + 719468;
     let era = z.div_euclid(146097);
     let doe = z - era * 146097;
     let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
     (y, m)
 }
@@ -88,7 +88,7 @@ impl Geo {
         let (y0, m0) = year_month(now);
         for back in 0..3i64 {
             // This month, then the two before (calendar months, not 20-day steps)
-            let months = y0 * 12 + (m0 as i64 - 1) - back;
+            let months = y0 * 12 + (m0 - 1) - back;
             let (y, m) = (months.div_euclid(12), months.rem_euclid(12) + 1);
             let url = format!("https://download.db-ip.com/free/dbip-city-lite-{y}-{m:02}.mmdb.gz");
             let tmp = path.with_extension("download");

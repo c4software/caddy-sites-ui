@@ -38,7 +38,7 @@ pub fn certs_view(app: &App, list: &[crate::domain::sites::SiteInfo]) -> CertsVi
     // Per certificate (index in `all`): the hosts it serves
     let mut serves: Vec<Vec<Served>> = (0..all.len()).map(|_| Vec::new()).collect();
     let mut missing = Vec::new();
-    let now = crate::util::time::now_secs() as i64;
+    let now = crate::util::time::now_secs();
     for s in list.iter().filter(|s| s.enabled) {
         for host in s.hosts.iter().filter_map(|h| certs::tls_host(h)) {
             let served = Served { site: s.name.clone(), host: host.clone() };

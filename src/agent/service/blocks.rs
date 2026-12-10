@@ -51,19 +51,19 @@ pub struct BlockState {
 }
 
 pub fn state(app: &App) -> BlockState {
-    let saved = app.saved();
-    let name = &saved.block_snippet;
+    let (name, roles, entries) = app.read_saved(|s| (s.block_snippet.clone(), s.roles.clone(), s.blocks.clone()));
+    let name = &name;
     let found = snippets::discover(&app.cfg.conf_dir, &app.cfg.caddyfile);
     let exists = found.iter().any(|s| s.name == *name);
     let managed = ours(app, name, &found);
     let usage = app.usage();
     let users = usage.get(name).cloned().unwrap_or_default();
-    let bases: Vec<BaseImport> = base_snippets(&saved.roles).into_iter().map(|b| BaseImport { imports: app.reaches(&b, name), name: b }).collect();
+    let bases: Vec<BaseImport> = base_snippets(&roles).into_iter().map(|b| BaseImport { imports: app.reaches(&b, name), name: b }).collect();
     let order = std::fs::read_to_string(&app.cfg.caddyfile).map(|t| blocks::abort_first(&t)).unwrap_or(false);
     let ready = exists && managed && order && !bases.is_empty() && bases.iter().all(|b| b.imports);
     BlockState {
         snippet: name.clone(),
-        entries: saved.blocks.clone(),
+        entries,
         exists,
         managed,
         order_first: order,
@@ -98,9 +98,7 @@ fn foreign(name: &str) -> ApiError {
 /// Makes blocking apply everywhere, in one change checked by Caddy:
 /// the snippet, `import` in the base snippets, `order abort first`
 pub async fn setup(app: &App) -> Result<(), ApiError> {
-    let saved = app.saved();
-    let name = saved.block_snippet.clone();
-    let bases = base_snippets(&saved.roles);
+    let (name, bases, ips) = app.read_saved(|s| (s.block_snippet.clone(), base_snippets(&s.roles), s.blocks.iter().map(|b| b.ip.clone()).collect::<Vec<String>>()));
     if bases.is_empty() {
         return Err(bad("Aucun snippet de base choisi dans les réglages : le blocage n'aurait pas d'effet"));
     }
@@ -122,7 +120,6 @@ pub async fn setup(app: &App) -> Result<(), ApiError> {
         let path = app.snippet_path(&name, &found)?;
         let i = text_of(path, &mut files)?;
         // Before the snippets importing it, for whoever reads the file
-        let ips: Vec<String> = saved.blocks.iter().map(|b| b.ip.clone()).collect();
         files[i].1 = blocks::insert_first(&files[i].1, &blocks::render(&name, &ips));
     }
     for b in &bases {
@@ -145,19 +142,19 @@ pub async fn setup(app: &App) -> Result<(), ApiError> {
 
 /// Takes out the blocks that expired; called every minute
 pub async fn expire(app: &App) {
-    let t = now_secs() as i64;
-    if !app.saved().blocks.iter().any(|b| b.until.is_some_and(|u| u <= t)) {
+    let t = now_secs();
+    if !app.read_saved(|s| s.blocks.iter().any(|b| b.until.is_some_and(|u| u <= t))) {
         return;
     }
     let _one = app.edit.lock().await;
-    let mut entries = app.saved().blocks;
+    let mut entries = app.blocks();
     let before = entries.len();
     entries.retain(|b| b.until.is_none_or(|u| u > t));
     if entries.len() == before {
         return;
     }
     match write(app, entries).await {
-        Ok(()) => eprintln!("blocks: {} expired", before - app.saved().blocks.len()),
+        Ok(()) => eprintln!("blocks: {} expired", before - app.read_saved(|s| s.blocks.len())),
         Err(ApiError(_, msg, detail)) => eprintln!("blocks: expiry not applied: {msg} {detail}"),
     }
 }

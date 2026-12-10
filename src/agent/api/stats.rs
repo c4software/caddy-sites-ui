@@ -22,7 +22,7 @@ pub async fn site(State(app): Shared, Path(name): Path<String>, Query(p): Query<
     let hosts = crate::agent::service::traffic::hosts_of(&site);
     let max = app.cfg.backlog_days.max(1) as i64 * 24;
     let hours = p.hours.unwrap_or(24).clamp(1, max);
-    let now = crate::util::time::now_secs() as i64;
+    let now = crate::util::time::now_secs();
     // Statistics read under the lock, the answer built after
     let (r, ips) = {
         let agg = app.logs.agg.locked();

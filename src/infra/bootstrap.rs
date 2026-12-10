@@ -84,7 +84,7 @@ pub fn init_conf(cfg: &Config) -> anyhow::Result<()> {
             streaming: true,
             ..Default::default()
         };
-        let sn = b.saved.roles.clone();
+        let sn = b.saved.roles;
         spec.check(&sn).map_err(|e| anyhow::anyhow!("UI_HOST: {e}"))?;
         write_owned(&cfg.sites_dir.join("caddy-ui.caddy"), spec.render(&sn).as_bytes(), &cfg.conf_dir)?;
     }

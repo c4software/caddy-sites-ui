@@ -253,6 +253,17 @@ impl App {
     pub fn saved(&self) -> settings::Saved {
         self.settings.reading().clone()
     }
+
+    /// Reads the saved settings without copying them; `f` must not call back
+    /// into the settings (the lock is held)
+    pub fn read_saved<R>(&self, f: impl FnOnce(&settings::Saved) -> R) -> R {
+        f(&self.settings.reading())
+    }
+
+    /// Copy of the blocked addresses, to change and write
+    pub fn blocks(&self) -> Vec<crate::domain::blocks::Block> {
+        self.read_saved(|s| s.blocks.clone())
+    }
 }
 
 /// A configuration file, read for a change
