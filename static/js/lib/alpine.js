@@ -63,7 +63,7 @@ export function compose(...parts) {
  * once the page is ready, and unmounts it when the element leaves the page.
  */
 export function mountDirective(Alpine, drawings) {
-  Alpine.directive('mount', (el, { expression }, { evaluate, cleanup }) => {
+  Alpine.directive('mount', (el, { expression }, { cleanup }) => {
     const drawing = drawings[expression.trim()];
     if (!drawing) return console.error(`x-mount : inconnu ${expression}`);
     let alive = true;
@@ -71,10 +71,14 @@ export function mountDirective(Alpine, drawings) {
       alive = false;
       drawing.unmount();
     });
-    // Once the page is ready and laid out (the view may have just been shown)
-    Promise.resolve(evaluate('ready'))
-      .then(() => new Promise((r) => Alpine.nextTick(() => requestAnimationFrame(r))))
-      .then(() => alive && el.isConnected && drawing.mount(el))
-      .catch(() => { /* page not started: error already shown */ });
+    // Once the page is ready and laid out (the view may have just been shown).
+    // The promise itself: evaluate() hands a promise's value on later and returns undefined
+    Promise.resolve(Alpine.$data(el).ready)
+      .then(
+        () => new Promise((r) => Alpine.nextTick(() => requestAnimationFrame(r)))
+          .then(() => alive && el.isConnected && drawing.mount(el))
+          .catch((e) => console.error(`x-mount : ${expression}`, e)),
+        () => { /* page not started: error already shown */ },
+      );
   });
 }
