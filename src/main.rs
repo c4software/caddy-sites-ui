@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 fn main() -> anyhow::Result<()> {
     // `caddy-sites-ui hash-password`: the hash of the password read on stdin, for AUTH_PASSWORD_HASH
-    if std::env::args().nth(1).as_deref() == Some("hash-password") {
+    if std::env::args_os().nth(1).is_some_and(|a| a == "hash-password") {
         let mut pw = String::new();
         std::io::stdin().read_line(&mut pw)?;
         let pw = pw.trim_end_matches(['\r', '\n']);
