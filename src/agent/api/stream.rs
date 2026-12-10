@@ -39,7 +39,7 @@ pub async fn events(State(app): Shared) -> Sse<impl Stream<Item = Result<Event, 
         "health": app.health.snapshot(),
     });
     let first = tokio_stream::once(Ok(Event::default().event("hello").data(hello.to_string())));
-    let live = requests.merge(named).take_while(|e| e.is_some()).filter_map(|e| e.map(Ok));
+    let live = requests.merge(named).take_while(std::option::Option::is_some).filter_map(|e| e.map(Ok));
     // Ends when the server stops (it does not wait for the open pages);
     // the central ends it when the page's session ends
     let mut closing = app.closing.subscribe();

@@ -2,7 +2,7 @@
 //! access log live (feed, map, graph), for one or more Caddy servers.
 //! MODE=agent next to each Caddy (files, logs, certificates); MODE=central
 //! for the page, which drives the agents: login through OIDC, one user from
-//! the environment, or none (behind Caddy's forward_auth or an access
+//! the environment, or none (behind Caddy's `forward_auth` or an access
 //! list), and an MCP server at /mcp for AI agents.
 //!
 //! Layout, each layer using only those below it:
@@ -63,7 +63,7 @@ async fn stopped(closing: tokio::sync::watch::Sender<bool>) {
     };
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
-        _ = term => {}
+        () = term => {}
     }
     eprintln!("stopping: waiting for the requests running");
     closing.send_replace(true);

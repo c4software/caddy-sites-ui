@@ -32,7 +32,7 @@ pub fn refused_origin(req: &Request) -> Option<Response> {
         return Some(refuse(StatusCode::FORBIDDEN, "Requête venant d'un autre site"));
     }
     let read = req.method() == Method::GET || req.method() == Method::HEAD;
-    if !read && req.headers().get("x-requested-by").map(|v| v != "caddy-sites-ui").unwrap_or(true) {
+    if !read && req.headers().get("x-requested-by").is_none_or(|v| v != "caddy-sites-ui") {
         return Some(refuse(StatusCode::FORBIDDEN, "En-tête x-requested-by manquant"));
     }
     None

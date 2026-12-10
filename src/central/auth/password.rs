@@ -1,5 +1,5 @@
-//! The password of AUTH_USER: an Argon2 hash (AUTH_PASSWORD_HASH, made by
-//! `caddy-sites-ui hash-password`), or the password itself (AUTH_PASSWORD).
+//! The password of `AUTH_USER`: an Argon2 hash (`AUTH_PASSWORD_HASH`, made by
+//! `caddy-sites-ui hash-password`), or the password itself (`AUTH_PASSWORD`).
 
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
@@ -35,7 +35,7 @@ impl Stored {
     }
 }
 
-/// Argon2id hash of a password, as AUTH_PASSWORD_HASH takes it
+/// Argon2id hash of a password, as `AUTH_PASSWORD_HASH` takes it
 pub fn hash(password: &str) -> anyhow::Result<String> {
     let salt = SaltString::encode_b64(&crate::util::crypto::random::<16>()).map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(Argon2::default().hash_password(password.as_bytes(), &salt).map_err(|e| anyhow::anyhow!("{e}"))?.to_string())

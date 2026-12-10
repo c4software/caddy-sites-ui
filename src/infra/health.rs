@@ -1,4 +1,4 @@
-//! Target health: every HEALTH_INTERVAL seconds (30; 0: off), a TCP connection to each target of the
+//! Target health: every `HEALTH_INTERVAL` seconds (30; 0: off), a TCP connection to each target of the
 //! enabled sites. Only the state is checked (does the port answer?), not the
 //! application. Targets that cannot be checked from here are left out:
 //! placeholders (`{…}`), Unix sockets, and loopback addresses (they are
@@ -21,7 +21,7 @@ const WATCHED: i64 = 15 * 60;
 /// Targets checked at the same time
 const PARALLEL: usize = 16;
 
-/// Loopback or unspecified (0.0.0.0, ::): this container, not Caddy's
+/// Loopback or unspecified (0.0.0.0, `::)`: this container, not Caddy's
 fn local_ip(ip: std::net::IpAddr) -> bool {
     let ip = crate::util::net::unmapped(ip);
     ip.is_loopback() || ip.is_unspecified()

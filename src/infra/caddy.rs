@@ -49,12 +49,11 @@ fn clean(output: &str) -> String {
         match serde_json::from_str::<serde_json::Value>(line) {
             Ok(v) if v["level"] == "error" => {
                 let msg = v["msg"].as_str().unwrap_or("").to_string();
-                let err = v["error"].as_str().map(|e| format!(" : {e}")).unwrap_or_default();
+                let err = v["error"].as_str().map_or_default(|e| format!(" : {e}"));
                 errors.push(format!("{msg}{err}"));
             }
-            Ok(_) => {}
             Err(_) if line.trim_start().starts_with("Error") => errors.push(line.trim().to_string()),
-            Err(_) => {}
+            Ok(_) | Err(_) => {}
         }
     }
     errors.dedup();
@@ -284,13 +283,13 @@ pub(crate) mod tests {
     /// writes each call in `calls`
     pub(crate) fn fake(tag: &str) -> (PathBuf, Arc<Config>) {
         use std::os::unix::fs::PermissionsExt;
+        // Written once for all tests: a file being written while another
+        // test forks cannot be run (text file busy)
+        static BIN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
         let dir = std::env::temp_dir().join(format!("csu-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("sites")).unwrap();
         std::fs::write(dir.join("Caddyfile"), "import sites/*.caddy\n").unwrap();
-        // Written once for all tests: a file being written while another
-        // test forks cannot be run (text file busy)
-        static BIN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
         let bin = BIN
             .get_or_init(|| {
                 let bin = std::env::temp_dir().join(format!("csu-fake-caddy-{}", std::process::id()));

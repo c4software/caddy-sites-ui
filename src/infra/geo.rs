@@ -25,7 +25,7 @@ pub struct Geo {
 }
 
 const FILE: &str = "dbip-city-lite.mmdb";
-const MAX_AGE: Duration = Duration::from_secs(33 * 86400);
+const MAX_AGE: Duration = Duration::from_hours(792);
 
 /// Largest database accepted (the City Lite one is ~130 MB)
 const MAX_DB: u64 = 400 << 20;
@@ -33,14 +33,14 @@ const MAX_DB: u64 = 400 << 20;
 /// (year, month) of a Unix timestamp
 fn year_month(secs: i64) -> (i64, i64) {
     // Civil date from days since 1970-01-01 (H. Hinnant's algorithm)
-    let z = secs.div_euclid(86400) + 719468;
-    let era = z.div_euclid(146097);
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let z = secs.div_euclid(86400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
     (y, m)
 }
 
@@ -52,7 +52,7 @@ impl Geo {
     }
 
     pub fn ready(&self) -> bool {
-        self.reader.read().map(|r| r.is_some()).unwrap_or(false)
+        self.reader.read().is_ok_and(|r| r.is_some())
     }
 
     fn path(&self) -> Option<PathBuf> {
@@ -131,7 +131,7 @@ impl Geo {
                     Err(e) => eprintln!("geo: {e}"),
                 }
             }
-            std::thread::sleep(Duration::from_secs(12 * 3600));
+            std::thread::sleep(Duration::from_hours(12));
         }
     }
 
@@ -140,7 +140,7 @@ impl Geo {
         let reader = guard.as_ref()?;
         let city: geoip2::City = reader.lookup(ip).ok()?;
         let en = |names: Option<std::collections::BTreeMap<&str, &str>>| {
-            names.and_then(|n| n.get("fr").or_else(|| n.get("en")).map(|s| s.to_string())).unwrap_or_default()
+            names.and_then(|n| n.get("fr").or_else(|| n.get("en")).map(std::string::ToString::to_string)).unwrap_or_default()
         };
         let location = city.location.as_ref();
         Some(Place {
@@ -158,7 +158,7 @@ mod tests {
     #[test]
     fn year_month() {
         assert_eq!(super::year_month(0), (1970, 1));
-        assert_eq!(super::year_month(1796637245), (2026, 12));
-        assert_eq!(super::year_month(951782400), (2000, 2)); // 2000-02-29
+        assert_eq!(super::year_month(1_796_637_245), (2026, 12));
+        assert_eq!(super::year_month(951_782_400), (2000, 2)); // 2000-02-29
     }
 }

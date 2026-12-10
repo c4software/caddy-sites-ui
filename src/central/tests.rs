@@ -16,7 +16,7 @@ const AGENT: &str = "agent-token-0123456789abcdef0123456789";
 
 /// An agent on a port of its own (stopped with the sender), and the
 /// central in front of it, server « local »
-/// AGENT_READONLY: reads and previews answered, every change refused
+/// `AGENT_READONLY`: reads and previews answered, every change refused
 #[tokio::test]
 async fn agent_read_only() {
     let (dir, cfg) = crate::infra::caddy::tests::fake("agentro");
@@ -89,7 +89,7 @@ async fn central_state(tag: &str) -> (std::path::PathBuf, Router, Arc<Central>, 
     let mut ccfg = (*cfg).clone();
     ccfg.servers = vec![ServerCfg { name: "local".into(), url: format!("http://{addr}"), token: crate::config::Secret(AGENT.into()) }];
     let auth = crate::central::auth::Auth::new(&ccfg).unwrap();
-    let c = Arc::new(Central::new(Arc::new(ccfg), auth));
+    let c = Arc::new(Central::new(&ccfg, auth));
     c.check(&c.servers[0]).await;
     let r = api_router(c.clone()).route("/mcp", axum::routing::any(crate::central::mcp::handle)).with_state(c.clone());
     (dir, r, c, stop)
@@ -132,7 +132,7 @@ async fn agent_gate() {
     assert_eq!(send(&r, "GET", "/healthz", &[]).await, StatusCode::OK);
     assert_eq!(send(&r, "GET", "/api/sites", &[]).await, StatusCode::UNAUTHORIZED);
     assert_eq!(send(&r, "GET", "/api/sites", &[("authorization", "Bearer nope")]).await, StatusCode::UNAUTHORIZED);
-    assert_eq!(send(&r, "GET", "/api/sites", &[("authorization", &format!("Bearer {}x", AGENT))]).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(send(&r, "GET", "/api/sites", &[("authorization", &format!("Bearer {AGENT}x"))]).await, StatusCode::UNAUTHORIZED);
     assert_eq!(send(&r, "GET", "/api/sites", &[("authorization", &bearer)]).await, StatusCode::OK);
     assert_eq!(send(&r, "GET", "/api/ping", &[("authorization", &bearer)]).await, StatusCode::OK);
     // No page, no login, no token store here
@@ -169,7 +169,7 @@ async fn relay() {
     drop(body);
     // Another token: never a 401 to the page (it would go to the login)
     c.servers[0].seen.writing().incompatible = false;
-    let mut bad = Central::new(Arc::new((*crate::infra::caddy::tests::fake("relay-bad").1).clone()), crate::central::auth::Auth::new(&crate::infra::caddy::tests::fake("relay-bad2").1).unwrap());
+    let mut bad = Central::new(&crate::infra::caddy::tests::fake("relay-bad").1, crate::central::auth::Auth::new(&crate::infra::caddy::tests::fake("relay-bad2").1).unwrap());
     let mut s0 = c.servers[0].cfg.clone();
     s0.token = crate::config::Secret("x".repeat(40));
     bad.servers = vec![Arc::new(Server { cfg: s0, seen: RwLock::new(Seen::default()), back: tokio::sync::Notify::new() })];
@@ -216,7 +216,7 @@ async fn tokens_page() {
     let kuma_id = v["id"].as_str().unwrap().to_string();
     assert!(kuma.len() >= 40);
     // A status token: /api/status only, /mcp stays off
-    assert!(crate::central::auth::http::status_bearer(&state.tokens, &bearer(&kuma)).is_some() && !crate::central::auth::http::status_bearer(&state.tokens, &bearer("nope")).is_some());
+    assert!(crate::central::auth::http::status_bearer(&state.tokens, &bearer(&kuma)).is_some() && crate::central::auth::http::status_bearer(&state.tokens, &bearer("nope")).is_none());
     assert_eq!(send(&r, "POST", "/mcp", &[("authorization", &auth(&kuma))]).await, StatusCode::NOT_FOUND);
     let (_, v) = call("POST", "/api/tokens", r#"{"name":"Claude","scope":"read"}"#).await;
     let agent = v["token"].as_str().unwrap().to_string();
@@ -256,7 +256,7 @@ async fn tokens_page() {
     assert_eq!(call("PUT", &format!("/api/tokens/{kuma_id}"), r#"{"servers":null}"#).await.0, StatusCode::OK);
     assert!(call("GET", "/api/tokens", "").await.1["tokens"][0]["servers"].is_null());
     assert_eq!(call("DELETE", &format!("/api/tokens/{kuma_id}"), "").await.0, StatusCode::OK);
-    assert!(!crate::central::auth::http::status_bearer(&state.tokens, &bearer(&kuma)).is_some());
+    assert!(crate::central::auth::http::status_bearer(&state.tokens, &bearer(&kuma)).is_none());
     assert_eq!(call("PUT", "/api/tokens/env/MCP_TOKEN", r#"{"off":true}"#).await.0, StatusCode::NOT_FOUND);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -334,7 +334,7 @@ pub(super) async fn echo_central(tag: &str, password: bool) -> (std::path::PathB
         ccfg.auth.password = Some("a-long-enough-password".into());
     }
     let auth = crate::central::auth::Auth::new(&ccfg).unwrap();
-    let c = Arc::new(Central::new(Arc::new(ccfg), auth));
+    let c = Arc::new(Central::new(&ccfg, auth));
     for s in &c.servers {
         c.check(s).await;
     }

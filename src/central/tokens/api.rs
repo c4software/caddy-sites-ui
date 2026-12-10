@@ -53,7 +53,7 @@ fn scope(app: &crate::central::Central, s: &str) -> Result<Scope, ApiError> {
 
 /// With several servers, a token that writes names its own: "all" would open
 /// to it every server added later too
-fn wide(app: &crate::central::Central, scope: Scope, on: &Option<Vec<String>>) -> bool {
+fn wide(app: &crate::central::Central, scope: Scope, on: Option<&Vec<String>>) -> bool {
     scope.write() && on.is_none() && app.servers.len() > 1
 }
 
@@ -80,11 +80,11 @@ pub async fn create(State(app): Shared, Json(b): Json<NewBody>) -> ApiResult {
     let name = clean_name(&b.name).ok_or_else(|| bad("Nom du jeton manquant"))?;
     let scope = scope(&app, &b.scope)?;
     let on = servers(&app, &b.servers)?;
-    if wide(&app, scope, &on) {
+    if wide(&app, scope, on.as_ref()) {
         return Err(bad(WIDE));
     }
     let (id, token) = app.tokens.create(name.clone(), scope, on.clone()).map_err(not_saved)?;
-    eprintln!("tokens: {} ({scope:?}{}) made on the settings page", crate::util::text::loggable(&name), on_text(&on));
+    eprintln!("tokens: {} ({scope:?}{}) made on the settings page", crate::util::text::loggable(&name), on_text(on.as_ref()));
     Ok(Json(json!({ "id": id, "token": token })))
 }
 
@@ -102,20 +102,20 @@ fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<serde_json::
     serde_json::Value::deserialize(d).map(Some)
 }
 
-fn on_text(on: &Option<Vec<String>>) -> String {
-    on.as_ref().map(|l| format!(" on {}", crate::util::text::loggable(&l.join(", ")))).unwrap_or_default()
+fn on_text(on: Option<&Vec<String>>) -> String {
+    on.map_or_default(|l| format!(" on {}", crate::util::text::loggable(&l.join(", "))))
 }
 
 pub async fn edit(State(app): Shared, Path(id): Path<String>, Json(b): Json<EditBody>) -> ApiResult {
     let name = b.name.as_deref().map(|n| clean_name(n).ok_or_else(|| bad("Nom du jeton manquant"))).transpose()?;
     let scope = b.scope.as_deref().map(|x| scope(&app, x)).transpose()?;
     let on = b.servers.as_ref().map(|v| servers(&app, v)).transpose()?;
-    let what = scope.map(|s| format!(" ({s:?})")).unwrap_or_default() + &on.as_ref().map(|o| if o.is_some() { on_text(o) } else { " on all servers".into() }).unwrap_or_default();
+    let what = scope.map_or_default(|s| format!(" ({s:?})")) + &on.as_ref().map_or_default(|o| if o.is_some() { on_text(o.as_ref()) } else { " on all servers".into() });
     app.tokens
         .change(|t| {
             let k = t.tokens.iter_mut().find(|k| k.id == id).ok_or(Refused::NotFound)?;
             // Checked with the change, under the same lock
-            if (scope.is_some() || on.is_some()) && wide(&app, scope.unwrap_or(k.scope), on.as_ref().unwrap_or(&k.servers)) {
+            if (scope.is_some() || on.is_some()) && wide(&app, scope.unwrap_or(k.scope), on.as_ref().unwrap_or(&k.servers).as_ref()) {
                 return Err(Refused::Wide);
             }
             if let Some(n) = name {
@@ -154,7 +154,7 @@ pub struct EnvBody {
     off: bool,
 }
 
-/// MCP_TOKEN or STATUS_TOKEN turned off, or back on
+/// `MCP_TOKEN` or `STATUS_TOKEN` turned off, or back on
 pub async fn env(State(app): Shared, Path(var): Path<String>, Json(b): Json<EnvBody>) -> ApiResult {
     let Some(var) = app.tokens.env.iter().map(|e| e.var).find(|v| *v == var) else {
         return Err(ApiError(StatusCode::NOT_FOUND, "Variable non définie".into(), String::new()));

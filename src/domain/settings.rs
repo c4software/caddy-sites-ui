@@ -58,22 +58,19 @@ impl Saved {
 /// Saved settings, or the environment's when there is no file yet
 pub fn load(conf_dir: &Path, defaults: &Snippets) -> Saved {
     let path = conf_dir.join(FILE);
-    match std::fs::read_to_string(&path) {
-        Ok(text) => match serde_json::from_str::<Saved>(&text).map_err(|e| e.to_string()).and_then(|s| check(&s).map(|_| s)) {
-            Ok(s) => s,
+    if let Ok(text) = std::fs::read_to_string(&path) { match serde_json::from_str::<Saved>(&text).map_err(|e| e.to_string()).and_then(|s| check(&s).map(|()| s)) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("settings: {} unreadable ({e}), using the environment", path.display());
+            Saved::with_roles(defaults)
+        }
+    } } else {
+        let env = Saved::with_roles(defaults);
+        match check(&env) {
+            Ok(()) => env,
             Err(e) => {
-                eprintln!("settings: {} unreadable ({e}), using the environment", path.display());
-                Saved::with_roles(defaults)
-            }
-        },
-        Err(_) => {
-            let env = Saved::with_roles(defaults);
-            match check(&env) {
-                Ok(()) => env,
-                Err(e) => {
-                    eprintln!("settings: environment ignored ({e})");
-                    Saved::default()
-                }
+                eprintln!("settings: environment ignored ({e})");
+                Saved::default()
             }
         }
     }
@@ -104,7 +101,7 @@ pub fn check(saved: &Saved) -> Result<(), String> {
         }
     }
     let mut names: Vec<&str> = s.access.iter().map(|a| a.snippet.as_str()).collect();
-    names.sort();
+    names.sort_unstable();
     names.dedup();
     if names.len() != s.access.len() {
         return Err("une restriction d'accès figure deux fois".into());

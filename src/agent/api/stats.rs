@@ -20,8 +20,7 @@ pub async fn site(State(app): Shared, Path(name): Path<String>, Query(p): Query<
     let list = app.site_list().map_err(|e| internal("Dossier des sites illisible", e))?;
     let site = list.into_iter().find(|s| s.name == name).ok_or_else(|| bad(format!("Site inconnu : {name}")))?;
     let hosts = crate::agent::service::traffic::hosts_of(&site);
-    let max = app.cfg.backlog_days.max(1) as i64 * 24;
-    let hours = p.hours.unwrap_or(24).clamp(1, max);
+    let hours = p.hours.unwrap_or(24).clamp(1, app.cfg.backlog_hours());
     let now = crate::util::time::now_secs();
     // Statistics read under the lock, the answer built after
     let (r, ips) = {
@@ -44,7 +43,7 @@ pub async fn site(State(app): Shared, Path(name): Path<String>, Query(p): Query<
         "site": site.name,
         "hosts": hosts,
         "hours": hours,
-        "max_hours": max,
+        "max_hours": app.cfg.backlog_hours(),
         "classes": stats::CLASSES,
         "series": r.hours,
         "total": r.total,

@@ -85,7 +85,7 @@ pub async fn gate(State(app): State<Arc<App>>, mut req: Request, next: Next) -> 
             crate::http::security::refuse_uncached(StatusCode::UNAUTHORIZED, "Connexion nécessaire")
         }
         None => {
-            let here = req.uri().path_and_query().map(|p| p.as_str()).unwrap_or("/");
+            let here = req.uri().path_and_query().map_or("/", axum::http::uri::PathAndQuery::as_str);
             Redirect::to(&format!("/auth/login?next={}", crate::util::text::url_encode(here))).into_response()
         }
     }

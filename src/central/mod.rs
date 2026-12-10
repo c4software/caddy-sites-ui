@@ -40,7 +40,7 @@ pub struct Seen {
     pub error: String,
     /// Seconds
     pub last_ok: i64,
-    /// AGENT_READONLY on the agent: the page offers no change there
+    /// `AGENT_READONLY` on the agent: the page offers no change there
     pub read_only: bool,
     /// When it was last checked (none: never)
     pub checked: Option<std::time::Instant>,
@@ -96,7 +96,7 @@ pub struct Central {
 }
 
 impl Central {
-    pub fn new(cfg: Arc<Config>, auth: crate::central::auth::Auth) -> Central {
+    pub fn new(cfg: &Config, auth: crate::central::auth::Auth) -> Central {
         let mut http = HttpConnector::new();
         http.set_connect_timeout(Some(Duration::from_secs(3)));
         http.set_nodelay(true);
@@ -104,7 +104,7 @@ impl Central {
         http.set_keepalive(Some(Duration::from_secs(30)));
         let client = Client::builder(TokioExecutor::new()).pool_idle_timeout(Duration::from_secs(60)).build(http);
         Central {
-            tokens: crate::central::tokens::Store::load(&cfg),
+            tokens: crate::central::tokens::Store::load(cfg),
             mcp_log: crate::central::mcp::log::Log::load(&cfg.state_dir),
             servers: cfg.servers.iter().map(|s| Arc::new(Server { cfg: s.clone(), seen: RwLock::new(Seen::default()), back: tokio::sync::Notify::new() })).collect(),
             auth,
@@ -128,7 +128,7 @@ impl Central {
             };
             tokio::select! {
                 _ = closing.wait_for(|c| *c) => {}
-                _ = session => {}
+                () = session => {}
             }
         }
     }
@@ -174,19 +174,21 @@ pub fn prepare(cfg: &Config) -> anyhow::Result<()> {
 /// right of root, only its state folder, which is given to it
 const CENTRAL_UID: u32 = 10001;
 
+/// Gives a folder and all it holds to the central's user (links themselves, not followed)
+fn give(p: &std::path::Path) -> std::io::Result<()> {
+    std::os::unix::fs::lchown(p, Some(CENTRAL_UID), Some(CENTRAL_UID))?;
+    if p.is_dir() && !p.is_symlink() {
+        for e in std::fs::read_dir(p)? {
+            give(&e?.path())?;
+        }
+    }
+    Ok(())
+}
+
 fn leave_root(state: &std::path::Path) -> anyhow::Result<()> {
     // SAFETY: plain system calls, with no pointer but a null list of groups
     if unsafe { libc::geteuid() } != 0 {
         return Ok(());
-    }
-    fn give(p: &std::path::Path) -> std::io::Result<()> {
-        std::os::unix::fs::lchown(p, Some(CENTRAL_UID), Some(CENTRAL_UID))?;
-        if p.is_dir() && !p.is_symlink() {
-            for e in std::fs::read_dir(p)? {
-                give(&e?.path())?;
-            }
-        }
-        Ok(())
     }
     // Only a folder of its own: never / or one holding Caddy's configuration
     let s = state.canonicalize().unwrap_or_else(|_| state.to_path_buf());
@@ -223,7 +225,7 @@ pub async fn run(cfg: Arc<Config>) -> anyhow::Result<()> {
         );
         eprintln!("auth: no login: protect this page in front (Caddy forward_auth, access list); MCP tokens only read");
     }
-    let central = Arc::new(Central::new(cfg.clone(), auth));
+    let central = Arc::new(Central::new(&cfg, auth));
     futures_util::future::join_all(central.servers.iter().map(|s| central.check(s))).await;
     central.spawn_checks();
     let router = router::app(central.clone());

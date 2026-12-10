@@ -1,7 +1,7 @@
 //! What a site file does, as far as it can be told: hosts, targets, the
 //! protections it imports
 
-use super::*;
+use super::{Snippets, SiteSpec};
 use crate::domain::caddyfile::{leading_comment, parse, split_hosts, Bodies, Node};
 use serde::Serialize;
 
@@ -20,7 +20,7 @@ pub struct Features {
 }
 
 fn scan(nodes: &[Node], sn: &Snippets, bodies: &Bodies, f: &mut Features) {
-    scan_depth(nodes, sn, bodies, f, 0)
+    scan_depth(nodes, sn, bodies, f, 0);
 }
 
 fn scan_depth(nodes: &[Node], sn: &Snippets, bodies: &Bodies, f: &mut Features, depth: u8) {
@@ -59,7 +59,7 @@ fn scan_depth(nodes: &[Node], sn: &Snippets, bodies: &Bodies, f: &mut Features, 
                 }
             }
             ["header", h, ..] if h.trim_start_matches(['?', '+', '-']) == "Strict-Transport-Security" => {
-                f.hsts = true
+                f.hsts = true;
             }
             _ => {}
         }
@@ -91,7 +91,7 @@ pub fn describe(name: &str, enabled: bool, raw: String, sn: &Snippets, bodies: &
     let parse_error = match parse(&raw) {
         Ok(nodes) => {
             for n in nodes.iter().filter(|n| n.children.is_some()) {
-                if n.tokens.first().map(|t| t.starts_with('(')).unwrap_or(true) {
+                if n.tokens.first().is_none_or(|t| t.starts_with('(')) {
                     continue;
                 }
                 let h = split_hosts(&n.tokens);

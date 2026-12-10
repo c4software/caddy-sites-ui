@@ -38,3 +38,24 @@ tower = { version = "0.5", features = ["util"] }
 lto = "thin"
 strip = true
 
+
+# Règles de clippy vérifiées par la CI (-D warnings) : pedantic, plus aucun
+# unwrap() hors tests (clippy.toml) et pas de clone inutile. Exceptions :
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+redundant_clone = "warn"
+implicit_clone = "warn"
+# Texte de Caddyfile construit par `+= &format!(…)` : write! y ajouterait un Result à ignorer
+format_push_string = "allow"
+# Compteurs et durées en f64 pour des moyennes et des taux : très loin de 2^52
+cast_precision_loss = "allow"
+# Caddy lit `*.caddy` en respectant la casse : la page doit faire de même
+case_sensitive_file_extension_comparisons = "allow"
+# Tests : `assert!(x.is_empty())` se lit mieux qu'une comparaison à un tableau vide typé
+assert_is_empty = "allow"
+# Questions de goût, sans risque : noms voisins (a, b), booléens d'options, fonctions longues mais linéaires
+similar_names = "allow"
+struct_excessive_bools = "allow"
+struct_field_names = "allow"
+too_many_lines = "allow"

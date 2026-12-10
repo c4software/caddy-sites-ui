@@ -42,7 +42,7 @@ pub fn spawn_blocks(app: Arc<App>) {
     });
 }
 
-/// Every HEALTH_INTERVAL seconds (30): checks the targets of the enabled
+/// Every `HEALTH_INTERVAL` seconds (30): checks the targets of the enabled
 /// sites, and sends their state to the pages when one changed. Off with 0.
 /// Only while a page is open or a monitoring tool reads /api/status, and
 /// after a change of the sites.
@@ -61,7 +61,7 @@ pub fn spawn_health(app: Arc<App>) {
                         continue;
                     }
                 }
-                _ = app.health.now.notified() => tick.reset(),
+                () = app.health.now.notified() => tick.reset(),
             }
             if app.health.run(app.upstreams()).await {
                 app.push("health", &json!(app.health.snapshot()));

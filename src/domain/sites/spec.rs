@@ -57,12 +57,12 @@ const MAX_LOCATIONS: usize = 32;
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
-    /// Forwards to a target (reverse_proxy)
+    /// Forwards to a target (`reverse_proxy`)
     #[default]
     Proxy,
     /// Sends visitors to another address (redir)
     Redirect,
-    /// Serves the files of a directory (file_server)
+    /// Serves the files of a directory (`file_server`)
     Static,
 }
 
@@ -99,7 +99,7 @@ pub struct SiteSpec {
     pub access: String,
     #[serde(default)]
     pub sso: bool,
-    /// CrowdSec, AppSec and rate limit (public snippet)
+    /// `CrowdSec`, `AppSec` and rate limit (public snippet)
     #[serde(default)]
     pub protect: Option<Protect>,
     /// Send each chunk at once (streaming, server-sent events)
@@ -120,7 +120,7 @@ pub fn yes() -> bool {
     true
 }
 
-/// Base lines of a site: (import tls, import tls_no_hsts, HSTS header line)
+/// Base lines of a site: (import tls, import `tls_no_hsts`, HSTS header line)
 pub(super) fn base_lines(hsts: bool, sn: &Snippets) -> (bool, bool, bool) {
     if hsts && !sn.tls.is_empty() {
         (true, false, false)
@@ -152,7 +152,7 @@ pub(super) fn ok_host(h: &str) -> bool {
     })
 }
 
-/// Target of reverse_proxy: `host:port`, `http(s)://…` or `[ipv6]:port`; not
+/// Target of `reverse_proxy`: `host:port`, `http(s)://…` or `[ipv6]:port`; not
 /// starting with `/` (Caddy would read it as a path matcher)
 pub(super) fn ok_upstream(u: &str) -> bool {
     // A network address: host:port, [v6]:port or http(s)/h2c://…; no Unix
@@ -179,7 +179,7 @@ pub fn check_raw(text: &str) -> Result<(), String> {
         let plain = |w: &str| w.chars().filter(|c| !"\"`\\".contains(*c)).collect::<String>();
         for (i, w) in words.iter().enumerate() {
             if plain(w) == "import" {
-                let arg = words.get(i + 1).map(String::as_str).unwrap_or("");
+                let arg = words.get(i + 1).map_or("", String::as_str);
                 if arg.is_empty() || !arg.chars().all(|c| c.is_ascii_alphanumeric() || "_-".contains(c)) {
                     return Err(format!("import {arg} : seul un snippet peut être importé, pas un fichier"));
                 }
@@ -207,15 +207,12 @@ fn ok_url(u: &str) -> bool {
     let (_, rest) = split_scheme(u);
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (authority, tail) = rest.split_at(end);
-    let host = match authority.strip_prefix('[') {
-        Some(v6) => match v6.split_once(']') {
-            Some((ip, port)) if ip.parse::<std::net::Ipv6Addr>().is_ok() => port.is_empty() || port.strip_prefix(':').is_some_and(|p| p.parse::<u16>().is_ok()),
-            _ => false,
-        },
-        None => {
-            let (h, port) = authority.rsplit_once(':').unwrap_or((authority, ""));
-            (port.is_empty() || port.parse::<u16>().is_ok()) && !authority.ends_with(':') && ok_host(h) && !h.contains('*') && !h.contains(':')
-        }
+    let host = if let Some(v6) = authority.strip_prefix('[') { match v6.split_once(']') {
+        Some((ip, port)) if ip.parse::<std::net::Ipv6Addr>().is_ok() => port.is_empty() || port.strip_prefix(':').is_some_and(|p| p.parse::<u16>().is_ok()),
+        _ => false,
+    } } else {
+        let (h, port) = authority.rsplit_once(':').unwrap_or((authority, ""));
+        (port.is_empty() || port.parse::<u16>().is_ok()) && !authority.ends_with(':') && ok_host(h) && !h.contains('*') && !h.contains(':')
     };
     host && u.len() <= 500 && !tail.contains("://") && tail.chars().all(|c| c.is_ascii_alphanumeric() || "-._~:/?&=%+@!$,;#[]".contains(c))
 }
@@ -238,7 +235,7 @@ pub(super) fn ok_root(p: &str) -> bool {
         && p.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c))
 }
 
-/// Size for request_body max_size: a number above zero (`10`, `2.5`), spaces
+/// Size for `request_body` `max_size`: a number above zero (`10`, `2.5`), spaces
 /// allowed only before the unit (render removes them)
 pub(super) fn ok_size(s: &str) -> bool {
     let s = s.trim_matches(' ');
@@ -254,7 +251,7 @@ pub(super) fn ok_size(s: &str) -> bool {
 }
 
 /// Access snippet, connection and protection of a site or a path
-fn check_access(access: &str, sso: bool, protect: &Option<Protect>, sn: &Snippets) -> Result<(), String> {
+fn check_access(access: &str, sso: bool, protect: Option<&Protect>, sn: &Snippets) -> Result<(), String> {
     if !access.is_empty() && !sn.access.iter().any(|a| a.snippet == access) {
         return Err(format!("accès inconnu : {access}"));
     }
@@ -319,7 +316,7 @@ impl SiteSpec {
                 return Err(format!("{} : indiquez une cible ou un accès différent de celui du site", l.path));
             }
             if let Some(a) = &l.access {
-                check_access(&a.access, a.sso, &a.protect, sn).map_err(|e| format!("{} : {e}", l.path))?;
+                check_access(&a.access, a.sso, a.protect.as_ref(), sn).map_err(|e| format!("{} : {e}", l.path))?;
             }
             if self.locations[..i].iter().any(|o| o.path.eq_ignore_ascii_case(&l.path)) {
                 return Err(format!("chemin en double : {}", l.path));
@@ -328,7 +325,7 @@ impl SiteSpec {
         if self.kind != Kind::Proxy && (self.streaming || self.insecure_tls) {
             return Err("streaming et cible HTTPS non vérifiée ne concernent que les sites relayés".into());
         }
-        check_access(&self.access, self.sso, &self.protect, sn)?;
+        check_access(&self.access, self.sso, self.protect.as_ref(), sn)?;
         if !self.max_body.is_empty() && !ok_size(&self.max_body) {
             return Err(format!("taille invalide : {}", self.max_body));
         }

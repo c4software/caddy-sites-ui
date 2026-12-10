@@ -122,7 +122,7 @@ impl App {
         }
         let bodies = Arc::new(snippets::bodies(&self.cfg.conf_dir, &self.cfg.caddyfile));
         let sites = sites::list(&self.cfg.sites_dir, &roles, &bodies)?;
-        self.logs.set_known(sites.iter().flat_map(|s| s.hosts.iter().cloned()).collect());
+        self.logs.set_known(&sites.iter().flat_map(|s| s.hosts.iter().cloned()).collect::<Vec<_>>());
         let c = Arc::new(Conf { key, roles, bodies, sites });
         *self.conf.locked() = Some(c.clone());
         Ok(c)
@@ -191,7 +191,7 @@ impl App {
             if !seen.insert(s.clone()) || seen.len() > 64 {
                 continue;
             }
-            for i in bodies.get(&s).map(|b| caddyfile::imports_nodes(b)).unwrap_or_default() {
+            for i in bodies.get(&s).map_or_default(|b| caddyfile::imports_nodes(b)) {
                 if i == to {
                     return true;
                 }

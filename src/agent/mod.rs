@@ -1,6 +1,6 @@
 //! MODE=agent: next to one Caddy server, its files, logs and certificates,
 //! with no page and no login. Only the central calls it, with the token of
-//! this agent (AGENT_TOKEN); /healthz is open and says nothing.
+//! this agent (`AGENT_TOKEN`); /healthz is open and says nothing.
 //!
 //! Listen only on a private network (tailnet, Docker network): the token
 //! gives as much power as the page (Caddyfile text included).

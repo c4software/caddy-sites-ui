@@ -65,7 +65,7 @@ impl Throttle {
     }
 }
 
-/// Proxies whose X-Forwarded-For is believed (TRUSTED_PROXIES): by default
+/// Proxies whose X-Forwarded-For is believed (`TRUSTED_PROXIES)`: by default
 /// private networks and this machine, where Caddy is; `none` for none
 fn trusted_proxies(list: &[String]) -> anyhow::Result<Vec<Range>> {
     if list.iter().any(|s| s.eq_ignore_ascii_case("none")) {
@@ -73,7 +73,7 @@ fn trusted_proxies(list: &[String]) -> anyhow::Result<Vec<Range>> {
         return Ok(Vec::new());
     }
     let defaults = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "::1/128", "fc00::/7"];
-    let list: Vec<String> = if list.is_empty() { defaults.iter().map(|s| s.to_string()).collect() } else { list.to_vec() };
+    let list: Vec<String> = if list.is_empty() { defaults.iter().map(std::string::ToString::to_string).collect() } else { list.to_vec() };
     list.iter().map(|s| Range::parse(s).ok_or_else(|| anyhow::anyhow!("TRUSTED_PROXIES : {s:?} n'est pas une adresse ni une plage"))).collect()
 }
 
@@ -81,7 +81,7 @@ fn trusted_proxies(list: &[String]) -> anyhow::Result<Vec<Range>> {
 /// (Caddy), the first address of X-Forwarded-For from the right that is no
 /// trusted proxy (one added by the proxies, not by the client)
 fn client_ip(proxies: &[Range], peer: Option<std::net::SocketAddr>, headers: &HeaderMap) -> std::net::IpAddr {
-    let peer = peer.map(|p| crate::util::net::unmapped(p.ip())).unwrap_or(std::net::IpAddr::from([0, 0, 0, 0]));
+    let peer = peer.map_or(std::net::IpAddr::from([0, 0, 0, 0]), |p| crate::util::net::unmapped(p.ip()));
     let proxy = proxies.iter().any(|r| r.contains(peer));
     let chain: Vec<std::net::IpAddr> = headers
         .get_all("x-forwarded-for")
@@ -99,7 +99,7 @@ fn client_ip(proxies: &[Range], peer: Option<std::net::SocketAddr>, headers: &He
             let s = v.segments();
             std::net::IpAddr::from([s[0], s[1], s[2], s[3], 0, 0, 0, 0])
         }
-        v4 => v4,
+        v4 @ std::net::IpAddr::V4(_) => v4,
     }
 }
 
@@ -134,7 +134,7 @@ mod tests {
         }
         assert!(auth.throttle.throttled(a) && !auth.throttle.throttled(b));
         for i in 0..MAX_FAILURES_ALL {
-            auth.throttle.failed(std::net::IpAddr::from([10, 0, (i / 256) as u8, i as u8]));
+            auth.throttle.failed(std::net::IpAddr::from([10, 0, u8::try_from(i / 256).unwrap(), u8::try_from(i % 256).unwrap()]));
         }
         assert!(auth.throttle.throttled(b));
     }

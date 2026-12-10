@@ -1,6 +1,6 @@
 //! Running containers, to suggest a target when creating a site. Read-only:
 //! one GET /containers/json on the Docker API, through its socket
-//! (unix:///var/run/docker.sock) or a socket proxy (tcp://docker-proxy:2375)
+//! (<unix:///var/run/docker.sock>) or a socket proxy (<tcp://docker-proxy:2375>)
 //! that only allows reading containers. Off when neither is reachable.
 
 use serde::{Deserialize, Serialize};
@@ -18,7 +18,7 @@ pub enum Endpoint {
     Tcp(String),
 }
 
-/// DOCKER_HOST as Docker reads it; only unix:// and tcp:// (no TLS)
+/// `DOCKER_HOST` as Docker reads it; only unix:// and tcp:// (no TLS)
 pub fn endpoint(host: &str) -> Option<Endpoint> {
     let h = host.trim();
     if let Some(p) = h.strip_prefix("unix://") {
@@ -86,9 +86,9 @@ pub fn parse(body: &[u8]) -> Result<Vec<Container>, String> {
             let name = r.names.as_ref()?.first()?.trim_start_matches('/').to_string();
             let labels = r.labels.unwrap_or_default();
             let mut ports: Vec<u16> = r.ports.unwrap_or_default().iter().filter(|p| p.kind.as_deref().is_none_or(|k| k.is_empty() || k == "tcp")).map(|p| p.private).collect();
-            ports.sort();
+            ports.sort_unstable();
             ports.dedup();
-            let mut networks: Vec<String> = r.net.and_then(|n| n.networks).map(|n| n.into_keys().collect()).unwrap_or_default();
+            let mut networks: Vec<String> = r.net.and_then(|n| n.networks).map_or_default(|n| n.into_keys().collect());
             networks.sort();
             Some(Container {
                 name,

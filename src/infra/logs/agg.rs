@@ -68,7 +68,7 @@ impl Logs {
         let keep = |h: &str| known.contains(h);
         let kind = kind(&ip);
         // Place of a public address not located yet, looked up outside the lock
-        let place = if kind == "public" && !self.agg.locked().ips.get(&ip_text).is_some_and(|s| s.lat.is_some()) {
+        let place = if kind == "public" && self.agg.locked().ips.get(&ip_text).is_none_or(|s| s.lat.is_none()) {
             self.geo.lookup(ip)
         } else {
             None
@@ -122,7 +122,7 @@ impl Logs {
                 // (one pass: the oldest of all, and the oldest that is no site's)
                 let mut any: Option<(&String, i64)> = None;
                 let mut other = any;
-                for (k, m) in agg.hosts.iter() {
+                for (k, m) in &agg.hosts {
                     let last = m.keys().next_back().copied().unwrap_or(i64::MIN);
                     if any.is_none_or(|(_, l)| last < l) {
                         any = Some((k, last));
@@ -138,7 +138,7 @@ impl Logs {
             }
             if agg.hosts.len() < MAX_HOSTS || agg.hosts.contains_key(&host) {
                 let minutes = agg.hosts.entry(host).or_default();
-                let b = minutes.entry((l.ts / 60.0) as i64).or_default();
+                let b = minutes.entry(crate::util::time::slot(l.ts, 60)).or_default();
                 b.total += 1;
                 match l.status {
                     0 | 403 | 429 => b.blocked += 1,
@@ -211,12 +211,12 @@ impl Logs {
         let mut agg = self.agg.locked();
         let ip_limit = t - self.cfg.backlog_days as f64 * 86400.0;
         agg.ips.retain(|_, s| s.last >= ip_limit);
-        let minute_limit = ((t - 86400.0) / 60.0) as i64;
+        let minute_limit = crate::util::time::slot(t - 86400.0, 60);
         for m in agg.hosts.values_mut() {
             *m = m.split_off(&minute_limit);
         }
         agg.hosts.retain(|_, m| !m.is_empty());
-        agg.detail.prune(ip_limit as i64);
+        agg.detail.prune(crate::util::time::slot(ip_limit, 1));
     }
 
     /// Where an address is: known to the statistics, else looked up

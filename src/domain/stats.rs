@@ -163,10 +163,10 @@ impl Detail {
             }
         }
         if !self.hosts.contains_key(host) {
-            self.hosts.insert(host.to_string(), Default::default());
+            self.hosts.insert(host.to_string(), BTreeMap::default());
         }
         let Some(hours) = self.hosts.get_mut(host) else { return };
-        let h = hours.entry((r.ts / 3600.0) as i64 * 3600).or_default();
+        let h = hours.entry(crate::util::time::slot(r.ts, 3600) * 3600).or_default();
         h.total += 1;
         h.bytes += r.bytes;
         h.classes[class_index(r.status)] += 1;

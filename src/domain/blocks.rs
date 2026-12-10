@@ -20,7 +20,7 @@ use std::net::IpAddr;
 
 pub const DEFAULT_SNIPPET: &str = "blocage";
 const MATCHER: &str = "@bloque";
-/// More would make a slow matcher and a huge snippet: CrowdSec is the tool for that
+/// More would make a slow matcher and a huge snippet: `CrowdSec` is the tool for that
 pub const MAX_ENTRIES: usize = 2000;
 /// Longest time-limited block (a year); longer is permanent
 pub const MAX_HOURS: u64 = 24 * 366;
@@ -137,7 +137,7 @@ pub fn insert_first(text: &str, snippet: &str) -> String {
     }
     out += snippet;
     out.push('\n');
-    for l in &lines[head + blank as usize..] {
+    for l in &lines[head + usize::from(blank)..] {
         out += l;
         out.push('\n');
     }

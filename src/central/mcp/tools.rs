@@ -24,7 +24,7 @@ pub fn catalog() -> Vec<Value> {
         .collect()
 }
 
-/// Requests returned by recent_requests and search_logs, at most
+/// Requests returned by `recent_requests` and `search_logs`, at most
 const MAX_EVENTS: u64 = 500;
 
 /// Schema of a site's paths (its own json!: the site's would pass the macro's depth)
@@ -33,13 +33,15 @@ fn location_schema() -> Value {
 }
 
 fn tool(name: &str, title: &str, description: &str, props: Value, required: &[&str], write: bool) -> Value {
-    json!({
+    let mut t = json!({
         "name": name,
         "title": title,
         "description": description,
-        "inputSchema": { "type": "object", "properties": props, "required": required, "additionalProperties": false },
+        "inputSchema": { "type": "object", "required": required, "additionalProperties": false },
         "annotations": { "readOnlyHint": !write, "destructiveHint": write, "openWorldHint": false },
-    })
+    });
+    t["inputSchema"]["properties"] = props;
+    t
 }
 
 pub(super) fn tools(write: bool, raw: bool) -> Vec<Value> {
@@ -256,7 +258,7 @@ async fn on_server(app: &Arc<App>, grant: &Grant, tool: &str, args: &Value, srv:
         "list_certificates" => api(app, grant, &srv, Method::GET, "/api/certs", None).await,
         "list_blocks" => api(app, grant, &srv, Method::GET, "/api/blocks", None).await,
         "history" => {
-            let file = arg_str(args, "file").map(|f| format!("?file={}", crate::util::text::url_encode(f))).unwrap_or_default();
+            let file = arg_str(args, "file").map_or_default(|f| format!("?file={}", crate::util::text::url_encode(f)));
             api(app, grant, &srv, Method::GET, &format!("/api/history{file}"), None).await
         }
         "create_site" => {
@@ -314,7 +316,7 @@ mod tests {
     #[test]
     fn changes_are_the_write_tools() {
         let mut writes: Vec<String> = catalog().iter().filter(|t| t["need"] == "write").filter_map(|t| t["name"].as_str().map(str::to_string)).collect();
-        let mut changes: Vec<String> = CHANGES.iter().map(|s| s.to_string()).collect();
+        let mut changes: Vec<String> = CHANGES.iter().map(ToString::to_string).collect();
         writes.sort();
         changes.sort();
         assert_eq!(writes, changes);
@@ -334,7 +336,7 @@ mod tests {
         assert!(all.len() > read.len());
         let names: Vec<&str> = all.iter().filter_map(|t| t["name"].as_str()).collect();
         let mut sorted = names.clone();
-        sorted.sort();
+        sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), names.len());
         assert!(site_name(&json!({"name": "a/../b"})).is_err() && site_name(&json!({"name": "app-1"})).is_ok());

@@ -27,7 +27,9 @@ const SENT: [header::HeaderName; 3] = [header::CONTENT_TYPE, header::ACCEPT, hea
 const BACK: [header::HeaderName; 2] = [header::CONTENT_TYPE, header::CACHE_CONTROL];
 
 fn fail(status: StatusCode, msg: String) -> Response {
-    (status, Json(json!({ "error": msg, "detail": "" }))).into_response()
+    let mut v = json!({ "detail": "" });
+    v["error"] = Value::String(msg);
+    (status, Json(v)).into_response()
 }
 
 /// A path of the agent's API, as asked: nothing that would lead elsewhere
@@ -54,7 +56,7 @@ pub async fn relay(c: &Arc<Central>, s: Arc<Server>, rest: &str, req: Request) -
     if !ok_rest(rest) {
         return fail(StatusCode::BAD_REQUEST, "Chemin invalide".into());
     }
-    let (incompatible, down) = s.seen.read().map(|x| (x.incompatible, (!x.online && !x.error.is_empty()).then(|| x.error.clone()))).unwrap_or_default();
+    let (incompatible, down) = s.seen.read().map_or_default(|x| (x.incompatible, (!x.online && !x.error.is_empty()).then(|| x.error.clone())));
     if incompatible {
         return fail(StatusCode::BAD_GATEWAY, format!("{name} : version de l'agent incompatible, mettez-le à jour"));
     }
@@ -74,7 +76,7 @@ pub async fn relay(c: &Arc<Central>, s: Arc<Server>, rest: &str, req: Request) -
             Err(_) => return fail(StatusCode::REQUEST_TIMEOUT, "Requête trop lente".into()),
         }
     };
-    let query = parts.uri.query().map(|q| format!("?{q}")).unwrap_or_default();
+    let query = parts.uri.query().map_or_default(|q| format!("?{q}"));
     let mut out = axum::http::Request::builder().method(parts.method.clone()).uri(format!("{}/api{rest}{query}", s.cfg.url));
     for h in SENT {
         if let Some(v) = parts.headers.get(&h) {
@@ -112,7 +114,7 @@ pub async fn relay(c: &Arc<Central>, s: Arc<Server>, rest: &str, req: Request) -
     }
     // JSON or the live stream, nothing a browser would run on the central's
     // origin (an agent taken over cannot serve a page there)
-    let kind = res.headers().get(header::CONTENT_TYPE).map(|v| v.as_bytes().to_ascii_lowercase()).unwrap_or_default();
+    let kind = res.headers().get(header::CONTENT_TYPE).map_or_default(|v| v.as_bytes().to_ascii_lowercase());
     // The type itself, before its parameters; a stream only where the agent has one
     let mime = kind.split(|&b| b == b';').next().unwrap_or_default().trim_ascii();
     let stream = mime == b"text/event-stream" && rest == "/events";

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 fn temporary(path: &Path) -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static N: AtomicU64 = AtomicU64::new(0);
-    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let name = path.file_name().map_or_default(|n| n.to_string_lossy().to_string());
     path.with_file_name(format!(".{name}.{}-{}.tmp-ui", std::process::id(), N.fetch_add(1, Ordering::Relaxed)))
 }
 
@@ -16,7 +16,7 @@ fn temporary(path: &Path) -> PathBuf {
 /// on a failure, the temporary file is taken away
 fn replace(path: &Path, fill: impl FnOnce(&Path) -> std::io::Result<()>) -> std::io::Result<()> {
     let tmp = temporary(path);
-    let done = fill(&tmp).and_then(|_| std::fs::rename(&tmp, path));
+    let done = fill(&tmp).and_then(|()| std::fs::rename(&tmp, path));
     if done.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }

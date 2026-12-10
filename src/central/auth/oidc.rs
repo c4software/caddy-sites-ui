@@ -1,6 +1,6 @@
-//! OpenID Connect, authorization code flow with PKCE, for a confidential
+//! `OpenID` Connect, authorization code flow with PKCE, for a confidential
 //! client. The ID token comes straight from the provider's token endpoint
-//! over TLS: as OpenID Connect Core 3.1.3.7 allows, TLS stands for its
+//! over TLS: as `OpenID` Connect Core 3.1.3.7 allows, TLS stands for its
 //! signature; its issuer, audience, expiry and nonce are checked.
 
 use super::session::Keys;
@@ -75,7 +75,7 @@ impl Oidc {
         Ok(Oidc { redirect_uri: format!("{public}/auth/callback"), cfg, agent, meta: tokio::sync::Mutex::new(None) })
     }
 
-    /// An endpoint on the issuer's host and port, or on one of OIDC_ENDPOINT_HOSTS
+    /// An endpoint on the issuer's host and port, or on one of `OIDC_ENDPOINT_HOSTS`
     /// (`host` for its default port, or `host:port`), without credentials in it
     fn endpoint_host_ok(&self, endpoint: &str) -> bool {
         let place = |u: &url::Url| Some((u.host_str()?.to_ascii_lowercase(), u.port_or_known_default()?));
@@ -86,7 +86,7 @@ impl Oidc {
         issuer.as_ref() == Some(&(host, port)) || listed
     }
 
-    /// An endpoint of the provider: https, unless OIDC_ALLOW_HTTP
+    /// An endpoint of the provider: https, unless `OIDC_ALLOW_HTTP`
     fn secure(&self, url: &str) -> bool {
         url.starts_with("https://") || (self.cfg.allow_http && url.starts_with("http://"))
     }
@@ -254,7 +254,7 @@ struct Who<'a> {
     username: Option<&'a str>,
 }
 
-/// An entry of OIDC_ALLOWED_USERS: `sub:…` (exact), `email:…` or a bare
+/// An entry of `OIDC_ALLOWED_USERS`: `sub:…` (exact), `email:…` or a bare
 /// address with @ (verified e-mail, any case), `username:…` (only safe when
 /// users cannot change their name at the provider)
 enum Allowed<'a> {
@@ -311,7 +311,7 @@ fn http_err(e: ureq::Error) -> String {
             let body: String = r.into_string().unwrap_or_default().chars().take(300).collect();
             format!("provider answered {code} {body}")
         }
-        e => format!("provider unreachable: {e}"),
+        e @ ureq::Error::Transport(_) => format!("provider unreachable: {e}"),
     }
 }
 
@@ -328,8 +328,8 @@ mod tests {
             issuer: "https://id.example.com".into(),
             client_id: "csu".into(),
             client_secret: "s".into(),
-            users: users.iter().map(|s| s.to_string()).collect(),
-            groups: groups.iter().map(|s| s.to_string()).collect(),
+            users: users.iter().map(ToString::to_string).collect(),
+            groups: groups.iter().map(ToString::to_string).collect(),
             groups_claim: "groups".into(),
             allow_any: users.is_empty() && groups.is_empty(),
             ..Default::default()
@@ -337,7 +337,7 @@ mod tests {
         Oidc::new(cfg, Some("https://ui.example.com")).unwrap()
     }
 
-    fn jwt(claims: Value) -> String {
+    fn jwt(claims: &Value) -> String {
         format!("e30.{}.sig", b64(claims.to_string().as_bytes()))
     }
 
@@ -345,18 +345,18 @@ mod tests {
     fn id_token_checks() {
         let o = oidc(&[], &[]);
         let good = serde_json::json!({"iss": "https://id.example.com", "aud": "csu", "exp": now() + 300, "nonce": "n", "sub": "1"});
-        assert!(o.check_id_token(&jwt(good.clone()), "https://id.example.com", "n").is_ok());
+        assert!(o.check_id_token(&jwt(&good), "https://id.example.com", "n").is_ok());
         for (k, v) in [("iss", serde_json::json!("https://evil")), ("aud", serde_json::json!("other")), ("exp", serde_json::json!(now() - 3600)), ("nonce", serde_json::json!("x"))] {
             let mut c = good.clone();
             c[k] = v;
-            assert!(o.check_id_token(&jwt(c), "https://id.example.com", "n").is_err(), "{k}");
+            assert!(o.check_id_token(&jwt(&c), "https://id.example.com", "n").is_err(), "{k}");
         }
         // Several audiences: this one must be the authorized party
         let mut c = good;
         c["aud"] = serde_json::json!(["csu", "other"]);
-        assert!(o.check_id_token(&jwt(c.clone()), "https://id.example.com", "n").is_err());
+        assert!(o.check_id_token(&jwt(&c), "https://id.example.com", "n").is_err());
         c["azp"] = serde_json::json!("csu");
-        assert!(o.check_id_token(&jwt(c), "https://id.example.com", "n").is_ok());
+        assert!(o.check_id_token(&jwt(&c), "https://id.example.com", "n").is_ok());
         assert!(o.check_id_token("garbage", "https://id.example.com", "n").is_err());
     }
 

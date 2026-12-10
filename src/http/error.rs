@@ -24,6 +24,7 @@ pub fn internal(msg: &str, e: impl std::fmt::Display) -> ApiError {
     ApiError(StatusCode::INTERNAL_SERVER_ERROR, msg.into(), e.to_string())
 }
 
+#[allow(clippy::unnecessary_wraps)] // the answer of a handler that succeeded, in the handlers' type
 pub fn ok() -> ApiResult {
     Ok(Json(json!({ "ok": true })))
 }

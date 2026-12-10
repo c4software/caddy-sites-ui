@@ -3,11 +3,11 @@
 use crate::util::text::cut;
 use std::net::IpAddr;
 
-/// An IPv4 address written as IPv6 (::ffff:a.b.c.d) as the IPv4 one
+/// An IPv4 address written as IPv6 (`::ffff:a.b.c.d`) as the IPv4 one
 pub fn unmapped(ip: IpAddr) -> IpAddr {
     match ip {
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
-        ip => ip,
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
+        IpAddr::V4(_) => ip,
     }
 }
 
@@ -17,7 +17,7 @@ pub fn host_name(h: &str) -> String {
     let name = if let Some(rest) = h.strip_prefix('[') {
         rest.split(']').next().unwrap_or("")
     } else {
-        h.rsplit_once(':').filter(|(_, p)| p.chars().all(|c| c.is_ascii_digit())).map(|(n, _)| n).unwrap_or(h)
+        h.rsplit_once(':').filter(|(_, p)| p.chars().all(|c| c.is_ascii_digit())).map_or(h, |(n, _)| n)
     };
     cut(name.to_lowercase(), 253)
 }

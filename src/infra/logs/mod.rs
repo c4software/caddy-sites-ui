@@ -14,7 +14,7 @@ use crate::config::Config;
 use crate::infra::geo::Geo;
 use crate::util::sync::Locked;
 use parser::{line_ts, parse_line};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -51,12 +51,12 @@ pub struct Logs {
 impl Logs {
     pub fn new(cfg: Arc<Config>, geo: Arc<Geo>) -> Logs {
         let (tx, _) = broadcast::channel(2048);
-        Logs { agg: Mutex::new(Agg::default()), known: Mutex::new(Arc::new(Default::default())), tx, loading: AtomicBool::new(true), cfg, geo }
+        Logs { agg: Mutex::new(Agg::default()), known: Mutex::new(Arc::new(HashSet::default())), tx, loading: AtomicBool::new(true), cfg, geo }
     }
 
     /// The sites' addresses, as their files give them. Exact names only: any
     /// client can make up a name under a wildcard
-    pub fn set_known(&self, addresses: Vec<String>) {
+    pub fn set_known(&self, addresses: &[String]) {
         let names = addresses
             .iter()
             .map(|a| crate::util::net::address_host(a))
@@ -93,15 +93,12 @@ impl Logs {
                 if (!s.hosts.is_empty() && !s.hosts.contains(&p.host)) || !s.may_keep(kind(&p.ip), p.l.status) {
                     return true;
                 }
-                let place = match places.get(&p.ip_text) {
-                    Some(pl) => pl.clone(),
-                    None => {
-                        let pl = self.place(&p.ip_text, p.ip);
-                        if places.len() < SEARCH_PLACES {
-                            places.insert(p.ip_text.clone(), pl.clone());
-                        }
-                        pl
+                let place = if let Some(pl) = places.get(&p.ip_text) { pl.clone() } else {
+                    let pl = self.place(&p.ip_text, p.ip);
+                    if places.len() < SEARCH_PLACES {
+                        places.insert(p.ip_text.clone(), pl.clone());
                     }
+                    pl
                 };
                 let ev = p.event(place);
                 if s.matches(&ev) {

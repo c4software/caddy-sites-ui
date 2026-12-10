@@ -191,7 +191,7 @@ mod tests {
 
     #[test]
     fn times() {
-        assert_eq!(line_ts(r#"{"level":"info","ts":1796657539.42,"x":1}"#), Some(1796657539.42));
+        assert_eq!(line_ts(r#"{"level":"info","ts":1796657539.42,"x":1}"#), Some(1_796_657_539.42));
         assert_eq!(line_ts(r#"{"ts": 1.5e9}"#), Some(1.5e9));
         assert_eq!(line_ts(r#"{"level":"info"}"#), None);
     }

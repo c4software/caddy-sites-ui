@@ -32,7 +32,7 @@ pub fn recent_events(app: &App, hosts: &[String]) -> Value {
 
 /// Per host: last 24 h, last hour, and requests per hour
 pub fn host_stats(app: &App) -> Value {
-    let minute = (now() / 60.0) as i64;
+    let minute = crate::util::time::slot(now(), 60);
     let agg = app.logs.agg.locked();
     let stats: HashMap<&String, Value> = agg
         .hosts
@@ -48,7 +48,7 @@ pub fn host_stats(app: &App) -> Value {
                 if *m > minute - 60 {
                     hour += b.total;
                 }
-                let h = ((minute - m) / 60).clamp(0, 23) as usize;
+                let h = usize::try_from(((minute - m) / 60).clamp(0, 23)).unwrap_or(23);
                 spark[23 - h] += b.total;
             }
             (host, json!({ "day": day, "hour": hour, "spark": spark }))

@@ -31,7 +31,7 @@ pub async fn list(State(app): Shared) -> ApiResult {
                 .filter(|(h, _)| *h == c.name.to_ascii_lowercase() || (!c.service.is_empty() && *h == c.service.to_ascii_lowercase()))
                 .map(|(_, s)| *s)
                 .collect();
-            used.sort();
+            used.sort_unstable();
             used.dedup();
             json!({
                 "name": c.name, "service": c.service, "project": c.project, "image": c.image,

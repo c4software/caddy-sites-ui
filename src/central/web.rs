@@ -32,7 +32,7 @@ fn file(path: &str, headers: &HeaderMap) -> Option<Response> {
     let f = Assets::get(path)?;
     // Validated by its hash and the version: sent again when either changed
     // (a new version may change the headers below, kept with a 304)
-    let hash: String = f.metadata.sha256_hash().iter().take(12).map(|b| format!("{b:02x}")).collect();
+    let hash = crate::util::text::hex(&f.metadata.sha256_hash()[..12]);
     let etag = format!("\"{}-{hash}\"", env!("CARGO_PKG_VERSION"));
     let mut h = HeaderMap::new();
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));

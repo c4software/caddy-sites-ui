@@ -1,6 +1,6 @@
-//! Login. With OIDC_ISSUER, through an OpenID Connect provider; otherwise
-//! with AUTH_USER, one user and its password; otherwise none, as before
-//! (the page is protected in front of it, by Caddy's forward_auth or an
+//! Login. With `OIDC_ISSUER`, through an `OpenID` Connect provider; otherwise
+//! with `AUTH_USER`, one user and its password; otherwise none, as before
+//! (the page is protected in front of it, by Caddy's `forward_auth` or an
 //! access list). A login gives a signed session cookie.
 //!
 //! Without a session: the page sends to the login, the API answers 401.
@@ -30,7 +30,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
-/// Shortest STATUS_TOKEN and MCP_TOKEN accepted
+/// Shortest `STATUS_TOKEN` and `MCP_TOKEN` accepted
 const MIN_TOKEN: usize = 32;
 /// Kind of the session cookie (signed with it)
 const SESSION_KIND: &str = "session";
@@ -106,7 +106,7 @@ impl Auth {
             }
             (None, Some(user)) => {
                 for part in [Some(user), a.password_hash.as_ref(), a.password.as_ref()] {
-                    add(part.map(String::as_bytes).unwrap_or_default());
+                    add(part.map_or_default(String::as_bytes));
                 }
                 Mode::Password { user: user.clone(), password: password::Stored::new(a.password_hash.as_deref(), a.password.as_deref())? }
             }
@@ -195,8 +195,8 @@ impl Auth {
     }
 
     /// Whether the page may answer to this Host: an address, localhost, a
-    /// name without a dot (a container) or a name set (PUBLIC_URL, UI_HOST,
-    /// ALLOWED_HOSTS). Not any other name, which a page of another site
+    /// name without a dot (a container) or a name set (`PUBLIC_URL`, `UI_HOST`,
+    /// `ALLOWED_HOSTS`). Not any other name, which a page of another site
     /// could make point here (DNS rebinding).
     fn host_allowed(&self, host: &str) -> bool {
         let name = crate::util::net::host_name(host);
@@ -224,8 +224,8 @@ impl Auth {
             std::future::pending::<()>().await;
         };
         tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs(wait.max(0).unsigned_abs())) => {}
-            _ = revoked => {}
+            () = tokio::time::sleep(Duration::from_secs(wait.max(0).unsigned_abs())) => {}
+            () = revoked => {}
         }
     }
 }

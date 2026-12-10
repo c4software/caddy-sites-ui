@@ -80,7 +80,7 @@ pub fn init_conf(cfg: &Config) -> anyhow::Result<()> {
             description: "Cette interface (réseau local seulement)".into(),
             upstream: cfg.ui_upstream.clone(),
             hsts: false,
-            access: b.saved.roles.access.first().map(|a| a.snippet.clone()).unwrap_or_default(),
+            access: b.saved.roles.access.first().map_or_default(|a| a.snippet.clone()),
             streaming: true,
             ..Default::default()
         };

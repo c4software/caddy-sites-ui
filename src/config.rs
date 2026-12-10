@@ -21,7 +21,7 @@ pub struct Snippets {
     /// Imported by every site (or when HSTS is off, if `tls` is set too);
     /// HSTS then comes from a `header Strict-Transport-Security` line
     pub tls_no_hsts: String,
-    /// Login in front of the site (forward_auth)
+    /// Login in front of the site (`forward_auth`)
     pub sso: String,
     /// Internet exposure protections: `import <public> <zone> <events per minute>`
     pub public: String,
@@ -53,7 +53,7 @@ impl std::fmt::Debug for Secret {
     }
 }
 
-/// An agent the central drives (SERVERS, SERVER_TOKEN_<NAME>)
+/// An agent the central drives (SERVERS, `SERVER_TOKEN`_<NAME>)
 #[derive(Clone, Debug)]
 pub struct ServerCfg {
     pub name: String,
@@ -66,21 +66,21 @@ pub struct ServerCfg {
 pub struct Config {
     /// MODE: agent or central; none: refused at startup
     pub mode: Option<RunMode>,
-    /// Agent: the token the central gives (AGENT_TOKEN)
+    /// Agent: the token the central gives (`AGENT_TOKEN`)
     pub agent_token: Option<Secret>,
-    /// Agent: its name, shown by the central (AGENT_NAME)
+    /// Agent: its name, shown by the central (`AGENT_NAME`)
     pub agent_name: String,
-    /// AGENT_READONLY=on: an agent that changes nothing (a server only watched)
+    /// `AGENT_READONLY=on`: an agent that changes nothing (a server only watched)
     pub agent_read_only: bool,
     /// Central: the agents (SERVERS); errors found in it, refused at startup
     pub servers: Vec<ServerCfg>,
     pub servers_errors: Vec<String>,
-    /// STATE_DIR was given (required for the central, which has no CONF_DIR)
+    /// `STATE_DIR` was given (required for the central, which has no `CONF_DIR`)
     pub state_dir_set: bool,
     pub listen: String,
     /// Directory holding the Caddyfile
     pub conf_dir: PathBuf,
-    /// Session key and logouts: out of CONF_DIR, which Caddy reads (STATE_DIR)
+    /// Session key and logouts: out of `CONF_DIR`, which Caddy reads (`STATE_DIR`)
     pub state_dir: PathBuf,
     /// Site files directory (`import sites/*.caddy` in the Caddyfile)
     pub sites_dir: PathBuf,
@@ -119,16 +119,16 @@ pub struct Config {
     pub mcp: McpConfig,
 }
 
-/// Login: OpenID Connect when OIDC_ISSUER is set, otherwise one user from
-/// AUTH_USER, otherwise none (the page is protected in front of it, by Caddy)
+/// Login: `OpenID` Connect when `OIDC_ISSUER` is set, otherwise one user from
+/// `AUTH_USER`, otherwise none (the page is protected in front of it, by Caddy)
 #[derive(Clone, Default)]
 pub struct AuthConfig {
     pub oidc: Option<OidcConfig>,
-    /// AUTH_USER, with AUTH_PASSWORD_HASH (Argon2 PHC string) or AUTH_PASSWORD
+    /// `AUTH_USER`, with `AUTH_PASSWORD_HASH` (Argon2 PHC string) or `AUTH_PASSWORD`
     pub user: Option<String>,
     pub password_hash: Option<String>,
     pub password: Option<String>,
-    /// Signs the session cookies; none: a key kept in STATE_DIR
+    /// Signs the session cookies; none: a key kept in `STATE_DIR`
     pub session_secret: Option<String>,
     pub session_hours: i64,
     /// Address of the page as the browser sees it (https://…), for the OIDC callback
@@ -137,7 +137,7 @@ pub struct AuthConfig {
     pub status_token: Option<String>,
     /// Cookies without the Secure flag (plain http, tests only)
     pub insecure_cookies: bool,
-    /// Names the page may be asked by, besides PUBLIC_URL, UI_HOST (given to the central) and addresses
+    /// Names the page may be asked by, besides `PUBLIC_URL`, `UI_HOST` (given to the central) and addresses
     pub allowed_hosts: Vec<String>,
     /// Proxies whose X-Forwarded-For is believed, for the limit of failed logins
     pub trusted_proxies: Vec<String>,
@@ -149,15 +149,15 @@ pub struct OidcConfig {
     pub client_id: String,
     pub client_secret: String,
     pub scopes: String,
-    /// Users let in (sub, preferred_username or e-mail) and groups; both empty: anyone the provider knows
+    /// Users let in (sub, `preferred_username` or e-mail) and groups; both empty: anyone the provider knows
     pub users: Vec<String>,
     pub groups: Vec<String>,
     pub groups_claim: String,
     /// A provider in plain http (tests only)
     pub allow_http: bool,
-    /// Everyone the provider knows may log in (OIDC_ALLOW_ANY=on), when no list is set
+    /// Everyone the provider knows may log in (`OIDC_ALLOW_ANY=on`), when no list is set
     pub allow_any: bool,
-    /// Hosts of the token and userinfo endpoints besides the issuer's (OIDC_ENDPOINT_HOSTS)
+    /// Hosts of the token and userinfo endpoints besides the issuer's (`OIDC_ENDPOINT_HOSTS`)
     pub endpoint_hosts: Vec<String>,
 }
 
@@ -165,9 +165,9 @@ pub struct OidcConfig {
 #[derive(Clone, Default)]
 pub struct McpConfig {
     pub token: Option<String>,
-    /// MCP_TOKEN may change sites and blocks (MCP_WRITE=on): with the form's fields
+    /// `MCP_TOKEN` may change sites and blocks (`MCP_WRITE=on)`: with the form's fields
     pub write: bool,
-    /// MCP_WRITE=raw: also with a site's Caddyfile text (as much power as the admin)
+    /// `MCP_WRITE=raw`: also with a site's Caddyfile text (as much power as the admin)
     pub raw: bool,
 }
 
@@ -182,7 +182,7 @@ pub fn ok_server_name(n: &str) -> bool {
     !n.is_empty() && n.len() <= 32 && !n.starts_with('-') && n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// SERVERS=name=http://host:port,… with SERVER_TOKEN_<NAME> each (NAME
+/// SERVERS=name=http://host:port,… with `SERVER_TOKEN`_<NAME> each (NAME
 /// in capitals, - as _): the servers, and what is wrong in them
 fn servers(list: &str, var: &dyn Fn(&str) -> Option<String>) -> (Vec<ServerCfg>, Vec<String>) {
     let (mut out, mut errors) = (Vec::new(), Vec::new());
@@ -220,6 +220,11 @@ fn servers(list: &str, var: &dyn Fn(&str) -> Option<String>) -> (Vec<ServerCfg>,
 }
 
 impl Config {
+    /// Hours of statistics kept (`BACKLOG_DAYS`), at least one day: the longest period asked
+    pub fn backlog_hours(&self) -> i64 {
+        i64::try_from(self.backlog_days.max(1)).map_or(i64::MAX, |d| d.saturating_mul(24))
+    }
+
     pub fn from_env() -> Config {
         Config::from_vars(|name| std::env::var(name).ok())
     }
@@ -228,7 +233,7 @@ impl Config {
     pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Config {
         let env = |name: &str, default: &str| var(name).filter(|v| !v.trim().is_empty()).unwrap_or_else(|| default.to_string());
         let conf_dir = PathBuf::from(env("CONF_DIR", "/etc/caddy"));
-        let state_dir = var("STATE_DIR").filter(|s| !s.trim().is_empty()).map(PathBuf::from).unwrap_or_else(|| conf_dir.join(".caddy-sites-ui"));
+        let state_dir = var("STATE_DIR").filter(|s| !s.trim().is_empty()).map_or_else(|| conf_dir.join(".caddy-sites-ui"), PathBuf::from);
         let sites_subdir = env("SITES_SUBDIR", "sites");
         let sites_dir = conf_dir.join(&sites_subdir);
         let caddyfile = conf_dir.join(env("CADDYFILE", "Caddyfile"));

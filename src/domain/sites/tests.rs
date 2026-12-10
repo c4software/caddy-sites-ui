@@ -122,7 +122,7 @@ fn advanced_sites() {
 
 #[test]
 fn without_snippets() {
-    let bare = Snippets { tls: "".into(), tls_no_hsts: "".into(), sso: "".into(), public: "".into(), access: vec![] };
+    let bare = Snippets { tls: String::new(), tls_no_hsts: String::new(), sso: String::new(), public: String::new(), access: vec![] };
     let spec = SiteSpec {
         hosts: vec!["app.example.com".into()],
         upstream: "app:8080".into(),

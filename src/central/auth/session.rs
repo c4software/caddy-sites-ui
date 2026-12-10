@@ -14,7 +14,7 @@ use std::path::Path;
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// Shortest SESSION_SECRET accepted
+/// Shortest `SESSION_SECRET` accepted
 const MIN_SECRET: usize = 32;
 
 pub struct Keys {
@@ -22,7 +22,7 @@ pub struct Keys {
 }
 
 impl Keys {
-    /// From SESSION_SECRET, or from a key kept in `dir` (made at the first
+    /// From `SESSION_SECRET`, or from a key kept in `dir` (made at the first
     /// start, readable by this user only); in memory if it cannot be kept
     pub fn load(secret: Option<&str>, dir: &Path) -> anyhow::Result<Keys> {
         if let Some(s) = secret {

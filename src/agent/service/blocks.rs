@@ -59,7 +59,7 @@ pub fn state(app: &App) -> BlockState {
     let usage = app.usage();
     let users = usage.get(name).cloned().unwrap_or_default();
     let bases: Vec<BaseImport> = base_snippets(&roles).into_iter().map(|b| BaseImport { imports: app.reaches(&b, name), name: b }).collect();
-    let order = std::fs::read_to_string(&app.cfg.caddyfile).map(|t| blocks::abort_first(&t)).unwrap_or(false);
+    let order = std::fs::read_to_string(&app.cfg.caddyfile).is_ok_and(|t| blocks::abort_first(&t));
     let ready = exists && managed && order && !bases.is_empty() && bases.iter().all(|b| b.imports);
     BlockState {
         snippet: name.clone(),

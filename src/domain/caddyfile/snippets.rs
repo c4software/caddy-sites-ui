@@ -56,7 +56,7 @@ pub fn conf_files(conf_dir: &Path, caddyfile: &Path) -> Vec<PathBuf> {
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.is_file() && p.extension().map(|e| e == "caddy").unwrap_or(false))
+        .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "caddy"))
         .collect();
     files.sort();
     files.retain(|p| p != caddyfile);
@@ -95,7 +95,7 @@ pub fn discover(conf_dir: &Path, caddyfile: &Path) -> Vec<SnippetInfo> {
             let args = (0..10).take_while(|i| text_body.contains(&format!("{{args[{i}]}}"))).count();
             out.push(SnippetInfo {
                 name: name.to_string(),
-                file: path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default(),
+                file: path.file_name().map_or_default(|f| f.to_string_lossy().to_string()),
                 args,
                 body: text_body,
                 ranges: access_ranges(body),
@@ -121,36 +121,33 @@ pub fn replace_snippet(text: &str, name: &str, new: Option<&str>) -> Result<Stri
     let target = format!("({name})");
     let found = nodes.iter().find(|n| n.children.is_some() && n.tokens == [target.clone()]);
     let mut out = String::new();
-    match found {
-        Some(n) => {
-            let mut start = n.span.0;
-            if new.is_none() {
-                while start > 0 && lines[start - 1].trim_start().starts_with('#') {
-                    start -= 1;
-                }
-            }
-            for l in &lines[..start] {
-                out += l;
-                out.push('\n');
-            }
-            if let Some(new) = new {
-                out += new;
-            }
-            let mut rest = &lines[(n.span.1 + 1).min(lines.len())..];
-            if new.is_none() && out.ends_with("\n\n") && rest.first().map(|l| l.trim().is_empty()).unwrap_or(false) {
-                rest = &rest[1..];
-            }
-            for l in rest {
-                out += l;
-                out.push('\n');
+    if let Some(n) = found {
+        let mut start = n.span.0;
+        if new.is_none() {
+            while start > 0 && lines[start - 1].trim_start().starts_with('#') {
+                start -= 1;
             }
         }
-        None => {
-            let new = new.ok_or_else(|| format!("snippet inconnu : {name}"))?;
-            out += text.trim_end();
-            out += "\n\n";
+        for l in &lines[..start] {
+            out += l;
+            out.push('\n');
+        }
+        if let Some(new) = new {
             out += new;
         }
+        let mut rest = &lines[(n.span.1 + 1).min(lines.len())..];
+        if new.is_none() && out.ends_with("\n\n") && rest.first().is_some_and(|l| l.trim().is_empty()) {
+            rest = &rest[1..];
+        }
+        for l in rest {
+            out += l;
+            out.push('\n');
+        }
+    } else {
+        let new = new.ok_or_else(|| format!("snippet inconnu : {name}"))?;
+        out += text.trim_end();
+        out += "\n\n";
+        out += new;
     }
     Ok(out)
 }

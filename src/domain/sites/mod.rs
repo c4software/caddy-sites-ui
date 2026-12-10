@@ -2,7 +2,7 @@
 //! generates, and what any site file does (read with `domain::caddyfile`).
 //!
 //! A file is "simple" when it holds one site block made only of the directives
-//! the form knows (snippets, request_body, reverse_proxy and two options).
+//! the form knows (snippets, `request_body`, `reverse_proxy` and two options).
 //! Anything else is "advanced": listed with what can be detected, edited as text.
 
 mod codec;
@@ -26,7 +26,7 @@ pub const DISABLED_EXT: &str = ".caddy.off";
 pub fn ok_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
-        && name.chars().next().map(|c| c.is_ascii_alphanumeric()).unwrap_or(false)
+        && name.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
         && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_.".contains(c))
         && !name.ends_with(".caddy")
         && !name.ends_with(".caddy.off")

@@ -19,7 +19,7 @@ pub struct Since {
 
 /// Client addresses with a position, seen in the last `since` seconds
 pub async fn ips(State(app): Shared, Query(q): Query<Since>) -> ApiResult {
-    let limit = q.since.map(|s| now() - s).unwrap_or(0.0);
+    let limit = q.since.map_or(0.0, |s| now() - s);
     let agg = app.logs.agg.locked();
     let list: Vec<Value> = agg
         .ips
@@ -71,6 +71,15 @@ static SEARCHING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 /// Longest reading of the log files for one search
 const SEARCH_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// Set when the search request is dropped (page closed): the reading stops
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Requests of a period, read from the log files (rotated ones included)
 pub async fn search(State(app): Shared, Query(q): Query<SearchQuery>) -> ApiResult {
     let hosts: Vec<String> =
@@ -91,13 +100,6 @@ pub async fn search(State(app): Shared, Query(q): Query<SearchQuery>) -> ApiResu
     let Ok(one) = SEARCHING.try_acquire() else {
         return Err(crate::http::error::bad("Une recherche est déjà en cours, réessayez dans un instant"));
     };
-    // Set when this request is dropped (page closed): the reading stops
-    struct StopOnDrop(Arc<AtomicBool>);
-    impl Drop for StopOnDrop {
-        fn drop(&mut self) {
-            self.0.store(true, Ordering::Relaxed);
-        }
-    }
     let stop = StopOnDrop(Arc::new(AtomicBool::new(false)));
     let flag = stop.0.clone();
     let started = std::time::Instant::now();
@@ -109,5 +111,5 @@ pub async fn search(State(app): Shared, Query(q): Query<SearchQuery>) -> ApiResu
     .await
     .map_err(|e| crate::http::error::internal("Recherche interrompue", e))?;
     drop(stop);
-    Ok(Json(json!({ "events": events, "total": total, "partial": cut, "ms": started.elapsed().as_millis() as u64 })))
+    Ok(Json(json!({ "events": events, "total": total, "partial": cut, "ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX) })))
 }

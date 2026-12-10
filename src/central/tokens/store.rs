@@ -1,7 +1,7 @@
 //! Access tokens without a session: the MCP server (/mcp) and the state for
 //! supervision tools (/api/status). Made, changed and revoked on the settings
-//! page and kept in STATE_DIR/tokens.json (0600, beside the session key,
-//! which gives as much), their SHA-256 only (each is shown once, when made). MCP_TOKEN and STATUS_TOKEN from the environment work too, unless
+//! page and kept in `STATE_DIR/tokens.json` (0600, beside the session key,
+//! which gives as much), their SHA-256 only (each is shown once, when made). `MCP_TOKEN` and `STATUS_TOKEN` from the environment work too, unless
 //! the page turns them off.
 
 use crate::util::crypto::digest;
@@ -107,10 +107,6 @@ pub struct Store {
     dir: PathBuf,
 }
 
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
-}
-
 fn unhex(s: &str) -> Option<[u8; 32]> {
     let mut out = [0u8; 32];
     if s.len() != 64 || !s.is_ascii() {
@@ -146,12 +142,9 @@ impl Tokens {
             return broken();
         };
         for k in &mut t.tokens {
-            match unhex(&k.sha256) {
-                Some(d) => k.digest = d,
-                None => {
-                    eprintln!("tokens: {} unreadable: every token refused", path.display());
-                    return broken();
-                }
+            if let Some(d) = unhex(&k.sha256) { k.digest = d } else {
+                eprintln!("tokens: {} unreadable: every token refused", path.display());
+                return broken();
             }
         }
         t
@@ -248,7 +241,7 @@ impl Store {
         let token = format!("csu_{}", crate::util::crypto::token());
         let id = crate::util::crypto::token()[..12].to_string();
         let d = digest(&token);
-        let k = Token { id: id.clone(), name, scope, servers, created: now(), sha256: hex(&d), digest: d };
+        let k = Token { id: id.clone(), name, scope, servers, created: now(), sha256: crate::util::text::hex(&d), digest: d };
         let mut t = self.state.writing();
         let mut next = if t.broken { Tokens { env_off: self.env.iter().map(|e| e.var.to_string()).collect(), ..Tokens::default() } } else { t.clone() };
         next.tokens.push(k);

@@ -30,7 +30,7 @@ pub async fn add(State(app): Shared, Json(b): Json<BlockBody>) -> ApiResult {
     let t = now_secs();
     let until = match b.hours {
         None | Some(0) => None,
-        Some(h) if h <= blocks::MAX_HOURS => Some(t + h as i64 * 3600),
+        Some(h) if h <= blocks::MAX_HOURS => Some(t + h.cast_signed() * 3600),
         Some(_) => return Err(bad("Durée trop longue : choisissez « sans limite »")),
     };
     let mut entries = app.blocks();

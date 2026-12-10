@@ -31,6 +31,7 @@ pub struct Version {
 }
 
 /// A file as found: content and whether it is a disabled site
+#[derive(Clone, Copy)]
 pub struct State<'a> {
     pub content: &'a str,
     pub off: bool,
@@ -158,7 +159,7 @@ impl History {
                 push(&mut list, Some(b.content.to_string()), b.off, source);
             }
         }
-        let off = after.as_ref().map(|a| a.off).unwrap_or_else(|| before.as_ref().is_some_and(|b| b.off));
+        let off = after.as_ref().map_or_else(|| before.as_ref().is_some_and(|b| b.off), |a| a.off);
         let after = after.map(|a| a.content.to_string());
         match list.last_mut() {
             // Same content: only enabled or disabled

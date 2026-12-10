@@ -27,7 +27,7 @@ fn summary(v: &Version) -> serde_json::Value {
         "source": v.source,
         "deleted": v.content.is_none(),
         "off": v.off,
-        "lines": v.content.as_deref().map(|c| c.lines().count()).unwrap_or(0),
+        "lines": v.content.as_deref().map_or(0, |c| c.lines().count()),
     })
 }
 

@@ -175,8 +175,8 @@ impl Log {
             (*lines >= 2 * MAX).then(|| entries.clone())
         };
         let res = match &all {
-            Some(all) => self.rewrite(all).map(|_| all.len()),
-            None => self.append(&line).map(|_| *lines + 1),
+            Some(all) => self.rewrite(all).map(|()| all.len()),
+            None => self.append(&line).map(|()| *lines + 1),
         };
         match res {
             Ok(n) => *lines = n,

@@ -136,10 +136,10 @@ mod tests {
     fn keeps_the_newest() {
         let mut f = Found::new(3);
         for i in 0..10 {
-            f.push(ev(i as f64, 200, "/", "public"));
+            f.push(ev(f64::from(i), 200, "/", "public"));
         }
         let (v, total) = f.finish();
         assert_eq!(total, 10);
-        assert_eq!(v.iter().map(|e| e.ts as i32).collect::<Vec<_>>(), [9, 8, 7]);
+        assert_eq!(v.iter().map(|e| e.ts.to_string()).collect::<Vec<_>>(), ["9", "8", "7"]);
     }
 }

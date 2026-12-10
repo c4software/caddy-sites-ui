@@ -26,16 +26,12 @@ pub(super) fn each_line<R: Read>(reader: R, mut f: impl FnMut(&str) -> bool) {
                     if chunk.is_empty() {
                         return;
                     }
-                    match chunk.iter().position(|b| *b == b'\n') {
-                        Some(i) => {
-                            r.consume(i + 1);
-                            break;
-                        }
-                        None => {
-                            let n = chunk.len();
-                            r.consume(n);
-                        }
+                    if let Some(i) = chunk.iter().position(|b| *b == b'\n') {
+                        r.consume(i + 1);
+                        break;
                     }
+                    let n = chunk.len();
+                    r.consume(n);
                 }
             }
             Ok(_) => {
@@ -110,7 +106,7 @@ impl Logs {
     /// Lines of a log file, gzipped or not, until `f` returns false
     pub(super) fn read_file(path: &std::path::Path, f: impl FnMut(&str) -> bool) {
         let Ok(file) = File::open(path) else { return };
-        if path.extension().map(|e| e == "gz").unwrap_or(false) {
+        if path.extension().is_some_and(|e| e == "gz") {
             each_line(GzDecoder::new(file), f);
         } else {
             each_line(file, f);
@@ -168,7 +164,7 @@ impl Logs {
             }
             if file.is_none() {
                 if let Ok(f) = File::open(&path) {
-                    ino = f.metadata().map(|m| m.ino()).unwrap_or(0);
+                    ino = f.metadata().map_or(0, |m| m.ino());
                     pos = 0;
                     partial.clear();
                     file = Some(f);

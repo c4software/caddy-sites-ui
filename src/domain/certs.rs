@@ -142,7 +142,7 @@ mod tests {
 
     #[test]
     fn exact_first_then_the_latest() {
-        let c = |names: &[&str], until| Cert { names: names.iter().map(|s| s.to_string()).collect(), issuer: "x".into(), source: "s".into(), not_before: 0, not_after: until };
+        let c = |names: &[&str], until| Cert { names: names.iter().map(ToString::to_string).collect(), issuer: "x".into(), source: "s".into(), not_before: 0, not_after: until };
         let certs = vec![c(&["a.example.com"], 10), c(&["*.example.com"], 30), c(&["a.example.com"], 20)];
         // As Caddy: the certificate naming the host, even if a wildcard one lasts longer
         assert_eq!(certs[for_host(&certs, "a.example.com", 0).unwrap()].not_after, 20);

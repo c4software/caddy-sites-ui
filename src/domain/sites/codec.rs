@@ -2,11 +2,11 @@
 //! reads a file the form can edit again
 
 use super::spec::{base_lines, split_scheme};
-use super::*;
+use super::{Protect, Snippets, SiteSpec, HSTS_VALUE, Kind, Location, PathAccess};
 use crate::domain::caddyfile::{leading_comment, parse, split_hosts, Node};
 
 /// Import lines of an access, a connection and a protection
-fn access_lines(out: &mut String, indent: &str, access: &str, sso: bool, protect: &Option<Protect>, sn: &Snippets) {
+fn access_lines(out: &mut String, indent: &str, access: &str, sso: bool, protect: Option<&Protect>, sn: &Snippets) {
     if !access.is_empty() {
         *out += &format!("{indent}import {access}\n");
     }
@@ -39,7 +39,7 @@ impl SiteSpec {
         // With paths, the site's access goes in its handle, after theirs
         let paths = self.kind == Kind::Proxy && !self.locations.is_empty();
         if !paths {
-            access_lines(&mut out, "\t", &self.access, self.sso, &self.protect, sn);
+            access_lines(&mut out, "\t", &self.access, self.sso, self.protect.as_ref(), sn);
         }
         if !self.max_body.is_empty() {
             out += &format!("\trequest_body {{\n\t\tmax_size {}\n\t}}\n", self.max_body.replace(' ', ""));
@@ -61,14 +61,14 @@ impl SiteSpec {
                     // `;`: a parameter some servers (Java) take off the path, /admin;x/y served as /admin/y
                     out += &format!("\t@path{} path {p} {p}/* {p};*\n\thandle @path{} {{\n", i + 1, i + 1, p = l.path);
                     match &l.access {
-                        Some(a) => access_lines(&mut out, "\t\t", &a.access, a.sso, &a.protect, sn),
-                        None => access_lines(&mut out, "\t\t", &self.access, self.sso, &self.protect, sn),
+                        Some(a) => access_lines(&mut out, "\t\t", &a.access, a.sso, a.protect.as_ref(), sn),
+                        None => access_lines(&mut out, "\t\t", &self.access, self.sso, self.protect.as_ref(), sn),
                     }
                     self.render_proxy(&mut out, "\t\t", if l.upstream.is_empty() { &self.upstream } else { &l.upstream });
                     out += "\t}\n";
                 }
                 out += "\thandle {\n";
-                access_lines(&mut out, "\t\t", &self.access, self.sso, &self.protect, sn);
+                access_lines(&mut out, "\t\t", &self.access, self.sso, self.protect.as_ref(), sn);
                 self.render_proxy(&mut out, "\t\t", &self.upstream);
                 out += "\t}\n";
             }
@@ -142,14 +142,14 @@ impl SiteSpec {
                 (["import", s], None)
                     if spec.access.is_empty() && sn.access.iter().any(|a| a.snippet == *s) =>
                 {
-                    spec.access = s.to_string()
+                    spec.access = s.to_string();
                 }
                 (["import", s, zone, rate], None) if *s == sn.public && spec.protect.is_none() => {
-                    spec.protect = Some(Protect { zone: zone.to_string(), rate: rate.parse().ok()? })
+                    spec.protect = Some(Protect { zone: zone.to_string(), rate: rate.parse().ok()? });
                 }
                 (["request_body"], Some(c)) if spec.max_body.is_empty() => match c.as_slice() {
                     [m] if m.tokens.len() == 2 && m.tokens[0] == "max_size" && m.children.is_none() => {
-                        spec.max_body = m.tokens[1].clone()
+                        spec.max_body.clone_from(&m.tokens[1]);
                     }
                     _ => return None,
                 },
@@ -238,7 +238,7 @@ impl SiteSpec {
     }
 }
 
-/// Options of a reverse_proxy block: (streaming, insecure TLS)
+/// Options of a `reverse_proxy` block: (streaming, insecure TLS)
 fn proxy_options(c: Option<&[Node]>) -> Option<(bool, bool)> {
     let (mut streaming, mut insecure) = (false, false);
     for o in c.into_iter().flatten() {
@@ -256,7 +256,7 @@ fn proxy_options(c: Option<&[Node]>) -> Option<(bool, bool)> {
     Some((streaming, insecure))
 }
 
-/// A handle written by `render`: access imports, then one reverse_proxy
+/// A handle written by `render`: access imports, then one `reverse_proxy`
 fn read_handle(body: &[Node], sn: &Snippets) -> Option<(PathAccess, String, (bool, bool))> {
     let mut a = PathAccess::default();
     let [imports @ .., proxy] = body else { return None };

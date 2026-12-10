@@ -83,10 +83,10 @@ async fn follow(c: Arc<Central>, s: Arc<Server>, who: Option<String>, tx: mpsc::
             }
         };
         tokio::select! {
-            _ = tokio::time::sleep(wait) => {}
+            () = tokio::time::sleep(wait) => {}
             // Seen back by its check: no need to wait for the pause
-            _ = back => {}
-            _ = tx.closed() => return,
+            () = back => {}
+            () = tx.closed() => return,
         }
     }
 }
@@ -121,7 +121,7 @@ async fn read(c: &Central, s: &Server, who: Option<&str>, tx: &mpsc::Sender<Item
         // The page gone: the agent's stream is closed at once, not at its next event
         let next = tokio::select! {
             n = tokio::time::timeout(IDLE, futures_util::StreamExt::next(&mut body)) => n,
-            _ = tx.closed() => return Ok(()),
+            () = tx.closed() => return Ok(()),
         };
         let chunk = match next {
             Ok(Some(Ok(b))) => b,
@@ -137,8 +137,8 @@ async fn read(c: &Central, s: &Server, who: Option<&str>, tx: &mpsc::Sender<Item
                 continue;
             }
             let held = tokio::select! {
-                p = budget.clone().acquire_many_owned((event.len() + data.len()).clamp(1, BUDGET) as u32) => p.ok(),
-                _ = tx.closed() => return Ok(()),
+                p = budget.clone().acquire_many_owned(u32::try_from((event.len() + data.len()).clamp(1, BUDGET)).unwrap_or(u32::MAX)) => p.ok(),
+                () = tx.closed() => return Ok(()),
             };
             if tx.send((wrap(name, &event, &data), held)).await.is_err() {
                 return Ok(());
@@ -189,7 +189,7 @@ impl Parser {
                 self.has_data = false;
                 continue;
             }
-            let (field, value) = line.split_once(':').map(|(f, v)| (f, v.strip_prefix(' ').unwrap_or(v))).unwrap_or((line.as_str(), ""));
+            let (field, value) = line.split_once(':').map_or((line.as_str(), ""), |(f, v)| (f, v.strip_prefix(' ').unwrap_or(v)));
             match field {
                 "event" => self.event = value.to_string(),
                 "data" => {

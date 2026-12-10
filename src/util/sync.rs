@@ -10,7 +10,7 @@ pub trait Locked<T> {
 
 impl<T> Locked<T> for Mutex<T> {
     fn locked(&self) -> MutexGuard<'_, T> {
-        self.lock().unwrap_or_else(|e| e.into_inner())
+        self.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -21,9 +21,9 @@ pub trait ReadWrite<T> {
 
 impl<T> ReadWrite<T> for RwLock<T> {
     fn reading(&self) -> RwLockReadGuard<'_, T> {
-        self.read().unwrap_or_else(|e| e.into_inner())
+        self.read().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
     fn writing(&self) -> RwLockWriteGuard<'_, T> {
-        self.write().unwrap_or_else(|e| e.into_inner())
+        self.write().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
