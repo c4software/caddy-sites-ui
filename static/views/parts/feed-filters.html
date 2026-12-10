@@ -14,10 +14,15 @@
         <button @click="setPeriod(h)" class="px-2.5 py-1.5" :class="feed.period === h ? 'bg-neutral-200 text-neutral-900' : 'text-neutral-400 hover:bg-neutral-800'" x-text="l"></button>
       </template>
     </div>
+    <div x-show="view === 'direct'" class="flex rounded-md border border-neutral-700 overflow-hidden text-xs" title="Période : requêtes de la liste, points et traits de la carte">
+      <template x-for="[l, v] in SINCE" :key="v">
+        <button @click="mapSince(v)" class="px-2.5 py-1.5" :class="mapInfo.since === v ? 'bg-neutral-200 text-neutral-900' : 'text-neutral-400 hover:bg-neutral-800'" x-text="l"></button>
+      </template>
+    </div>
     <label class="flex items-center gap-2 text-sm text-neutral-400"><input type="checkbox" x-model="feed.nolocal" @change="feedRefresh()"> Masquer le réseau local</label>
     <button x-show="!feed.period" @click="togglePause()" class="btn" :class="feed.paused && 'bg-amber-900'" x-text="feed.paused ? 'Reprendre' : 'Pause'"></button>
   </div>
-  <div x-show="feed.period" class="basis-full flex flex-wrap items-center gap-3 text-xs text-neutral-400">
+  <div x-show="feed.period || view === 'direct'" class="basis-full flex flex-wrap items-center gap-3 text-xs text-neutral-400">
     <template x-if="feed.period === -1">
       <span class="flex items-center gap-2">Du <input type="datetime-local" x-model="feed.from" @change="feedRefresh()" class="inp py-1 text-xs">
         au <input type="datetime-local" x-model="feed.to" @change="feedRefresh()" class="inp py-1 text-xs"></span>

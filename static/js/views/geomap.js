@@ -1,16 +1,27 @@
 // World map of client addresses (Leaflet). Mounted when the map view is shown,
 // removed when it is left; requests that arrive meanwhile are drawn live.
+// Points (and, on the live map, trails) are the clients of the period chosen:
+// on the live map, those the filters of the request list let through.
 
 import { api, apiAll } from '../lib/api.js';
 import { mergeIps } from '../lib/merge.js';
 import { CLASSES, KIND, ago, blocked, el, flag, now, num, regionName, statusClass } from '../lib/format.js';
 import { isLight } from '../lib/theme.js';
 
-export const SINCE = [['1 h', 3600], ['1 j', 86400], ['3 j', 259200], ['7 j', 604800], ['Tout', 0]];
+/** Periods of the map and of the live map's list, shared */
+export const SINCE = [['3 h', 10800], ['12 h', 43200], ['24 h', 86400], ['7 j', 604800]];
 const MAX_IPS = 20000;
 const MAX_FLYING = 40;
-/** Live map: one lasting trail per client of the feed's requests, redrawn this often */
-const TRAILS_EVERY = 500;
+/** Live map: trails of the most recent clients only, beyond that the canvas slows down */
+const MAX_TRAILS = 3000;
+
+/** Class of most of a client's requests: its trail's colour */
+function mainClass(s) {
+  let best = '';
+  let n = -1;
+  for (const [k, v] of Object.entries(s.status || {})) if (v > n) { best = k; n = v; }
+  return best;
+}
 
 function color(last) {
   const d = now() - last;
@@ -81,10 +92,9 @@ export const geomap = {
     this.home = L.circleMarker([h.lat, h.lon], { radius: 9, color: '#34d399', weight: 3, fillColor: '#064e3b', fillOpacity: 1 })
       .addTo(this.map)
       .bindTooltip(el('span', {}, h.name), { permanent: true, direction: 'right', offset: [10, 0], className: 'home-label' });
-    this.recolorTimer = setInterval(() => this.recolor(), 30000);
-    // Trails of the live map follow the feed beside it: they stay while their request is listed
+    // Colours and trails fade with time
+    this.recolorTimer = setInterval(() => this.redraw(), 30000);
     this.trails = new Map();
-    this.trailsTimer = setInterval(() => this.syncTrails(), TRAILS_EVERY);
     // The container may have been laid out after the map was created
     requestAnimationFrame(() => this.map?.invalidateSize());
     this.load();
@@ -92,8 +102,6 @@ export const geomap = {
 
   unmount() {
     clearInterval(this.recolorTimer);
-    clearInterval(this.trailsTimer);
-    this.trailsTimer = 0;
     this.trails?.clear();
     if (this.onTheme) window.removeEventListener('themechange', this.onTheme);
     this.gen++;
@@ -129,8 +137,29 @@ export const geomap = {
           : el('button', { class: 'text-rose-400 hover:underline', onclick: () => this.ui.askBlock(s.ip, s.kind) }, 'Bloquer…')));
   },
 
+  /** Client drawn: public with a place, and on the live map let through by the list's filters */
+  shows(s) {
+    if (s.kind !== 'public' || s.lat == null) return false;
+    return this.ui.view !== 'direct' || this.ui.clientMatch(s);
+  },
+
+  /** Markers (and trails) of the clients shown; after a load, a filter, and as time goes */
+  redraw() {
+    if (!this.map) return;
+    const shown = [];
+    for (const s of this.ips.values()) {
+      if (!this.shows(s)) continue;
+      shown.push(s);
+      this.draw(s);
+    }
+    const keep = new Set(shown.map((s) => s.ip));
+    for (const [ip, m] of this.markers) {
+      if (!keep.has(ip)) { m.remove(); this.markers.delete(ip); }
+    }
+    this.syncTrails(shown);
+  },
+
   draw(s) {
-    if (s.kind !== 'public' || s.lat == null) return;
     const r = 4 + Math.min(10, Math.log10(s.count + 1) * 3);
     let m = this.markers.get(s.ip);
     if (!m) {
@@ -154,15 +183,13 @@ export const geomap = {
       if (gen !== this.gen || !this.map) return;
       for (const f of d.failed || []) this.ui.toast(`Carte : ${f.server} injoignable`, new Error(f.error));
       this.ips = new Map(d.ips.map((s) => [s.ip, s]));
-      for (const [ip, m] of this.markers) {
-        if (!this.ips.has(ip)) { m.remove(); this.markers.delete(ip); }
-      }
+      this.redraw();
       let pub = 0, local = 0;
       for (const s of d.ips) {
-        if (s.kind === 'public') { pub++; this.draw(s); } else local++;
+        if (s.kind === 'public') pub++; else local++;
       }
       const label = SINCE.find(([, v]) => v === since)?.[0] || '';
-      this.ui.mapInfo.count = `${num(pub)} adresses publiques ${since ? `sur ${label}` : 'en mémoire'} · ${num(local)} du réseau local ou de Tailscale`;
+      this.ui.mapInfo.count = `${num(pub)} adresses publiques sur ${label} · ${num(local)} du réseau local ou de Tailscale`;
       this.home.setTooltipContent(el('span', {}, `${this.ui.info.home.name} · ${num(local)} clients locaux`));
     } catch (e) {
       if (gen === this.gen) this.ui.toast('Carte : chargement impossible', e);
@@ -178,6 +205,8 @@ export const geomap = {
       s = { ip: ev.ip, kind: ev.kind, cc: ev.cc, country: ev.country, city: ev.city, lat: ev.lat, lon: ev.lon, count: 0, first: ev.ts, last: ev.ts, hosts: [], status: {} };
       this.ips.set(ev.ip, s);
     }
+    const srv = ev.server || '';
+    if (s.servers && !s.servers.includes(srv)) s.servers.push(srv);
     s.count++;
     s.last = ev.ts;
     const c = statusClass(ev.status);
@@ -185,7 +214,10 @@ export const geomap = {
     const h = s.hosts.find((x) => x[0] === ev.host);
     if (h) h[1]++;
     else if (s.hosts.length < 20) s.hosts.push([ev.host, 1]);
-    this.draw(s);
+    if (this.shows(s)) {
+      this.draw(s);
+      if (this.ui.view === 'direct') this.trail(s, srv);
+    }
     if (this.traced(ev) && !document.hidden && this.flying < MAX_FLYING) this.shoot(ev);
   },
 
@@ -225,39 +257,32 @@ export const geomap = {
     return pts;
   },
 
-  /**
-   * Live map: a lasting trail for each client (and server) of the requests the feed lists, coloured by its
-   * latest request, brighter when recent; it goes when its last request leaves the feed (filter, limit).
-   */
-  syncTrails() {
-    const map = this.map;
-    if (!map || !this.trails) return;
-    const ui = this.ui;
+  /** Live map: a lasting trail from each client shown to each server it reached */
+  syncTrails(shown) {
     const want = new Map();
-    if (ui.view === 'direct' && !ui.feed.period) {
-      // The rows the list shows, newest first: the first row of a client is its latest request
-      for (const r of ui.feed.rows.slice(0, ui.LIVE_ROWS)) {
-        if (r.kind !== 'public' || r.lat == null) continue;
-        const key = `${r.ip}|${r.server || ''}`;
-        if (!want.has(key)) want.set(key, r);
-      }
+    if (this.ui.view === 'direct') {
+      const recent = shown.length > MAX_TRAILS ? [...shown].sort((a, b) => b.last - a.last).slice(0, MAX_TRAILS) : shown;
+      for (const s of recent) for (const srv of s.servers || ['']) want.set(`${s.ip}|${srv}`, [s, srv]);
     }
     for (const [key, t] of this.trails) {
       if (!want.has(key)) { t.line.remove(); this.trails.delete(key); }
     }
-    const t0 = now();
-    for (const [key, r] of want) {
-      const c = CLASSES[statusClass(r.status)].color;
-      // 0.7 for a request of the last minute, down to 0.25 after ten
-      const opacity = 0.25 + 0.45 * Math.max(0, 1 - (t0 - r.ts) / 600);
-      let t = this.trails.get(key);
-      if (!t) {
-        const line = L.polyline(this.arc(r), { color: c, weight: 1.5, opacity, className: 'arc', interactive: false, renderer: this.renderer }).addTo(map);
-        this.trails.set(key, (t = { line, c, opacity }));
-      } else if (t.c !== c || Math.abs(t.opacity - opacity) > 0.02) {
-        t.line.setStyle({ color: c, opacity });
-        t.c = c; t.opacity = opacity;
-      }
+    for (const [s, srv] of want.values()) this.trail(s, srv);
+  },
+
+  /** A client's trail: the colour of most of its requests, brighter when seen lately */
+  trail(s, server) {
+    const key = `${s.ip}|${server}`;
+    const c = CLASSES[mainClass(s)]?.color || '#71717a';
+    const span = this.ui.mapInfo.since || 86400;
+    const opacity = 0.2 + 0.5 * Math.max(0, 1 - (now() - s.last) / span);
+    const t = this.trails.get(key);
+    if (!t) {
+      const line = L.polyline(this.arc({ lat: s.lat, lon: s.lon, server }), { color: c, weight: 1.5, opacity, className: 'arc', interactive: false, renderer: this.renderer }).addTo(this.map);
+      this.trails.set(key, { line, c, opacity });
+    } else if (t.c !== c || Math.abs(t.opacity - opacity) > 0.02) {
+      t.line.setStyle({ color: c, opacity });
+      t.c = c; t.opacity = opacity;
     }
   },
 

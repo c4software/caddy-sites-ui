@@ -81,19 +81,36 @@ export function mergeIps(results) {
     for (const s of r.data.ips || []) {
       const o = by.get(s.ip);
       if (!o) {
-        by.set(s.ip, { ...s, hosts: [...(s.hosts || [])], status: { ...(s.status || {}) } });
+        by.set(s.ip, { ...s, servers: [r.server], hosts: [...(s.hosts || [])], status: { ...(s.status || {}) } });
         continue;
       }
+      o.servers.push(r.server);
       o.count += s.count;
       o.first = Math.min(o.first, s.first);
       o.last = Math.max(o.last, s.last);
       for (const [k, v] of Object.entries(s.status || {})) o.status[k] = (o.status[k] || 0) + v;
       const hosts = new Map(o.hosts);
       for (const [h, n] of s.hosts || []) hosts.set(h, (hosts.get(h) || 0) + n);
-      o.hosts = [...hosts].sort((a, b) => b[1] - a[1]).slice(0, 6);
+      // All of them: the live map's site filter reads them
+      o.hosts = [...hosts].sort((a, b) => b[1] - a[1]);
     }
   }
   const failed = results.filter((r) => !r.ok).map((r) => ({ server: r.server, error: r.error }));
   if (failed.length === results.length) throw new Error(failed.map((f) => `${f.server} : ${f.error}`).join(' · ') || 'Aucun serveur ne répond');
   return { ips: [...by.values()], total: by.size, failed };
+}
+
+/** /api/search of every server: the most recent requests of all, each with its server */
+export function mergeSearch(results, limit) {
+  const ok = answered(results);
+  const failed = results.filter((r) => !r.ok).map((r) => ({ server: r.server, error: r.error }));
+  if (!ok.length) throw new Error(failed.map((f) => `${f.server} : ${f.error}`).join(' · ') || 'Aucun serveur ne répond');
+  const events = ok.flatMap((r) => r.data.events.map((e) => ({ ...e, server: r.server }))).sort((a, b) => b.ts - a.ts).slice(0, limit);
+  return {
+    events,
+    total: sum(ok, (r) => r.data.total),
+    ms: Math.max(...ok.map((r) => r.data.ms || 0)),
+    partial: ok.some((r) => r.data.partial),
+    failed,
+  };
 }

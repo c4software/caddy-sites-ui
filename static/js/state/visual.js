@@ -21,9 +21,11 @@ export const visual = () => ({
   vis: { controls: true, feed: true, group: 'ip', nolocal: false, windowOn: true, window: 10, drift: true, orbit: false, rep: 200, speed: 1, nodes: 0, links: 0, tip: null, packets: [] },
 
   // The map and the graph are not reactive (Leaflet, canvas): called, not exposed
+  /** Period of the map, and of the live map's list */
   mapSince(v) {
     this.mapInfo.since = v;
     geomap.load();
+    if (this.view === 'direct') this.feedRefresh();
   },
   /** Live map: centres the client of a request and opens its card */
   locate(ev) { geomap.locate(ev); },

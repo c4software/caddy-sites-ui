@@ -12,7 +12,7 @@
       <div x-mount="map" class="absolute inset-0"></div>
       <div x-show="info && !info.geo" class="absolute top-3 left-14 z-[500] px-3 py-2 rounded-md bg-amber-950/90 border border-amber-800 text-amber-200 text-xs">Base de géolocalisation en cours de téléchargement : les adresses publiques apparaîtront ensuite.</div>
       <div class="absolute bottom-6 left-3 z-[500] px-3 py-1.5 rounded-md bg-neutral-950/85 border border-neutral-800 text-[11px] text-neutral-400">
-        Seules les requêtes qui passent les filtres sont tracées · points : clients déjà vus
+        Points et traits : clients de la période qui passent les filtres
       </div>
     </div>
     <aside class="h-[45%] lg:h-auto lg:w-[420px] shrink-0 border-t lg:border-t-0 lg:border-l border-neutral-800 bg-neutral-950 flex flex-col min-h-0">
@@ -26,7 +26,7 @@
             <div class="flex items-center gap-2 text-[13px]">
               <span class="px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold" :style="{ color: cls(ev).color, background: cls(ev).color + '1f' }" x-text="ev.status || '✕'"></span>
               <span class="truncate"><span class="text-neutral-500 font-mono" x-text="ev.method"></span> <span x-show="serverTag(ev)" class="srv-tag" x-text="serverTag(ev)"></span> <span class="text-neutral-100" x-text="shortHost(ev.host)"></span><span class="text-neutral-400 font-mono" x-text="ev.path"></span></span>
-              <span class="ml-auto text-[11px] text-neutral-500 font-mono" x-text="clock(ev.ts)"></span>
+              <span class="ml-auto text-[11px] text-neutral-500 font-mono" x-text="feedTime(ev)"></span>
             </div>
             <div class="mt-0.5 text-[11px] text-neutral-500 truncate" x-text="ev.ip + ' · ' + where(ev) + ' · ' + ev.ms + ' ms'"></div>
           </button>

@@ -1,8 +1,10 @@
 // Request feed (/flux, /flux/<site>): last requests, filters, history of one site.
 
-import { api } from '../lib/api.js';
+import { api, apiAll } from '../lib/api.js';
 import { CLASSES, blocked, decode, hostKey, statusClass } from '../lib/format.js';
 import { live, nextId } from '../lib/live.js';
+import { mergeSearch } from '../lib/merge.js';
+import { geomap } from '../views/geomap.js';
 import { FEED_MAX, navigate } from './core.js';
 
 export const FEED_CLASSES = [
@@ -61,10 +63,11 @@ export const feed = () => ({
     this.feedRefresh();
   },
 
-  /** Period searched, in seconds: [from, to) */
+  /** Period searched, in seconds: [from, to); the live map's is the map's */
   periodRange() {
     const f = this.feed;
     const now = Date.now() / 1000;
+    if (this.view === 'direct') return [now - this.mapInfo.since, now + 1];
     if (f.period > 0) return [now - f.period * 3600, now + 1];
     const from = Date.parse(f.from) / 1000;
     const to = f.to ? Date.parse(f.to) / 1000 : now + 1;
@@ -95,9 +98,16 @@ export const feed = () => ({
     this.logSearch = { ...(more ? this.logSearch : { total: 0 }), loading: true, error: '' };
     const abort = (searchAbort = new AbortController());
     try {
-      const d = await api('GET', `/api/search?${params}`, undefined, abort.signal);
+      const url = `/api/search?${params}`;
+      const d = this.allMode ? mergeSearch(await apiAll(url, this.serverNames()), SEARCH_LIMIT) : await api('GET', url, undefined, abort.signal);
       if (seq !== searchSeq) return;
+      for (const x of d.failed || []) this.toast(`Requêtes : ${x.server} injoignable`, new Error(x.error));
       const rows = d.events.map((e) => ({ ...e, _id: nextId(), _fresh: false }));
+      // Live map: the requests received while the files were read, on top
+      if (this.view === 'direct' && !more) {
+        const top = rows[0]?.ts ?? from;
+        for (const e of live.events) if (e.ts > top && this.feedMatch(e)) rows.unshift({ ...e, _fresh: false });
+      }
       f.rows = more ? [...f.rows, ...rows] : rows;
       this.logSearch = { total: more ? this.logSearch.total : d.total, ms: d.ms, loading: false, partial: d.partial, more: d.events.length === SEARCH_LIMIT };
     } catch (e) {
@@ -106,10 +116,10 @@ export const feed = () => ({
     }
   },
 
-  /** Time of a row: with the day when the period is not the live feed */
+  /** Time of a row: with the day when it is not today */
   feedTime(ev) {
-    if (!this.feed.period) return this.clock(ev.ts);
     const d = new Date(ev.ts * 1000);
+    if (d.toDateString() === new Date().toDateString()) return this.clock(ev.ts);
     return `${d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })} ${this.clock(ev.ts)}`;
   },
 
@@ -132,10 +142,10 @@ export const feed = () => ({
 
   /** On entering the view, or when the stream starts again */
   feedEnter() {
-    // The live map only draws live requests
-    if (this.view === 'direct' && this.feed.period) {
-      this.feed.period = 0;
-      ++searchSeq;
+    // The live map: its period's requests (the site's included), then live ones
+    if (this.view === 'direct') {
+      this.feedRefresh();
+      return;
     }
     if (this.feed.period) this.feedSearch();
     else if (this.feed.site?.hosts.length && !this.allMode) this.loadSiteEvents();
@@ -188,6 +198,17 @@ export const feed = () => ({
     this.feedRefresh();
   },
 
+  /** A client of the period (/api/ips) through the list's filters: the live map's points and trails */
+  clientMatch(s) {
+    const f = this.feed;
+    const st = s.status || {};
+    if (f.site && !(s.hosts || []).some(([h]) => f.site.hosts.includes(hostKey(h)))) return false;
+    if (f.nolocal && s.kind !== 'public') return false;
+    if (f.cls === 'blocked' ? !(st['0'] || st['403'] || st['429']) : f.cls !== 'all' && !st[f.cls]) return false;
+    const q = f.q.trim().toLowerCase();
+    return !q || [s.ip, s.country, s.city, s.cc, ...(s.hosts || []).map(([h]) => h)].some((v) => String(v || '').toLowerCase().includes(q));
+  },
+
   feedMatch(ev) {
     const f = this.feed;
     if (f.site && !f.site.hosts.includes(hostKey(ev.host))) return false;
@@ -204,8 +225,13 @@ export const feed = () => ({
   },
 
   feedRefresh() {
-    // The live map only draws live requests
-    if (this.view === 'direct') this.feed.period = 0;
+    // The live map: requests of the map's period, read in the files; its points and trails follow the filters
+    if (this.view === 'direct') {
+      this.feed.period = 0;
+      geomap.redraw();
+      this.feedSearch();
+      return;
+    }
     if (this.feed.period) {
       this.feedSearch();
       return;
