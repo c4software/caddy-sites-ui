@@ -330,11 +330,13 @@
             <template x-for="f in bkForge.ca" :key="f">
               <div class="text-xs text-neutral-500">Autorité épinglée <code x-text="f"></code></div>
             </template>
-            <template x-for="f in (bkForge.ca_pinned || [])" :key="'p' + f">
-              <div class="text-xs text-amber-400">Certificat épinglé, utilisé une fois enregistré <code x-text="f"></code></div>
-            </template>
-            <button x-show="bkForge.ca.length && !bkForm.caTouched" type="button" @click="bkClear('ca')" class="text-xs text-rose-400 hover:underline">Retirer l'autorité épinglée</button>
-            <p x-show="bkForge.ca.length && bkForm.caTouched && !bkForm.ca.trim()" class="text-xs text-amber-400">L'autorité épinglée sera retirée à l'enregistrement.</p>
+            <div x-show="!bkForm.caTouched">
+              <template x-for="f in (bkForge.ca_pinned || [])" :key="'p' + f">
+                <div class="text-xs text-amber-400">Certificat épinglé pour <code x-text="bkForge.ca_pinned_for"></code>, utilisé une fois enregistré <code x-text="f"></code></div>
+              </template>
+            </div>
+            <button x-show="bkCaKept() && !bkForm.caTouched" type="button" @click="bkClear('ca')" class="text-xs text-rose-400 hover:underline">Retirer l'autorité épinglée</button>
+            <p x-show="bkCaKept() && bkForm.caTouched && !bkForm.ca.trim()" class="text-xs text-amber-400">L'autorité épinglée sera retirée à l'enregistrement.</p>
           </div>
 
           <template x-if="bkTest">

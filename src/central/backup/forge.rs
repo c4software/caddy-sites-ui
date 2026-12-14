@@ -188,6 +188,7 @@ pub async fn get_config(State(c): Shared) -> ApiResult {
         "token_set": env.token().is_file(),
         "ca": pem_fingerprints(&c.backup.dir.join("ca.pem")),
         "ca_pinned": pem_fingerprints(&c.backup.dir.join(super::staged::PINNED)),
+        "ca_pinned_for": super::staged::pinned_for(&c.backup.dir),
     })))
 }
 
@@ -220,7 +221,7 @@ pub async fn test(State(c): Shared, Json(f): Json<Forge>) -> ApiResult {
     }
     let remote = git::remote(&s.url).map_err(bad)?;
     // Its own files: the backups go on meanwhile, and nothing in use changes
-    let staged = Staged::new(&c.backup.dir, f.token.as_deref(), f.ca.as_deref(), &format!("test{}", c.backup.tests.fetch_add(1, Ordering::Relaxed))).map_err(not_saved)?;
+    let staged = Staged::new(&c.backup.dir, f.token.as_deref(), f.ca.as_deref(), &format!("test{}", c.backup.tests.fetch_add(1, Ordering::Relaxed)), &remote.authority).map_err(not_saved)?;
     test_with(&c, &s, &remote, &staged).await
 }
 
@@ -307,6 +308,7 @@ pub async fn trust(State(c): Shared, Json(t): Json<Trust>) -> ApiResult {
             }
             // Apart until the forge is saved: the one in use keeps its authority
             crate::util::fs::write_private(&c.backup.dir.join(super::staged::PINNED), &cand.pem).map_err(not_saved)?;
+            crate::util::fs::write_private(&c.backup.dir.join(super::staged::PINNED_FOR), &key).map_err(not_saved)?;
         }
     }
     Ok(Json(json!({ "ok": true })))
@@ -321,7 +323,8 @@ pub async fn put_config(State(c): Shared, Json(f): Json<Forge>) -> ApiResult {
         let _g = c.backup.lock.lock().await;
         let cur = c.backup.settings.reading().clone();
         let s = wanted(&cur, &f)?;
-        let staged = Staged::new(&c.backup.dir, f.token.as_deref(), f.ca.as_deref(), "new").map_err(not_saved)?;
+        let authority = git::remote(&s.url).map_or_default(|r| r.authority);
+        let staged = Staged::new(&c.backup.dir, f.token.as_deref(), f.ca.as_deref(), "new", &authority).map_err(not_saved)?;
         save(&c, &cur, &s, &f, staged).await?
     };
     if adopted {

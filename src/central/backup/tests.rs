@@ -290,22 +290,33 @@ fn staged_pinned_kept_only_with_the_setting() {
     let dir = std::env::temp_dir().join(format!("csu-bk-pin-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    let pin = |text: &str| {
+        std::fs::write(dir.join(staged::PINNED), text).unwrap();
+        std::fs::write(dir.join(staged::PINNED_FOR), "b.example:443").unwrap();
+    };
     std::fs::write(dir.join("ca.pem"), "in use").unwrap();
-    std::fs::write(dir.join(staged::PINNED), "pinned").unwrap();
-    // A test: the pinned one is used, nothing moves
+    pin("pinned");
+    // A test of that forge: the pinned one is used, nothing moves
     {
-        let t = staged::Staged::new(&dir, None, None, "test0").unwrap();
+        let t = staged::Staged::new(&dir, None, None, "test0", "b.example:443").unwrap();
         assert_eq!(t.ca.as_deref(), Some(dir.join(staged::PINNED).as_path()));
+        // Of another forge: the authority in use
+        let o = staged::Staged::new(&dir, None, None, "test1", "c.example:443").unwrap();
+        assert_eq!(o.ca.as_deref(), Some(dir.join("ca.pem").as_path()));
     }
     assert_eq!(std::fs::read_to_string(dir.join("ca.pem")).unwrap(), "in use");
-    assert!(dir.join(staged::PINNED).is_file());
-    // Kept: in place of the one in use
-    staged::Staged::new(&dir, None, None, "new").unwrap().keep().unwrap();
+    // Another forge kept: the pin is dropped, the authority in use stays
+    staged::Staged::new(&dir, None, None, "new", "a.example:443").unwrap().keep().unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("ca.pem")).unwrap(), "in use");
+    assert!(!dir.join(staged::PINNED).exists() && !dir.join(staged::PINNED_FOR).exists());
+    // That forge kept: in place of the one in use
+    pin("pinned");
+    staged::Staged::new(&dir, None, None, "new", "b.example:443").unwrap().keep().unwrap();
     assert_eq!(std::fs::read_to_string(dir.join("ca.pem")).unwrap(), "pinned");
-    assert!(!dir.join(staged::PINNED).exists());
+    assert!(!dir.join(staged::PINNED).exists() && !dir.join(staged::PINNED_FOR).exists());
     // An authority pasted wins over a certificate pinned
-    std::fs::write(dir.join(staged::PINNED), "pinned2").unwrap();
-    staged::Staged::new(&dir, None, Some("pasted"), "new").unwrap().keep().unwrap();
+    pin("pinned2");
+    staged::Staged::new(&dir, None, Some("pasted"), "new", "b.example:443").unwrap().keep().unwrap();
     assert_eq!(std::fs::read_to_string(dir.join("ca.pem")).unwrap(), "pasted");
     assert!(!dir.join(staged::PINNED).exists());
     let _ = std::fs::remove_dir_all(&dir);

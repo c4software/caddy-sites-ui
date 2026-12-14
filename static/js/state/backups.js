@@ -239,6 +239,8 @@ export const backups = () => ({
   },
 
   bkHttps() { return this.bkForm.url.trim().startsWith('https://'); },
+  /** An authority in use, or a certificate pinned waiting for the setting */
+  bkCaKept() { return !!(this.bkForge && (this.bkForge.ca.length || (this.bkForge.ca_pinned || []).length)); },
   /** A secret typed in: sent; untouched: the one saved is kept */
   bkTouch(what) { this.bkForm[what + 'Touched'] = true; },
   /** The secret saved taken away at the next save */
@@ -317,6 +319,7 @@ export const backups = () => ({
       this.bkForge.known_hosts = c.known_hosts;
       this.bkForge.ca = c.ca;
       this.bkForge.ca_pinned = c.ca_pinned;
+      this.bkForge.ca_pinned_for = c.ca_pinned_for;
       await this.bkRunTest();
     } catch (e) {
       this.toast(e.message, e);
