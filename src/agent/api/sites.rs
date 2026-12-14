@@ -33,7 +33,7 @@ fn content(app: &App, body: &SiteBody) -> Result<String, ApiError> {
     match (&body.spec, &body.raw) {
         (Some(spec), _) => {
             let sn = app.snippets();
-            spec.check(&sn).map_err(bad)?;
+            spec.check(&sn)?;
             Ok(spec.render(&sn))
         }
         (None, Some(raw)) if !raw.trim().is_empty() => {
@@ -57,7 +57,7 @@ pub async fn create(State(app): Shared, Json(body): Json<SiteBody>) -> ApiResult
     let name = body.name.clone().unwrap_or_default();
     check_name(&name)?;
     if app.existing(&name).is_some() {
-        return Err(ApiError(StatusCode::CONFLICT, format!("Le site « {name} » existe déjà"), String::new()));
+        return Err(ApiError::new(StatusCode::CONFLICT, format!("Le site « {name} » existe déjà"), ""));
     }
     let text = content(&app, &body)?;
     app.caddy.apply(vec![Op::Write(app.site_file(&name, body.enabled), text)]).await?;
@@ -95,7 +95,7 @@ pub async fn delete(State(app): Shared, Path(name): Path<String>) -> ApiResult {
 
 pub async fn render(State(app): Shared, Json(spec): Json<sites::SiteSpec>) -> ApiResult {
     let sn = app.snippets();
-    spec.check(&sn).map_err(bad)?;
+    spec.check(&sn)?;
     Ok(Json(json!({ "text": spec.render(&sn) })))
 }
 

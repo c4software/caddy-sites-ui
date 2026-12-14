@@ -71,7 +71,7 @@ fn locations() {
         assert!(bad.check(&sn()).is_err(), "{p}");
     }
     bad.locations[0].path = "/MCP".into();
-    assert!(bad.check(&sn()).unwrap_err().contains("double"));
+    assert!(bad.check(&sn()).unwrap_err().message.contains("double"));
     // A path like the site: target and access given again are the site's
     let mut same = spec.clone();
     same.locations[1].upstream = "app:8080".into();
@@ -82,7 +82,7 @@ fn locations() {
     // One rate limit zone per path
     let mut zone = spec.clone();
     zone.protect = Some(Protect { zone: "app_mcp".into(), rate: 600, appsec_skip: vec![] });
-    assert!(zone.check(&sn()).unwrap_err().contains("zone"));
+    assert!(zone.check(&sn()).unwrap_err().message.contains("zone"));
     let mut redirect = spec;
     redirect.kind = Kind::Redirect;
     redirect.redirect_to = "https://x.example.com".into();
@@ -294,4 +294,23 @@ fn rejects() {
     assert!(s.check(&sn()).is_err());
     assert!(!ok_name("../x") && !ok_name("a.caddy") && ok_name("my-site"));
     assert!(ok_size("64KB") && ok_size("10 MB") && !ok_size("10 parsecs"));
+}
+
+#[test]
+fn refusals_name_their_tab() {
+    use crate::domain::invalid::Section;
+    let s = SiteSpec::from_text(LOC, &sn()).unwrap();
+    let sec = |x: SiteSpec| x.check(&sn()).unwrap_err().section;
+    assert_eq!(sec(SiteSpec { hosts: vec![], ..s.clone() }), Section::Site);
+    assert_eq!(sec(SiteSpec { upstream: "a b".into(), ..s.clone() }), Section::Site);
+    assert_eq!(sec(SiteSpec { access: "nope".into(), ..s.clone() }), Section::Access);
+    assert_eq!(sec(SiteSpec { protect: Some(Protect { zone: "a b".into(), rate: 1, appsec_skip: vec![] }), ..s.clone() }), Section::Access);
+    assert_eq!(sec(SiteSpec { max_body: "lots".into(), ..s.clone() }), Section::Options);
+    let mut p = s.clone();
+    p.locations[0].path = "api".into();
+    assert_eq!(sec(p), Section::Paths);
+    // A path's own access: about the path
+    let mut p = s;
+    p.locations[0].access = Some(PathAccess { access: "nope".into(), sso: false, protect: None });
+    assert_eq!(sec(p), Section::Paths);
 }

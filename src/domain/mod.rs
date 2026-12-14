@@ -4,6 +4,7 @@
 pub mod blocks;
 pub mod caddyfile;
 pub mod certs;
+pub mod invalid;
 pub mod ports;
 pub mod settings;
 pub mod sites;

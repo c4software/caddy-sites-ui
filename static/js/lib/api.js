@@ -33,9 +33,11 @@ export async function apiAll(url, names) {
 }
 
 export class ApiError extends Error {
-  constructor(message, detail = '') {
+  /** `section`: the part of the form a refusal is about (site, access, paths, options) */
+  constructor(message, detail = '', section = '') {
     super(message);
     this.detail = detail;
+    this.section = section;
   }
 }
 
@@ -65,6 +67,6 @@ async function request(method, url, body, signal) {
     throw new ApiError('Session expirée ou réponse inattendue : rechargez la page', `${r.status} ${r.statusText}`);
   }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new ApiError(j.error || `${r.status} ${r.statusText}`, j.detail || '');
+  if (!r.ok) throw new ApiError(j.error || `${r.status} ${r.statusText}`, j.detail || '', j.section || '');
   return j;
 }

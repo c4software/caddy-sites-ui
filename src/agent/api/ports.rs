@@ -15,7 +15,7 @@ pub async fn list(State(app): Shared) -> ApiResult {
 
 /// Adds the entry, or replaces the one named in the path (it may be renamed)
 async fn save(app: &crate::agent::app::App, old: Option<&str>, p: Port) -> ApiResult {
-    let p = p.normalized().map_err(bad)?;
+    let p = p.normalized()?;
     let mut entries = app.read_saved(|s| s.ports.clone());
     match old {
         Some(name) => {
@@ -24,7 +24,7 @@ async fn save(app: &crate::agent::app::App, old: Option<&str>, p: Port) -> ApiRe
         }
         None => entries.push(p),
     }
-    crate::domain::ports::check(&entries).map_err(bad)?;
+    crate::domain::ports::check(&entries)?;
     write(app, entries).await?;
     ok()
 }
@@ -50,7 +50,7 @@ pub async fn delete(State(app): Shared, Path(name): Path<String>) -> ApiResult {
 
 /// Preview of the form: the block of this entry, as written in the file
 pub async fn render(Json(p): Json<Port>) -> ApiResult {
-    let mut p = p.normalized().map_err(bad)?;
+    let mut p = p.normalized()?;
     // Disabled: shown as it would be written once enabled
     p.disabled = false;
     let text = crate::domain::ports::render(&[p], None);

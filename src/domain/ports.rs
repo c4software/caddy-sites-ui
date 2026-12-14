@@ -25,6 +25,7 @@
 //! sends its logs to a file of their own (`log` global option), next to the
 //! access log, that the agent follows.
 
+use crate::domain::invalid::Invalid;
 use crate::domain::caddyfile::{parse, Node};
 use serde::{Deserialize, Serialize};
 
@@ -83,28 +84,28 @@ pub fn ok_target(t: &str) -> bool {
 
 impl Port {
     /// The entry as saved: trimmed, ranges in canonical form, or what is wrong
-    pub fn normalized(mut self) -> Result<Port, String> {
+    pub fn normalized(mut self) -> Result<Port, Invalid> {
         self.name = self.name.trim().to_ascii_lowercase();
         self.target = self.target.trim().to_string();
         self.description = self.description.trim().chars().filter(|c| !c.is_control()).take(200).collect();
         if !ok_name(&self.name) {
-            return Err(format!("Nom invalide : {} (lettres minuscules, chiffres et -, 40 au plus)", self.name));
+            return Err(Invalid::site(format!("Nom invalide : {} (lettres minuscules, chiffres et -, 40 au plus)", self.name)));
         }
         if self.port == 0 {
-            return Err("Port d'écoute invalide".into());
+            return Err(Invalid::site("Port d'écoute invalide"));
         }
         if !self.udp && HTTP_PORTS.contains(&self.port) {
-            return Err(format!("Port {} : déjà celui des sites", self.port));
+            return Err(Invalid::site(format!("Port {} : déjà celui des sites", self.port)));
         }
         if !ok_target(&self.target) {
-            return Err(format!("Cible invalide : {} (hôte:port attendu)", self.target));
+            return Err(Invalid::site(format!("Cible invalide : {} (hôte:port attendu)", self.target)));
         }
         let mut allow = Vec::new();
         for a in &self.allow {
             if a.trim().is_empty() {
                 continue;
             }
-            let r = crate::domain::blocks::normalize(a)?;
+            let r = crate::domain::blocks::normalize(a).map_err(Invalid::access)?;
             if !allow.contains(&r) {
                 allow.push(r);
             }
@@ -123,20 +124,20 @@ impl Port {
 }
 
 /// Entries that can be saved together: each valid, names and ports unique
-pub fn check(list: &[Port]) -> Result<(), String> {
+pub fn check(list: &[Port]) -> Result<(), Invalid> {
     if list.len() > MAX_ENTRIES {
-        return Err(format!("trop de ports relayés (au plus {MAX_ENTRIES})"));
+        return Err(Invalid::site(format!("trop de ports relayés (au plus {MAX_ENTRIES})")));
     }
     for (i, p) in list.iter().enumerate() {
         let n = p.clone().normalized()?;
         if n != *p {
-            return Err(format!("port relayé mal écrit : {}", p.name));
+            return Err(Invalid::site(format!("port relayé mal écrit : {}", p.name)));
         }
         if list[..i].iter().any(|o| o.name == p.name) {
-            return Err(format!("Nom déjà pris : {}", p.name));
+            return Err(Invalid::site(format!("Nom déjà pris : {}", p.name)));
         }
         if list[..i].iter().any(|o| o.port == p.port && o.udp == p.udp) {
-            return Err(format!("Port {}/{} déjà relayé", p.port, p.proto()));
+            return Err(Invalid::site(format!("Port {}/{} déjà relayé", p.port, p.proto())));
         }
     }
     Ok(())
@@ -259,9 +260,12 @@ mod tests {
         }
         let n = Port { allow: vec![" 10.0.0.0/8 ".into(), String::new(), "10.0.0.0/8".into()], ..ssh() }.normalized().unwrap();
         assert_eq!(n.allow, vec!["10.0.0.0/8"]);
-        assert!(check(&[ssh(), Port { name: "b".into(), ..ssh() }]).unwrap_err().contains("déjà relayé"));
+        assert!(check(&[ssh(), Port { name: "b".into(), ..ssh() }]).unwrap_err().message.contains("déjà relayé"));
         assert!(check(&[ssh(), Port { name: "b".into(), udp: true, ..ssh() }]).is_ok());
-        assert!(check(&[ssh(), Port { port: 1, ..ssh() }]).unwrap_err().contains("Nom déjà pris"));
+        assert!(check(&[ssh(), Port { port: 1, ..ssh() }]).unwrap_err().message.contains("Nom déjà pris"));
+        // The tab of each refusal: the filters are in Accès
+        assert_eq!(Port { target: "x".into(), ..ssh() }.normalized().unwrap_err().section, crate::domain::invalid::Section::Site);
+        assert_eq!(Port { allow: vec!["pas-une-ip".into()], ..ssh() }.normalized().unwrap_err().section, crate::domain::invalid::Section::Access);
     }
 
     #[test]

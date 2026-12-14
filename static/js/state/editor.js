@@ -237,25 +237,8 @@ export const editor = () => ({
     this.openEdTab(shown[next].id.replace('edtab-', ''));
     this.$nextTick(() => shown[next].focus());
   },
-  /** Tab of a refusal from the server, by how its wording starts (sites.rs):
-   *  the values typed come after, and never decide */
-  errorTab(msg) {
-    const m = String(msg || '');
-    const starts = (...p) => p.some((x) => m.startsWith(x));
-    // ports.rs: the name is above the tabs; the filters in Accès
-    if (this.edPort) {
-      if (starts('Port', 'Cible ', 'Le Caddyfile n')) return 'site';
-      if (starts('CrowdSec ') || /adresse|plage|IP/i.test(m.split(':')[0])) return 'access';
-      return '';
-    }
-    // A path's own errors start with it: « /mcp : accès inconnu »
-    if (starts('chemin sans AppSec', 'chemins sans AppSec')) return 'access';
-    if (m.startsWith('/') || starts('chemin ', 'cible invalide pour ', 'les chemins ') || /^\d+ chemins /.test(m)) return 'paths';
-    if (starts('taille invalide', 'streaming, ')) return 'options';
-    if (starts('accès inconnu', 'aucun snippet ', 'nom de zone invalide', 'la limite doit ')) return 'access';
-    if (starts('il faut au moins un domaine', 'domaine invalide', 'cible invalide', 'adresse de redirection invalide', '« garder le chemin »', 'dossier invalide')) return 'site';
-    return '';
-  },
+  /** Tab of a refusal from the server: the part of the form it names */
+  errorTab(err) { return (err && err.section) || ''; },
   /** A tab the kind of site has */
   hasEdTab(id) { return !!id && this.edTabs().some((t) => t.id === id); },
   /** Back to a wide screen with Aperçu open: its tab is gone, the form's first is shown */
@@ -389,7 +372,7 @@ export const editor = () => ({
       if (err.name === 'AbortError' || this.ed !== e) return;
       e.preview = err.message;
       e.previewErr = true;
-      const tab = this.errorTab(err.message);
+      const tab = this.errorTab(err);
       e.errTab = this.hasEdTab(tab) ? tab : '';
     }
   },
@@ -436,7 +419,7 @@ export const editor = () => ({
       e.detail = err.detail;
       e.saving = false;
       // The field refused shown, wherever it is
-      const tab = this.errorTab(err.message);
+      const tab = this.errorTab(err);
       if (e.mode === 'form' && this.hasEdTab(tab)) {
         e.errTab = tab;
         this.openEdTab(tab);
@@ -466,7 +449,7 @@ export const editor = () => ({
       e.error = err.message;
       e.detail = err.detail;
       e.saving = false;
-      const tab = this.errorTab(err.message);
+      const tab = this.errorTab(err);
       if (this.hasEdTab(tab)) {
         e.errTab = tab;
         this.openEdTab(tab);

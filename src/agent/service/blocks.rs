@@ -155,6 +155,6 @@ pub async fn expire(app: &App) {
     }
     match write(app, entries).await {
         Ok(()) => eprintln!("blocks: {} expired", before - app.read_saved(|s| s.blocks.len())),
-        Err(ApiError(_, msg, detail)) => eprintln!("blocks: expiry not applied: {msg} {detail}"),
+        Err(e) => eprintln!("blocks: expiry not applied: {} {}", e.message, e.detail),
     }
 }

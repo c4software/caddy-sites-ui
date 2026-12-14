@@ -302,6 +302,6 @@ pub fn upstreams_of(list: &[sites::SiteInfo]) -> Vec<String> {
 
 impl From<caddy::Failure> for ApiError {
     fn from(f: caddy::Failure) -> Self {
-        ApiError(StatusCode::UNPROCESSABLE_ENTITY, f.message, f.detail)
+        ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, f.message, f.detail)
     }
 }

@@ -82,7 +82,7 @@ pub fn spawn_ports_refresh(app: Arc<App>) {
                     return;
                 }
                 Ok(false) => return,
-                Err(e) => eprintln!("ports: layer4.caddy not written again yet: {} {}", e.1, e.2),
+                Err(e) => eprintln!("ports: layer4.caddy not written again yet: {} {}", e.message, e.detail),
             }
         }
     });

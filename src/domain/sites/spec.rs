@@ -1,5 +1,6 @@
 //! The "simple site" edited by the form, and the checks of what it holds
 
+use crate::domain::invalid::{Invalid, Section};
 use super::Snippets;
 use crate::domain::caddyfile::tokenize;
 use serde::{Deserialize, Serialize};
@@ -268,92 +269,92 @@ pub(super) fn ok_size(s: &str) -> bool {
 }
 
 /// Access snippet, connection and protection of a site or a path
-fn check_access(access: &str, sso: bool, protect: Option<&Protect>, sn: &Snippets) -> Result<(), String> {
+fn check_access(access: &str, sso: bool, protect: Option<&Protect>, sn: &Snippets) -> Result<(), Invalid> {
     if !access.is_empty() && !sn.access.iter().any(|a| a.snippet == access) {
-        return Err(format!("accès inconnu : {access}"));
+        return Err(Invalid::access(format!("accès inconnu : {access}")));
     }
     if sso && sn.sso.is_empty() {
-        return Err("aucun snippet de connexion configuré (SNIPPET_SSO)".into());
+        return Err(Invalid::access("aucun snippet de connexion configuré (SNIPPET_SSO)"));
     }
     if protect.is_some() && sn.public.is_empty() {
-        return Err("aucun snippet de protection configuré (SNIPPET_PUBLIC)".into());
+        return Err(Invalid::access("aucun snippet de protection configuré (SNIPPET_PUBLIC)"));
     }
     if let Some(p) = protect {
         if !p.appsec_skip.is_empty() && sn.public_skip.is_empty() {
-            return Err("chemins sans AppSec : aucun snippet de protection sans AppSec configuré (Réglages)".into());
+            return Err(Invalid::access("chemins sans AppSec : aucun snippet de protection sans AppSec configuré (Réglages)"));
         }
         if p.appsec_skip.len() > MAX_SKIP {
-            return Err(format!("chemins sans AppSec : {MAX_SKIP} au plus"));
+            return Err(Invalid::access(format!("chemins sans AppSec : {MAX_SKIP} au plus")));
         }
         if let Some(bad) = p.appsec_skip.iter().find(|x| !ok_skip(x)) {
-            return Err(format!("chemin sans AppSec invalide : {bad} (/chemin, /chemin/* ou *.ext/*)"));
+            return Err(Invalid::access(format!("chemin sans AppSec invalide : {bad} (/chemin, /chemin/* ou *.ext/*)")));
         }
         if p.zone.is_empty() || p.zone.len() > 64 || !p.zone.chars().all(|c| c.is_ascii_alphanumeric() || "_-".contains(c)) {
-            return Err(format!("nom de zone invalide : {}", p.zone));
+            return Err(Invalid::access(format!("nom de zone invalide : {}", p.zone)));
         }
         if p.rate == 0 || p.rate > 1_000_000 {
-            return Err("la limite doit être entre 1 et 1000000 requêtes par minute".into());
+            return Err(Invalid::access("la limite doit être entre 1 et 1000000 requêtes par minute"));
         }
     }
     Ok(())
 }
 
 impl SiteSpec {
-    pub fn check(&self, sn: &Snippets) -> Result<(), String> {
+    pub fn check(&self, sn: &Snippets) -> Result<(), Invalid> {
         if self.hosts.is_empty() {
-            return Err("il faut au moins un domaine".into());
+            return Err(Invalid::new(Section::Site, "il faut au moins un domaine"));
         }
         if let Some(h) = self.hosts.iter().find(|h| !ok_host(h)) {
-            return Err(format!("domaine invalide : {h}"));
+            return Err(Invalid::new(Section::Site, format!("domaine invalide : {h}")));
         }
         match self.kind {
-            Kind::Proxy if !ok_upstream(&self.upstream) => return Err(format!("cible invalide : {}", self.upstream)),
-            Kind::Redirect if !ok_url(&self.redirect_to) => return Err(format!("adresse de redirection invalide : {}", self.redirect_to)),
+            Kind::Proxy if !ok_upstream(&self.upstream) => return Err(Invalid::new(Section::Site, format!("cible invalide : {}", self.upstream))),
+            Kind::Redirect if !ok_url(&self.redirect_to) => return Err(Invalid::new(Section::Site, format!("adresse de redirection invalide : {}", self.redirect_to))),
             // The path is added after the address: a query or a fragment would end up before it
             Kind::Redirect if self.keep_path && self.redirect_to.contains(['?', '#']) => {
-                return Err("« garder le chemin » : l'adresse de redirection ne peut pas contenir ? ni #".into())
+                return Err(Invalid::site("« garder le chemin » : l'adresse de redirection ne peut pas contenir ? ni #"))
             }
-            Kind::Static if !ok_root(&self.root) => return Err(format!("dossier invalide (chemin absolu attendu) : {}", self.root)),
+            Kind::Static if !ok_root(&self.root) => return Err(Invalid::site(format!("dossier invalide (chemin absolu attendu) : {}", self.root))),
             _ => {}
         }
         if !self.locations.is_empty() && self.kind != Kind::Proxy {
-            return Err("les chemins particuliers ne concernent que les sites relayés".into());
+            return Err(Invalid::new(Section::Paths, "les chemins particuliers ne concernent que les sites relayés"));
         }
         if self.locations.len() > MAX_LOCATIONS {
-            return Err(format!("{MAX_LOCATIONS} chemins au plus"));
+            return Err(Invalid::new(Section::Paths, format!("{MAX_LOCATIONS} chemins au plus")));
         }
         let site_access = PathAccess { access: self.access.clone(), sso: self.sso, protect: self.protect.clone() };
         let mut zones: Vec<&str> = self.protect.iter().map(|p| p.zone.as_str()).collect();
         for (i, l) in self.locations.iter().enumerate() {
             if !ok_path(&l.path) {
-                return Err(format!("chemin invalide (/api, /static/img ; sans / final) : {}", l.path));
+                return Err(Invalid::new(Section::Paths, format!("chemin invalide (/api, /static/img ; sans / final) : {}", l.path)));
             }
             if let Some(p) = l.access.as_ref().and_then(|a| a.protect.as_ref()) {
                 if zones.contains(&p.zone.as_str()) {
-                    return Err(format!("{} : la zone de limite {} est déjà utilisée par ce site", l.path, p.zone));
+                    return Err(Invalid::new(Section::Paths, format!("{} : la zone de limite {} est déjà utilisée par ce site", l.path, p.zone)));
                 }
                 zones.push(&p.zone);
             }
             if !l.upstream.is_empty() && !ok_upstream(&l.upstream) {
-                return Err(format!("cible invalide pour {} : {}", l.path, l.upstream));
+                return Err(Invalid::new(Section::Paths, format!("cible invalide pour {} : {}", l.path, l.upstream)));
             }
             // Written as it is read back: the site's target or access given again is the site's
             if (l.upstream.is_empty() || l.upstream == self.upstream) && l.access.as_ref().is_none_or(|a| *a == site_access) {
-                return Err(format!("{} : indiquez une cible ou un accès différent de celui du site", l.path));
+                return Err(Invalid::new(Section::Paths, format!("{} : indiquez une cible ou un accès différent de celui du site", l.path)));
             }
             if let Some(a) = &l.access {
-                check_access(&a.access, a.sso, a.protect.as_ref(), sn).map_err(|e| format!("{} : {e}", l.path))?;
+                check_access(&a.access, a.sso, a.protect.as_ref(), sn).map_err(|e| Invalid::new(Section::Paths, format!("{} : {e}", l.path)))?;
             }
             if self.locations[..i].iter().any(|o| o.path.eq_ignore_ascii_case(&l.path)) {
-                return Err(format!("chemin en double : {}", l.path));
+                return Err(Invalid::new(Section::Paths, format!("chemin en double : {}", l.path)));
             }
         }
         if self.kind != Kind::Proxy && (self.streaming || self.insecure_tls || self.keep_host) {
-            return Err("streaming, cible HTTPS non vérifiée et nom demandé ne concernent que les sites relayés".into());
+            return Err(Invalid::new(Section::Options, "streaming, cible HTTPS non vérifiée et nom demandé ne concernent que les sites relayés"));
         }
         check_access(&self.access, self.sso, self.protect.as_ref(), sn)?;
         if !self.max_body.is_empty() && !ok_size(&self.max_body) {
-            return Err(format!("taille invalide : {}", self.max_body));
+            return Err(Invalid::new(Section::Options, format!("taille invalide : {}", self.max_body)));
         }
         Ok(())
     }

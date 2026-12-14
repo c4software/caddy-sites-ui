@@ -17,9 +17,9 @@ fn not_saved(e: std::io::Error) -> ApiError {
 
 fn refused(r: Refused) -> ApiError {
     match r {
-        Refused::NotFound => ApiError(StatusCode::NOT_FOUND, "Jeton inconnu".into(), String::new()),
+        Refused::NotFound => ApiError::new(StatusCode::NOT_FOUND, "Jeton inconnu", ""),
         Refused::Wide => bad(WIDE),
-        Refused::Broken => ApiError(StatusCode::CONFLICT, "Fichier des jetons illisible : créez un jeton pour le remplacer".into(), String::new()),
+        Refused::Broken => ApiError::new(StatusCode::CONFLICT, "Fichier des jetons illisible : créez un jeton pour le remplacer", ""),
         Refused::Io(e) => not_saved(e),
     }
 }
@@ -157,7 +157,7 @@ pub struct EnvBody {
 /// `MCP_TOKEN` or `STATUS_TOKEN` turned off, or back on
 pub async fn env(State(app): Shared, Path(var): Path<String>, Json(b): Json<EnvBody>) -> ApiResult {
     let Some(var) = app.tokens.env.iter().map(|e| e.var).find(|v| *v == var) else {
-        return Err(ApiError(StatusCode::NOT_FOUND, "Variable non définie".into(), String::new()));
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "Variable non définie", ""));
     };
     app.tokens
         .change(|t| {

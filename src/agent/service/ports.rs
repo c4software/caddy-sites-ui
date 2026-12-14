@@ -3,6 +3,7 @@
 //! Docker says of the ports Caddy's container publishes (see
 //! `crate::domain::ports`)
 
+use crate::domain::invalid::Invalid;
 use crate::agent::app::{read_conf, App};
 use crate::domain::ports::{self, Port};
 use crate::http::error::{bad, ApiError};
@@ -73,10 +74,10 @@ pub async fn write(app: &App, entries: Vec<Port>) -> Result<(), ApiError> {
         return Err(bad(format!("{} n'a pas été écrit par cette page : renommez-le ou videz-le", ports::FILE)));
     }
     if !ports::imported(&cf) {
-        return Err(bad(format!("Le Caddyfile n'importe pas encore {} : activez d'abord les ports relayés", ports::FILE)));
+        return Err(Invalid::site(format!("Le Caddyfile n'importe pas encore {} : activez d'abord les ports relayés", ports::FILE)).into());
     }
     if entries.iter().any(|p| p.crowdsec && !p.disabled) && !ports::has_crowdsec(&cf) {
-        return Err(bad("CrowdSec n'est pas configuré dans les options globales du Caddyfile (option crowdsec)"));
+        return Err(Invalid::access("CrowdSec n'est pas configuré dans les options globales du Caddyfile (option crowdsec)").into());
     }
     let mut saved = app.saved();
     saved.ports = entries;
