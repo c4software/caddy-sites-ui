@@ -13,8 +13,6 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Largest request body (a site file, a snippet), as on the agent
-const MAX_BODY: usize = 1 << 20;
 /// Time for an agent's answer to begin: a change may wait for another one,
 /// then validate (45 s), reload (30 s) and, refused, reload the old files (30 s)
 const ANSWER: Duration = Duration::from_secs(150);
@@ -22,7 +20,7 @@ const ANSWER: Duration = Duration::from_secs(150);
 /// keep-alive every 15 s): a network gone silent does not freeze the page
 const STREAM_IDLE: Duration = Duration::from_secs(45);
 /// Request headers sent on
-const SENT: [header::HeaderName; 3] = [header::CONTENT_TYPE, header::ACCEPT, header::HeaderName::from_static("x-requested-by")];
+const SENT: [header::HeaderName; 3] = [header::CONTENT_TYPE, header::ACCEPT, header::HeaderName::from_static(crate::http::security::REQUESTED_BY)];
 /// Answer headers sent back
 const BACK: [header::HeaderName; 2] = [header::CONTENT_TYPE, header::CACHE_CONTROL];
 
@@ -70,7 +68,7 @@ pub async fn relay(c: &Arc<Central>, s: Arc<Server>, rest: &str, req: Request) -
     let body = if parts.method == Method::GET || parts.method == Method::HEAD {
         Body::empty()
     } else {
-        match tokio::time::timeout(Duration::from_secs(15), axum::body::to_bytes(body, MAX_BODY)).await {
+        match tokio::time::timeout(crate::http::security::BODY_TIMEOUT, axum::body::to_bytes(body, crate::http::security::MAX_BODY)).await {
             Ok(Ok(b)) => Body::from(b),
             Ok(Err(_)) => return fail(StatusCode::PAYLOAD_TOO_LARGE, "Requête trop grande ou interrompue".into()),
             Err(_) => return fail(StatusCode::REQUEST_TIMEOUT, "Requête trop lente".into()),

@@ -73,10 +73,10 @@ pub async fn get(State(app): Shared, Query(p): Query<Period>) -> ApiResult {
     }
     let checked = health.len();
 
-    let certs = Some(crate::agent::service::certs::certs_view(&app, &list));
+    let certs = crate::agent::service::certs::certs_view(&app, &list);
     let mut cert_states: HashMap<&str, u64> = HashMap::new();
     let mut soonest: Option<&crate::agent::service::certs::CertUse> = None;
-    for c in certs.iter().flat_map(|v| &v.certs).filter(|c| !c.used.is_empty()) {
+    for c in certs.certs.iter().filter(|c| !c.used.is_empty()) {
         *cert_states.entry(c.state).or_default() += 1;
         if soonest.is_none_or(|s| s.cert.not_after > c.cert.not_after) {
             soonest = Some(c);
@@ -107,7 +107,7 @@ pub async fn get(State(app): Shared, Query(p): Query<Period>) -> ApiResult {
             "top": top,
         },
         "targets": { "checked": checked, "down": down },
-        "certs": certs.as_ref().map(|c| json!({ "readable": c.readable, "states": cert_states, "soonest": soonest, "missing": c.missing.len() })),
+        "certs": { "readable": certs.readable, "states": cert_states, "soonest": soonest, "missing": certs.missing.len() },
         "blocks": { "count": blocks.entries.len(), "ready": blocks.ready },
     })))
 }

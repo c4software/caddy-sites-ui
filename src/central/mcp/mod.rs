@@ -62,8 +62,6 @@ fn unauthorized(why: &str) -> Response {
     (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Bearer")], Json(error(Value::Null, -32001, why))).into_response()
 }
 
-/// Largest message read
-const MAX_MESSAGE: usize = 1 << 20;
 
 pub async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response {
     if !app.tokens.mcp_on() {
@@ -97,7 +95,7 @@ pub async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response
             return (StatusCode::BAD_REQUEST, Json(error(Value::Null, -32600, "MCP-Protocol-Version illisible"))).into_response();
         }
     }
-    let body = match tokio::time::timeout(std::time::Duration::from_secs(15), axum::body::to_bytes(req.into_body(), MAX_MESSAGE)).await {
+    let body = match tokio::time::timeout(crate::http::security::BODY_TIMEOUT, axum::body::to_bytes(req.into_body(), crate::http::security::MAX_BODY)).await {
         Ok(Ok(b)) => b,
         Ok(Err(_)) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
         Err(_) => return StatusCode::REQUEST_TIMEOUT.into_response(),
@@ -113,14 +111,13 @@ pub async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response
     let name = msg.get("method").and_then(Value::as_str);
     let id = msg.get("id").cloned();
     let id_ok = matches!(id, Some(Value::String(_) | Value::Number(_)));
-    match (name, id) {
+    let (name, id) = match (name, id) {
         // A notification, or an answer from the client: nothing to send back
         (Some(_), None) => return StatusCode::ACCEPTED.into_response(),
         (None, Some(_)) if id_ok && (msg.get("result").is_some() || msg.get("error").is_some()) => return StatusCode::ACCEPTED.into_response(),
-        (Some(_), Some(_)) if id_ok => {}
+        (Some(name), Some(id)) if id_ok => (name, id),
         _ => return bad(Value::Null, -32600, "requête JSON-RPC invalide (id texte ou nombre, method)"),
-    }
-    let (Some(name), Some(id)) = (name, msg.get("id").cloned()) else { unreachable!() };
+    };
     let params = &msg["params"];
     // Read again once the body is in: a token turned off or renewed meanwhile
     // no longer works, and one view of the rights serves the whole call
@@ -212,7 +209,7 @@ async fn api(app: &Arc<App>, grant: &Grant, server: &str, method: Method, uri: &
         .method(method)
         .uri(uri)
         .header(header::CONTENT_TYPE, "application/json")
-        .header("x-requested-by", "caddy-sites-ui")
+        .header(crate::http::security::REQUESTED_BY, crate::http::security::REQUESTED_BY_VALUE)
         .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
         .map_err(|e| Fail::Tool(e.to_string()))?;
     // Named in the server's log as the author of a change

@@ -14,6 +14,11 @@ pub struct Node {
     pub span: (usize, usize),
 }
 
+/// The global options block of a Caddyfile (a block without a name, first)
+pub fn global(nodes: &[Node]) -> Option<&Node> {
+    nodes.first().filter(|n| n.tokens.is_empty() && n.children.is_some())
+}
+
 impl Node {
     pub fn is(&self, words: &[&str]) -> bool {
         self.tokens.len() == words.len() && self.tokens.iter().zip(words).all(|(a, b)| a == b)

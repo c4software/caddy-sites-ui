@@ -186,8 +186,7 @@ fn give(p: &std::path::Path) -> std::io::Result<()> {
 }
 
 fn leave_root(state: &std::path::Path) -> anyhow::Result<()> {
-    // SAFETY: plain system calls, with no pointer but a null list of groups
-    if unsafe { libc::geteuid() } != 0 {
+    if !crate::util::is_root() {
         return Ok(());
     }
     // Only a folder of its own: never / or one holding Caddy's configuration
@@ -195,7 +194,8 @@ fn leave_root(state: &std::path::Path) -> anyhow::Result<()> {
     anyhow::ensure!(s.parent().is_some() && !s.join("Caddyfile").exists(), "STATE_DIR {} : un dossier propre au central est attendu (pas / ni celui du Caddyfile)", state.display());
     std::fs::create_dir_all(&s)?;
     give(&s).map_err(|e| anyhow::anyhow!("STATE_DIR {} : non confié à l'utilisateur {CENTRAL_UID} ({e}) ; sinon, lancez le central sous cet utilisateur (user: \"{CENTRAL_UID}:{CENTRAL_UID}\", dossier à lui)", state.display()))?;
-    // SAFETY: as above; groups, then group, then user (the order that leaves none of root's)
+    // SAFETY: plain system calls, with no pointer but a null list of groups;
+    // groups, then group, then user (the order that leaves none of root's)
     let ok = unsafe { libc::setgroups(0, std::ptr::null()) == 0 && libc::setgid(CENTRAL_UID) == 0 && libc::setuid(CENTRAL_UID) == 0 };
     // SAFETY: plain reads of the ids
     let left = unsafe { libc::geteuid() != 0 && libc::getuid() != 0 && libc::getegid() != 0 && libc::getgid() != 0 };
@@ -220,7 +220,7 @@ pub async fn run(cfg: Arc<Config>) -> anyhow::Result<()> {
     if auth.off() {
         // Without a login, whatever reaches the central drives every server: said on purpose
         anyhow::ensure!(
-            cfg.servers.len() < 2 || std::env::var("AUTH").is_ok_and(|v| v.trim() == "off"),
+            cfg.servers.len() < 2 || cfg.auth_off,
             "aucune connexion (AUTH_USER ou OIDC_ISSUER) alors que cette page pilote plusieurs serveurs : tout ce qui joint le central les piloterait tous. Ajoutez une connexion, ou AUTH=off pour la laisser à un proxy devant (voir « Login » dans le README)"
         );
         eprintln!("auth: no login: protect this page in front (Caddy forward_auth, access list); MCP tokens only read");

@@ -67,6 +67,8 @@ pub struct Auth {
     revoked_file: PathBuf,
     /// Bumped at each logout: live streams check whether theirs ended
     pub logouts: tokio::sync::watch::Sender<u64>,
+    /// Passwords checked at the same time (Argon2 takes memory and time on purpose)
+    pub checking: tokio::sync::Semaphore,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -138,6 +140,7 @@ impl Auth {
             hosts,
             throttle: throttle::Throttle::new(&a.trusted_proxies)?,
             revoked: Mutex::new(revoked),
+            checking: tokio::sync::Semaphore::new(2),
             revoked_file,
             logouts: tokio::sync::watch::Sender::new(0),
         })

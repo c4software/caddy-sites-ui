@@ -88,15 +88,11 @@ pub fn ranges_of(body: &[Node]) -> Option<Vec<String>> {
     }
 }
 
-/// The global options block of a Caddyfile (a block without a name, first)
-fn global(nodes: &[Node]) -> Option<&Node> {
-    nodes.first().filter(|n| n.tokens.is_empty() && n.children.is_some())
-}
 
 /// Whether the global options order `abort` first
 pub fn abort_first(caddyfile: &str) -> bool {
     let Ok(nodes) = parse(caddyfile) else { return false };
-    global(&nodes).and_then(|g| g.children.as_ref()).is_some_and(|c| c.iter().any(|n| n.is(&["order", "abort", "first"])))
+    crate::domain::caddyfile::global(&nodes).and_then(|g| g.children.as_ref()).is_some_and(|c| c.iter().any(|n| n.is(&["order", "abort", "first"])))
 }
 
 /// The Caddyfile with `order abort first` in its global options
@@ -105,7 +101,7 @@ pub fn with_abort_first(caddyfile: &str) -> Result<String, String> {
         return Ok(caddyfile.to_string());
     }
     let nodes = parse(caddyfile)?;
-    if let Some(g) = global(&nodes) {
+    if let Some(g) = crate::domain::caddyfile::global(&nodes) {
         let line = g.span.0;
         let mut out = String::new();
         for (i, l) in caddyfile.lines().enumerate() {

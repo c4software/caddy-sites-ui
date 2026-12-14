@@ -9,6 +9,31 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 /// Tools that change something
+/// Every tool, those that change included (checked against `tools` by a test)
+pub(super) const NAMES: [&str; 21] = [
+    "list_servers",
+    "status",
+    "overview",
+    "list_sites",
+    "get_site",
+    "site_stats",
+    "list_certificates",
+    "list_blocks",
+    "list_crowdsec_bans",
+    "list_crowdsec_allowlists",
+    "list_ports",
+    "history",
+    "recent_requests",
+    "search_logs",
+    "create_site",
+    "update_site",
+    "set_site_enabled",
+    "delete_site",
+    "block_ip",
+    "unblock_ip",
+    "lift_crowdsec_ban",
+];
+
 pub(super) const CHANGES: [&str; 7] = ["create_site", "update_site", "set_site_enabled", "delete_site", "block_ip", "unblock_ip", "lift_crowdsec_ban"];
 
 /// Every tool, with the right it needs, for the settings page
@@ -111,8 +136,7 @@ pub(super) fn tools(write: bool, raw: bool) -> Vec<Value> {
             props["content"] = json!({ "type": "string", "description": "Caddyfile text of the site, instead of spec" });
             required = vec!["name"];
         }
-        let update_props = json!({ "name": name, "spec": props["spec"], "content": props.get("content") });
-        let mut update_props = update_props;
+        let mut update_props = json!({ "name": name, "spec": props["spec"], "content": props.get("content") });
         if !raw {
             update_props.as_object_mut().map(|o| o.remove("content"));
         }
@@ -207,7 +231,7 @@ pub(super) async fn call(app: &Arc<App>, grant: &Grant, tool: &str, args: &Value
         }
         return Ok(v);
     }
-    if !tools(true, true).iter().any(|t| t["name"] == tool) {
+    if !NAMES.contains(&tool) {
         return Err(Fail::Params(format!("outil inconnu : {tool}")));
     }
     let srv = server_of(app, grant, args)?;
@@ -321,6 +345,15 @@ fn site_summary(s: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_are_the_tools() {
+        let mut all: Vec<String> = tools(true, true).iter().filter_map(|t| t["name"].as_str().map(String::from)).collect();
+        let mut names: Vec<String> = NAMES.iter().map(|n| (*n).to_string()).collect();
+        all.sort();
+        names.sort();
+        assert_eq!(all, names);
+    }
 
     #[test]
     fn changes_are_the_write_tools() {

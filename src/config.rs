@@ -75,6 +75,11 @@ pub struct Config {
     pub agent_name: String,
     /// `AGENT_READONLY=on`: an agent that changes nothing (a server only watched)
     pub agent_read_only: bool,
+    /// `AGENT_READONLY` neither on nor off: refused at startup (a typo must
+    /// not leave writable a server meant to be only watched)
+    pub agent_read_only_invalid: bool,
+    /// `AUTH=off`: a central without a login of its own, on purpose
+    pub auth_off: bool,
     /// Central: the agents (SERVERS); errors found in it, refused at startup
     pub servers: Vec<ServerCfg>,
     pub servers_errors: Vec<String>,
@@ -112,11 +117,11 @@ pub struct Config {
     /// Caddy's data directory, read-only: certificates
     pub caddy_data_dir: PathBuf,
     /// Docker API for container suggestions: unix:// socket or tcp:// socket proxy
-    pub docker: Option<crate::infra::docker::Endpoint>,
+    pub docker: Option<Endpoint>,
     /// Caddy's container (name or Compose service), for the ports it publishes
     pub caddy_container: String,
     /// `CrowdSec`'s local API as a machine, for its bans; none without its credentials
-    pub crowdsec: Option<crate::infra::crowdsec::LapiCfg>,
+    pub crowdsec: Option<LapiCfg>,
     /// Seconds between two checks of the targets; none: not checked
     pub health_interval: Option<i64>,
     pub base_domain: String,
@@ -208,7 +213,7 @@ fn servers(list: &str, var: &dyn Fn(&str) -> Option<String>) -> (Vec<ServerCfg>,
             continue;
         }
         // http only: the agents are reached through a private network (tailnet, Docker)
-        let host_ok = url.strip_prefix("http://").is_some_and(|rest| !rest.is_empty() && !rest.contains(['/', '?', '#', '@'])) && url.parse::<axum::http::Uri>().is_ok();
+        let host_ok = url.strip_prefix("http://").is_some_and(|rest| !rest.is_empty() && !rest.contains(['/', '?', '#', '@'])) && url::Url::parse(url).is_ok_and(|u| u.host_str().is_some());
         if !host_ok {
             errors.push(format!("SERVERS : {name} : adresse http://hôte:port attendue (sans chemin ; https non pris en charge, passez par le tailnet)"));
             continue;
@@ -224,6 +229,35 @@ fn servers(list: &str, var: &dyn Fn(&str) -> Option<String>) -> (Vec<ServerCfg>,
         }
     }
     (out, errors)
+}
+
+/// Docker API (`DOCKER_HOST`)
+#[derive(Debug, Clone, PartialEq)]
+pub enum Endpoint {
+    Unix(String),
+    Tcp(String),
+}
+
+/// `DOCKER_HOST` as Docker reads it; only unix:// and tcp:// (no TLS)
+pub fn endpoint(host: &str) -> Option<Endpoint> {
+    let h = host.trim();
+    if let Some(p) = h.strip_prefix("unix://") {
+        return (!p.is_empty()).then(|| Endpoint::Unix(p.to_string()));
+    }
+    if let Some(a) = h.strip_prefix("tcp://").or_else(|| h.strip_prefix("http://")) {
+        let a = a.trim_end_matches('/');
+        return (!a.is_empty() && !a.contains('/')).then(|| Endpoint::Tcp(a.to_string()));
+    }
+    None
+}
+
+/// `CrowdSec`'s local API, as a machine (`CROWDSEC_*`)
+#[derive(Clone, Debug)]
+pub struct LapiCfg {
+    /// http://host:port, without a trailing /
+    pub url: String,
+    pub machine: String,
+    pub password: Secret,
 }
 
 impl Config {
@@ -297,6 +331,8 @@ impl Config {
             agent_token: opt("AGENT_TOKEN").map(Secret),
             agent_name: env("AGENT_NAME", ""),
             agent_read_only: matches!(env("AGENT_READONLY", "").trim().to_ascii_lowercase().as_str(), "on" | "true" | "1" | "yes"),
+            agent_read_only_invalid: !matches!(env("AGENT_READONLY", "").trim().to_ascii_lowercase().as_str(), "" | "on" | "off" | "true" | "false" | "1" | "0" | "yes" | "no"),
+            auth_off: env("AUTH", "").trim() == "off",
             servers,
             servers_errors,
             state_dir_set: opt("STATE_DIR").is_some(),
@@ -318,10 +354,10 @@ impl Config {
             backlog_days: env("BACKLOG_DAYS", "7").parse().unwrap_or(7),
             geo_dir: (geo != "off").then(|| PathBuf::from(geo)),
             caddy_data_dir: PathBuf::from(env("CADDY_DATA_DIR", "/caddy-data")),
-            docker: crate::infra::docker::endpoint(&env("DOCKER_HOST", "unix:///var/run/docker.sock")),
+            docker: endpoint(&env("DOCKER_HOST", "unix:///var/run/docker.sock")),
             caddy_container: env("CADDY_CONTAINER", "caddy"),
             crowdsec: match (opt("CROWDSEC_MACHINE_ID"), opt("CROWDSEC_MACHINE_PASSWORD")) {
-                (Some(machine), Some(password)) => Some(crate::infra::crowdsec::LapiCfg {
+                (Some(machine), Some(password)) => Some(LapiCfg {
                     url: env("CROWDSEC_LAPI_URL", "http://crowdsec:8080").trim().trim_end_matches('/').to_string(),
                     machine,
                     password: Secret(password),
@@ -382,6 +418,14 @@ impl std::fmt::Debug for McpConfig {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn endpoints() {
+        assert_eq!(super::endpoint("unix:///var/run/docker.sock"), Some(super::Endpoint::Unix("/var/run/docker.sock".into())));
+        assert_eq!(super::endpoint("tcp://docker-proxy:2375"), Some(super::Endpoint::Tcp("docker-proxy:2375".into())));
+        assert_eq!(super::endpoint("ssh://host"), None);
+        assert_eq!(super::endpoint(""), None);
+    }
+
     #[test]
     fn servers_each_their_own() {
         let a = "a".repeat(40);

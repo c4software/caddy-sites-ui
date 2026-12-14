@@ -6,14 +6,6 @@ mod containers;
 mod history;
 mod overview;
 mod ports;
-
-/// Previews of the forms (POST): they change nothing
-pub const PREVIEWS: [&str; 2] = ["/api/render", "/api/ports/render"];
-
-/// A preview of a form: read-only, outside the change log
-pub fn preview(req: &axum::extract::Request) -> bool {
-    req.method() == axum::http::Method::POST && PREVIEWS.contains(&req.uri().path())
-}
 mod settings;
 mod sites;
 mod stats;
@@ -30,7 +22,14 @@ use axum::response::Response;
 use axum::routing::{get, post, put};
 use axum::Router;
 use std::sync::Arc;
-use std::time::Duration;
+
+/// Previews of the forms (POST): they change nothing
+pub const PREVIEWS: [&str; 2] = ["/api/render", "/api/ports/render"];
+
+/// A preview of a form: read-only, outside the change log
+pub fn preview(req: &Request) -> bool {
+    req.method() == Method::POST && PREVIEWS.contains(&req.uri().path())
+}
 
 /// Requests sharing the application state
 pub(super) type Shared = State<Arc<App>>;
@@ -39,8 +38,6 @@ pub(super) type Shared = State<Arc<App>>;
 /// stream is not one: its first message holds the sites)
 const TRAFFIC: [&str; 3] = ["/api/ips", "/api/recent", "/api/search"];
 
-/// Largest request body (a site file, a snippet)
-const MAX_BODY: usize = 1 << 20;
 
 /// Changes need the `x-requested-by` header: a cross-site form cannot send
 /// it without a CORS preflight, which this server never accepts. They run
@@ -66,7 +63,7 @@ async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Respons
         return next.run(req).await;
     }
     let (parts, body) = req.into_parts();
-    let bytes = match tokio::time::timeout(Duration::from_secs(15), axum::body::to_bytes(body, MAX_BODY)).await {
+    let bytes = match tokio::time::timeout(crate::http::security::BODY_TIMEOUT, axum::body::to_bytes(body, crate::http::security::MAX_BODY)).await {
         Ok(Ok(b)) => b,
         Ok(Err(_)) => return crate::http::error::refuse(StatusCode::PAYLOAD_TOO_LARGE, "Requête trop grande ou interrompue"),
         Err(_) => return crate::http::error::refuse(StatusCode::REQUEST_TIMEOUT, "Requête trop lente"),
@@ -153,7 +150,7 @@ mod tests {
         assert_eq!(send(&r, "GET", "/api/status", &[("sec-fetch-site", "cross-site")]).await, StatusCode::FORBIDDEN);
         // Changes: only with the header, never from another site
         assert_eq!(send(&r, "POST", "/api/reload", &[]).await, StatusCode::FORBIDDEN);
-        let ours = ("x-requested-by", "caddy-sites-ui");
+        let ours = (crate::http::security::REQUESTED_BY, crate::http::security::REQUESTED_BY_VALUE);
         assert_eq!(send(&r, "POST", "/api/reload", &[ours, ("sec-fetch-site", "same-site")]).await, StatusCode::FORBIDDEN);
         assert_eq!(send(&r, "POST", "/api/reload", &[ours]).await, StatusCode::OK);
         std::fs::remove_dir_all(&dir).unwrap();

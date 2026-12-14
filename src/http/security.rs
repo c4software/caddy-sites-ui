@@ -5,6 +5,14 @@ use axum::extract::Request;
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::Response;
 
+/// Header the page puts on its changes (with its value): a cross-site form cannot send it
+pub const REQUESTED_BY: &str = "x-requested-by";
+pub const REQUESTED_BY_VALUE: &str = "caddy-sites-ui";
+/// Largest request body (a site file, a snippet, an MCP message)
+pub const MAX_BODY: usize = 1 << 20;
+/// Time to receive a request body
+pub const BODY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// The bearer token given, empty without one
 pub fn bearer(headers: &HeaderMap) -> &str {
     headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("").trim()
@@ -32,7 +40,7 @@ pub fn refused_origin(req: &Request) -> Option<Response> {
         return Some(refuse(StatusCode::FORBIDDEN, "Requête venant d'un autre site"));
     }
     let read = req.method() == Method::GET || req.method() == Method::HEAD;
-    if !read && req.headers().get("x-requested-by").is_none_or(|v| v != "caddy-sites-ui") {
+    if !read && req.headers().get(REQUESTED_BY).is_none_or(|v| v != REQUESTED_BY_VALUE) {
         return Some(refuse(StatusCode::FORBIDDEN, "En-tête x-requested-by manquant"));
     }
     None

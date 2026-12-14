@@ -14,8 +14,6 @@ use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Passwords checked at the same time (Argon2 takes memory and time on purpose)
-static CHECKING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 /// A server's /api/status without a session: any token (an MCP one reads the same through its status tool)
 pub fn status_bearer(tokens: &crate::central::tokens::Store, headers: &HeaderMap) -> Option<crate::central::tokens::Grant> {
@@ -163,7 +161,7 @@ async fn login(
     let user = user.clone();
     let ok = {
         // A few at a time, the failures counted before the next one is checked
-        let Ok(_permit) = CHECKING.acquire().await else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
+        let Ok(_permit) = app.auth.checking.acquire().await else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
         if app.auth.throttle.throttled(ip) {
             return error_redirect("throttled", &next);
         }
@@ -225,7 +223,7 @@ async fn callback(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Que
 
 async fn logout(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     // From this page only: not a form of a sibling site (same-site, cookie sent)
-    let from_page = headers.get("sec-fetch-site").is_some_and(|v| v == "same-origin") || headers.get("x-requested-by").is_some_and(|v| v == "caddy-sites-ui");
+    let from_page = headers.get("sec-fetch-site").is_some_and(|v| v == "same-origin") || headers.get(crate::http::security::REQUESTED_BY).is_some_and(|v| v == crate::http::security::REQUESTED_BY_VALUE);
     if !same_origin(&headers) || !from_page {
         return StatusCode::FORBIDDEN.into_response();
     }

@@ -26,7 +26,7 @@
 //! access log, that the agent follows.
 
 use crate::domain::invalid::Invalid;
-use crate::domain::caddyfile::{parse, Node};
+use crate::domain::caddyfile::parse;
 use serde::{Deserialize, Serialize};
 
 /// File next to the Caddyfile, imported in its global options
@@ -193,10 +193,6 @@ pub fn render(list: &[Port], log: Option<&str>) -> String {
     out
 }
 
-/// The global options block of a Caddyfile (a block without a name, first)
-fn global(nodes: &[Node]) -> Option<&Node> {
-    nodes.first().filter(|n| n.tokens.is_empty() && n.children.is_some())
-}
 
 fn import_line() -> [&'static str; 2] {
     ["import", FILE]
@@ -205,13 +201,13 @@ fn import_line() -> [&'static str; 2] {
 /// Whether the global options import the file
 pub fn imported(caddyfile: &str) -> bool {
     let Ok(nodes) = parse(caddyfile) else { return false };
-    global(&nodes).and_then(|g| g.children.as_ref()).is_some_and(|c| c.iter().any(|n| n.is(&import_line())))
+    crate::domain::caddyfile::global(&nodes).and_then(|g| g.children.as_ref()).is_some_and(|c| c.iter().any(|n| n.is(&import_line())))
 }
 
 /// Whether the global options configure `CrowdSec` (needed by its matcher)
 pub fn has_crowdsec(caddyfile: &str) -> bool {
     let Ok(nodes) = parse(caddyfile) else { return false };
-    global(&nodes).and_then(|g| g.children.as_ref()).is_some_and(|c| c.iter().any(|n| n.tokens.first().is_some_and(|t| t == "crowdsec")))
+    crate::domain::caddyfile::global(&nodes).and_then(|g| g.children.as_ref()).is_some_and(|c| c.iter().any(|n| n.tokens.first().is_some_and(|t| t == "crowdsec")))
 }
 
 /// The Caddyfile with `import layer4.caddy` at the end of its global options
@@ -221,7 +217,7 @@ pub fn with_import(caddyfile: &str) -> Result<String, String> {
     }
     let nodes = parse(caddyfile)?;
     let line = format!("\t# Ports TCP/UDP relayés (page Sites)\n\timport {FILE}\n");
-    let Some(g) = global(&nodes) else {
+    let Some(g) = crate::domain::caddyfile::global(&nodes) else {
         return Ok(format!("{{\n{line}}}\n\n{caddyfile}"));
     };
     // Before the closing brace of the block

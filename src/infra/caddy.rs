@@ -76,11 +76,6 @@ impl Drop for Removed {
 /// User and group `nobody`
 const NOBODY: u32 = 65534;
 
-fn running_as_root() -> bool {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata("/proc/self").is_ok_and(|m| m.uid() == 0)
-}
-
 impl Caddy {
     pub fn new(cfg: Arc<Config>) -> Caddy {
         Caddy { history: History::new(&cfg.conf_dir, &cfg.caddyfile, &cfg.sites_dir), cfg, lock: Mutex::new(()) }
@@ -94,7 +89,7 @@ impl Caddy {
     /// Caddy's expanded {$VAR}).
     async fn adapt(&self) -> Result<Removed, String> {
         let caddyfile = self.cfg.caddyfile.to_string_lossy().to_string();
-        let user = running_as_root().then_some(NOBODY);
+        let user = crate::util::is_root().then_some(NOBODY);
         let json = self.exec(&["adapt", "--config", &caddyfile, "--adapter", "caddyfile"], user).await?;
         let file = std::env::temp_dir().join(format!("caddy-sites-ui-{}.json", crate::util::crypto::token()));
         crate::util::fs::write_private(&file, &String::from_utf8_lossy(&json)).map_err(|e| format!("configuration adaptée non écrite : {e}"))?;

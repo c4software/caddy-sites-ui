@@ -66,8 +66,6 @@ pub struct SearchQuery {
     limit: Option<usize>,
 }
 
-/// One search at a time: each reads the log files
-static SEARCHING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 /// Longest reading of the log files for one search
 const SEARCH_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -97,7 +95,7 @@ pub async fn search(State(app): Shared, Query(q): Query<SearchQuery>) -> ApiResu
         return Err(crate::http::error::bad("Période invalide"));
     }
     // Held by the reading itself: a closed page does not free it before the reading stops
-    let Ok(one) = SEARCHING.try_acquire() else {
+    let Ok(one) = app.searching.clone().try_acquire_owned() else {
         return Err(crate::http::error::bad("Une recherche est déjà en cours, réessayez dans un instant"));
     };
     let stop = StopOnDrop(Arc::new(AtomicBool::new(false)));

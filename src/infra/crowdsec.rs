@@ -5,7 +5,7 @@
 //! `cscli machines add caddy-sites-ui --password …` on the `CrowdSec` side.
 //! The bouncer in Caddy drops a lifted ban at its next pull.
 
-use crate::config::Secret;
+use crate::config::LapiCfg;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -16,14 +16,6 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 const TOKEN_LIFE: i64 = 50 * 60;
 /// Bans listed at most (alerts with an active decision, newest first)
 const MAX_ALERTS: usize = 500;
-
-#[derive(Clone, Debug)]
-pub struct LapiCfg {
-    /// http://host:port, without a trailing /
-    pub url: String,
-    pub machine: String,
-    pub password: Secret,
-}
 
 pub struct Lapi {
     cfg: LapiCfg,

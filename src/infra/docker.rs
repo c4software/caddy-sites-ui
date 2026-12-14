@@ -4,6 +4,7 @@
 //! (<unix:///var/run/docker.sock>) or a socket proxy (<tcp://docker-proxy:2375>)
 //! that only allows reading containers. Off when neither is reachable.
 
+use crate::config::Endpoint;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -12,25 +13,6 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 const TIMEOUT: Duration = Duration::from_secs(3);
 /// Largest answer read (a few hundred containers)
 const MAX_BODY: u64 = 8 << 20;
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Endpoint {
-    Unix(String),
-    Tcp(String),
-}
-
-/// `DOCKER_HOST` as Docker reads it; only unix:// and tcp:// (no TLS)
-pub fn endpoint(host: &str) -> Option<Endpoint> {
-    let h = host.trim();
-    if let Some(p) = h.strip_prefix("unix://") {
-        return (!p.is_empty()).then(|| Endpoint::Unix(p.to_string()));
-    }
-    if let Some(a) = h.strip_prefix("tcp://").or_else(|| h.strip_prefix("http://")) {
-        let a = a.trim_end_matches('/');
-        return (!a.is_empty() && !a.contains('/')).then(|| Endpoint::Tcp(a.to_string()));
-    }
-    None
-}
 
 #[derive(Deserialize)]
 struct RawPort {
@@ -169,13 +151,6 @@ pub async fn containers(ep: &Endpoint) -> Result<Vec<Container>, String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn endpoints() {
-        assert_eq!(endpoint("unix:///var/run/docker.sock"), Some(Endpoint::Unix("/var/run/docker.sock".into())));
-        assert_eq!(endpoint("tcp://docker-proxy:2375"), Some(Endpoint::Tcp("docker-proxy:2375".into())));
-        assert_eq!(endpoint("ssh://host"), None);
-        assert_eq!(endpoint(""), None);
-    }
 
     #[test]
     fn parses_containers() {

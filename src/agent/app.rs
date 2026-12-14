@@ -22,6 +22,8 @@ pub struct App {
     pub settings: RwLock<settings::Saved>,
     pub logs: Arc<Logs>,
     pub geo: Arc<Geo>,
+    /// One search of the logs at a time: each reads the log files
+    pub searching: Arc<tokio::sync::Semaphore>,
     pub caddy: Caddy,
     /// `CrowdSec`'s local API, when configured
     pub lapi: Option<Arc<crate::infra::crowdsec::Lapi>>,
@@ -67,6 +69,7 @@ impl App {
             cfg,
             logs,
             geo,
+            searching: Arc::new(tokio::sync::Semaphore::new(1)),
             edit: tokio::sync::Mutex::new(()),
             closing: tokio::sync::watch::Sender::new(false),
             ui: broadcast::channel(64).0,

@@ -62,9 +62,7 @@ pub fn router(app: Arc<App>) -> Router {
 /// Serves the agent until it is stopped
 pub async fn run(cfg: Arc<Config>) -> anyhow::Result<()> {
     anyhow::ensure!(cfg.agent_token.as_ref().is_some_and(|t| t.0.len() >= 32 && t.0.bytes().all(|b| b.is_ascii_graphic())), "AGENT_TOKEN : jeton d'au moins 32 caractères imprimables, sans espace, attendu (par ex. openssl rand -hex 32), le même que SERVER_TOKEN_<NOM> au central");
-    // A typo must not leave writable a server meant to be only watched
-    let ro = std::env::var("AGENT_READONLY").unwrap_or_default().trim().to_ascii_lowercase();
-    anyhow::ensure!(matches!(ro.as_str(), "" | "on" | "off" | "true" | "false" | "1" | "0" | "yes" | "no"), "AGENT_READONLY : on ou off attendu");
+    anyhow::ensure!(!cfg.agent_read_only_invalid, "AGENT_READONLY : on ou off attendu");
     // Only watched: nothing written, not even the first Caddyfile
     if !cfg.agent_read_only {
         crate::infra::bootstrap::init_conf(&cfg)?;
