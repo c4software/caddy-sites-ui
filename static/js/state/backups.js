@@ -63,11 +63,11 @@ export const backups = () => ({
     for (const f of this.bk.files) {
       const m = /^[^/]+\/(.+)\.caddy$/.exec(f.file);
       const row = { ...f, label: m ? m[1] : f.file };
-      if (q && !f.file.toLowerCase().includes(q)) continue;
+      if (q && !row.label.toLowerCase().includes(q)) continue;
       (m ? sites : conf).push(row);
     }
     sites.sort((a, b) => a.label.localeCompare(b.label));
-    return [['Configuration', conf], [`Sites (${sites.length})`, sites]].filter((g) => g[1].length).map((g) => ({ title: g[0], files: g[1] }));
+    return [['conf', 'Configuration', conf], ['sites', `Sites (${sites.length})`, sites]].filter((g) => g[2].length).map((g) => ({ id: g[0], title: g[1], files: g[2] }));
   },
 
   bkServerState() {
