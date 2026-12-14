@@ -1,0 +1,166 @@
+//! The repository of the backups: one folder per server, a commit per
+//! change, pushed to the forge when one is set. Every function here runs
+//! under the backups' git lock.
+
+use super::git::{self, Env};
+use super::tree::Snapshot;
+use std::path::{Path, PathBuf};
+
+pub struct Repo {
+    pub path: PathBuf,
+    pub env: Env,
+    pub branch: String,
+    /// Committer, and author of what no one in particular did
+    pub name: String,
+    pub email: String,
+}
+
+/// Author of a commit, as git takes it: no angle bracket nor line break
+pub fn author_name(n: &str) -> String {
+    let n: String = n.chars().filter(|c| !"<>\n\r\0".contains(*c)).take(100).collect();
+    if n.trim().is_empty() {
+        "inconnu".into()
+    } else {
+        n.trim().to_string()
+    }
+}
+
+impl Repo {
+    async fn git(&self, args: &[&str]) -> git::Out {
+        git::git(&self.env, &self.path, args, git::LOCAL).await
+    }
+
+    /// The repository, made if missing; what an interrupted command left cleared
+    pub async fn ready(&self) -> Result<(), String> {
+        let parent = self.path.parent().ok_or("dossier des sauvegardes invalide")?;
+        // An exchange with a clone that was cut: `repo.old` is the repository
+        let old = parent.join("repo.old");
+        if old.exists() && !self.path.exists() {
+            std::fs::rename(&old, &self.path).map_err(|e| e.to_string())?;
+        }
+        let _ = std::fs::remove_dir_all(old);
+        let _ = std::fs::remove_dir_all(parent.join("repo.tmp"));
+        if !self.path.join(".git").is_dir() {
+            std::fs::create_dir_all(&self.path).map_err(|e| e.to_string())?;
+            self.git(&["init", "-q", "-b", &self.branch]).await?;
+        }
+        let _ = std::fs::remove_file(self.path.join(".git/index.lock"));
+        if self.path.join(".git/rebase-merge").exists() || self.path.join(".git/rebase-apply").exists() {
+            let _ = self.git(&["rebase", "--abort"]).await;
+        }
+        Ok(())
+    }
+
+    /// Whether the server has a commit yet
+    pub async fn known(&self, server: &str) -> bool {
+        self.git(&["log", "-1", "--format=%H", "--", server]).await.is_ok_and(|o| !o.trim().is_empty())
+    }
+
+    /// Whether the server's folder holds these files now
+    pub fn same(&self, server: &str, s: &Snapshot) -> bool {
+        Snapshot::read(&self.path.join(server)) == *s
+    }
+
+    /// Writes a server's files and commits them, if anything changed; whether
+    /// a commit was made
+    pub async fn commit(&self, server: &str, s: &Snapshot, author: &str, message: &str) -> Result<bool, String> {
+        s.write(&self.path.join(server)).map_err(|e| format!("écriture de {server} : {e}"))?;
+        self.git(&["add", "-A", "--", server]).await?;
+        if self.git(&["status", "--porcelain", "--", server]).await?.trim().is_empty() {
+            return Ok(false);
+        }
+        let who = format!("{} <{}>", author_name(author), self.email);
+        let me = (format!("user.name={}", author_name(&self.name)), format!("user.email={}", self.email));
+        let message = message.replace('\0', "");
+        self.git(&["-c", &me.0, "-c", &me.1, "commit", "-q", "--no-verify", "--author", &who, "-m", &message, "--", server]).await?;
+        Ok(true)
+    }
+
+    /// Sets the forge (none: the remote is taken away)
+    pub async fn set_remote(&self, url: &str) -> Result<(), String> {
+        let has = self.git(&["remote"]).await?.lines().any(|l| l == "origin");
+        match (url.is_empty(), has) {
+            (true, true) => self.git(&["remote", "remove", "origin"]).await.map(|_| ()),
+            (true, false) => Ok(()),
+            (false, true) => self.git(&["remote", "set-url", "--", "origin", url]).await.map(|_| ()),
+            (false, false) => self.git(&["remote", "add", "--", "origin", url]).await.map(|_| ()),
+        }
+    }
+
+    /// Whether the branch exists on the forge
+    pub async fn remote_has_branch(&self) -> Result<bool, String> {
+        let r = format!("refs/heads/{}", self.branch);
+        let out = git::git(&self.env, &self.path, &["ls-remote", "--heads", "origin", &r], git::NETWORK).await?;
+        Ok(!out.trim().is_empty())
+    }
+
+    /// Commits not on the forge yet (all of them, when it has none)
+    pub async fn unpushed(&self) -> u64 {
+        let tracked = format!("refs/remotes/origin/{}", self.branch);
+        let range = if self.git(&["rev-parse", "--verify", "-q", &tracked]).await.is_ok() { format!("{tracked}..HEAD") } else { "HEAD".into() };
+        self.git(&["rev-list", "--count", &range]).await.ok().and_then(|o| o.trim().parse().ok()).unwrap_or(0)
+    }
+
+    /// The local branch named as set (a repository made before the forge was)
+    pub async fn name_branch(&self) -> Result<(), String> {
+        self.git(&["branch", "-M", &self.branch]).await.map(|_| ())
+    }
+
+    /// Pushes, never forced. Err(true, why): refused, the forge has commits
+    /// this repository has not
+    pub async fn push(&self) -> Result<(), (bool, String)> {
+        if self.git(&["rev-parse", "--verify", "-q", "HEAD"]).await.is_err() {
+            return Ok(());
+        }
+        let to = format!("HEAD:refs/heads/{}", self.branch);
+        let out = git::git(&self.env, &self.path, &["push", "-q", "--porcelain", "origin", &to], git::NETWORK).await;
+        match out {
+            Ok(_) => {
+                // The forge's state as known here
+                let tracked = format!("refs/remotes/origin/{}", self.branch);
+                let _ = self.git(&["update-ref", &tracked, "HEAD"]).await;
+                Ok(())
+            }
+            Err(e) => {
+                let refused = ["rejected", "non-fast-forward", "fetch first"].iter().any(|w| e.contains(w));
+                Err((refused, e))
+            }
+        }
+    }
+
+    /// Takes the forge's commits, ours put on top; a conflict leaves all as it was
+    pub async fn catch_up(&self) -> Result<(), String> {
+        let from = format!("+refs/heads/{0}:refs/remotes/origin/{0}", self.branch);
+        git::git(&self.env, &self.path, &["fetch", "-q", "origin", &from], git::NETWORK).await?;
+        let onto = format!("refs/remotes/origin/{}", self.branch);
+        if let Err(e) = self.git(&["-c", "user.name=caddy-sites-ui", "-c", &format!("user.email={}", self.email), "rebase", "-q", &onto]).await {
+            let _ = self.git(&["rebase", "--abort"]).await;
+            return Err(format!("conflit avec la forge, rien n'a changé : {e}"));
+        }
+        Ok(())
+    }
+
+    /// The forge's repository in place of this one (a clone, swapped in only
+    /// when it succeeded)
+    pub async fn adopt(&self, url: &str) -> Result<(), String> {
+        let parent = self.path.parent().ok_or("dossier des sauvegardes invalide")?;
+        let (tmp, old) = (parent.join("repo.tmp"), parent.join("repo.old"));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let _ = std::fs::remove_dir_all(&old);
+        git::git(&self.env, parent, &["clone", "-q", "-b", &self.branch, "--", url, "repo.tmp"], git::NETWORK).await?;
+        swap(&self.path, &tmp, &old)
+    }
+}
+
+/// `tmp` becomes `path` (renaming onto a folder that is not empty fails: in three steps)
+fn swap(path: &Path, tmp: &Path, old: &Path) -> Result<(), String> {
+    if path.exists() {
+        std::fs::rename(path, old).map_err(|e| e.to_string())?;
+    }
+    if let Err(e) = std::fs::rename(tmp, path) {
+        let _ = std::fs::rename(old, path);
+        return Err(e.to_string());
+    }
+    let _ = std::fs::remove_dir_all(old);
+    Ok(())
+}

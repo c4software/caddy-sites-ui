@@ -29,6 +29,11 @@ impl Layout {
         (l.caddyfile != l.sites_dir).then_some(l)
     }
 
+    /// Checks a layout given by an agent
+    pub fn valid(&self) -> bool {
+        plain(&self.caddyfile) && plain(&self.sites_dir) && self.caddyfile != self.sites_dir
+    }
+
     /// Whether a relative path is one a backup holds: the Caddyfile, a
     /// `*.caddy` next to it (snippets, relayed ports), the settings, or a
     /// site file

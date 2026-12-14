@@ -34,6 +34,8 @@ fn fail(status: StatusCode, msg: String) -> Response {
 fn ok_rest(rest: &str) -> bool {
     let lower = rest.to_ascii_lowercase();
     rest.starts_with('/') && !rest.split('/').any(|seg| seg == "." || seg == "..") && !rest.contains("//") && !rest.contains('\\') && !["%2e", "%2f", "%5c"].iter().any(|e| lower.contains(e))
+        // The central's own: a restore relayed would skip its preview, lock and commit
+        && lower != "/backup" && !lower.starts_with("/backup/")
 }
 
 pub async fn handle(State(c): State<Arc<Central>>, Path((server, _)): Path<(String, String)>, req: Request) -> Response {
@@ -48,8 +50,32 @@ pub async fn handle(State(c): State<Arc<Central>>, Path((server, _)): Path<(Stri
     relay(&c, s, &rest, req).await
 }
 
-/// Sends the request to the agent at /api<rest>, and its answer back
+/// Sends the request to the agent at /api<rest>, and its answer back. A
+/// change of the configuration is backed up: read before, read after (before
+/// the answer goes back, so that the next change is read after it), queued
 pub async fn relay(c: &Arc<Central>, s: Arc<Server>, rest: &str, req: Request) -> Response {
+    if !(ok_rest(rest) && super::backup::routes::changes(req.method(), rest) && c.backup.covers(&s)) {
+        return forward(c, s, rest, req).await;
+    }
+    let user = req.extensions().get::<crate::http::protocol::User>().map(|u| u.name.clone());
+    let message = format!("{} {}", req.method(), rest.trim_start_matches('/'));
+    let before = c.backup.before(c, &s).await;
+    let res = forward(c, s.clone(), rest, req).await;
+    if !res.status().is_success() {
+        return res;
+    }
+    let (parts, body) = res.into_parts();
+    let bytes = match tokio::time::timeout(STREAM_IDLE, axum::body::to_bytes(body, crate::http::security::MAX_BODY)).await {
+        Ok(Ok(b)) => b,
+        Ok(Err(_)) => return fail(StatusCode::BAD_GATEWAY, format!("{} : réponse illisible (la modification peut s'être appliquée : rechargez)", s.cfg.name)),
+        Err(_) => return fail(StatusCode::GATEWAY_TIMEOUT, format!("{} : réponse trop lente (la modification peut s'être appliquée : rechargez)", s.cfg.name)),
+    };
+    let author = user.unwrap_or_else(|| crate::util::sync::ReadWrite::reading(&c.backup.settings).name.clone());
+    c.backup.after(c, &s, before, &author, message).await;
+    Response::from_parts(parts, Body::from(bytes))
+}
+
+async fn forward(c: &Arc<Central>, s: Arc<Server>, rest: &str, req: Request) -> Response {
     let name = s.cfg.name.clone();
     if !ok_rest(rest) {
         return fail(StatusCode::BAD_REQUEST, "Chemin invalide".into());
@@ -202,7 +228,7 @@ mod tests {
         for ok in ["/sites", "/sites/app/toggle", "/events", "/search", "/sites/a..b"] {
             assert!(super::ok_rest(ok), "{ok}");
         }
-        for no in ["", "sites", "/../x", "/a//b", "/a\\b", "/a%2Fb", "/%2e%2e/x", "/a%5cb", "/a/..", "/./x"] {
+        for no in ["", "sites", "/../x", "/a//b", "/a\\b", "/a%2Fb", "/%2e%2e/x", "/a%5cb", "/a/..", "/./x", "/backup", "/backup/restore", "/Backup/restore"] {
             assert!(!super::ok_rest(no), "{no}");
         }
     }

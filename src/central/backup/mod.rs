@@ -1,0 +1,331 @@
+//! Backups and history of the servers' configurations: a git repository
+//! kept by the central, always, one folder per server, pushed to a forge
+//! when one is set.
+//!
+//! Around each change relayed to an agent, its configuration is read before
+//! and after, outside any lock; both go into one ordered queue. A single
+//! task commits them in order: what changed since the last commit before the
+//! change is a « Modification hors de la page », the change itself is its
+//! author's. A backup never fails nor holds up a change.
+
+pub mod credential;
+pub mod git;
+mod repo;
+pub mod routes;
+pub mod tree;
+#[cfg(test)]
+mod tests;
+
+use crate::util::sync::{Locked, ReadWrite};
+use repo::Repo;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
+use tokio::sync::{mpsc, oneshot, Notify};
+use tree::Snapshot;
+
+/// What the settings page sets
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Settings {
+    /// The forge's repository; empty: kept here only
+    pub url: String,
+    pub branch: String,
+    /// User name given with an HTTPS token
+    pub https_user: String,
+    /// Committer of the backups
+    pub name: String,
+    pub email: String,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings { url: String::new(), branch: "main".into(), https_user: "git".into(), name: "caddy-sites-ui".into(), email: "caddy-sites-ui@localhost".into() }
+    }
+}
+
+/// How the backups of a server went
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct ServerState {
+    /// Last commit (seconds)
+    pub last: i64,
+    pub error: String,
+}
+
+/// How the backups went
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct State {
+    pub servers: HashMap<String, ServerState>,
+    /// Last push that went through (seconds)
+    pub pushed: i64,
+    pub push_error: String,
+    /// The forge has commits this repository has not: pushes stopped
+    pub diverged: bool,
+}
+
+/// One change, or one look, to commit
+pub struct Event {
+    pub server: String,
+    /// Read before the change: commits what changed since the last commit
+    pub before: Option<Snapshot>,
+    /// Read after the change: commits the change
+    pub after: Option<Snapshot>,
+    pub author: String,
+    pub message: String,
+    /// Restore count of the server when read
+    pub counter: u64,
+    /// A restore: never dropped for the count, and told when committed
+    pub done: Option<oneshot::Sender<Result<(), String>>>,
+}
+
+/// What a change's read before it left for after it
+pub struct Before {
+    counter: u64,
+    snap: Option<Snapshot>,
+}
+
+/// A server's configuration read from its agent at most this often for a look
+const LOOK_EVERY: Duration = Duration::from_secs(30);
+/// Reads around a change wait no longer than this
+const READ_WAIT: Duration = Duration::from_secs(5);
+/// Pushes grouped: at most one per this time
+const PUSH_EVERY: Duration = Duration::from_secs(5);
+
+pub struct Backup {
+    /// `STATE_DIR/backup`: settings, key, hosts, token, repository
+    pub dir: PathBuf,
+    pub settings: RwLock<Settings>,
+    /// Whether git can be run here (checked at start)
+    pub git_ok: AtomicBool,
+    /// Every git command of the backups, one at a time
+    pub lock: tokio::sync::Mutex<()>,
+    tx: mpsc::UnboundedSender<Event>,
+    rx: Mutex<Option<mpsc::UnboundedReceiver<Event>>>,
+    /// Per server, odd while a restore runs
+    restoring: HashMap<String, AtomicU64>,
+    pub state: RwLock<State>,
+    push: Notify,
+    looked: Mutex<HashMap<String, Instant>>,
+}
+
+impl Backup {
+    pub fn new(state_dir: &std::path::Path, servers: &[String]) -> Backup {
+        let dir = state_dir.join("backup");
+        let settings = std::fs::read_to_string(dir.join("config.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let (tx, rx) = mpsc::unbounded_channel();
+        Backup {
+            dir,
+            settings: RwLock::new(settings),
+            git_ok: AtomicBool::new(false),
+            lock: tokio::sync::Mutex::new(()),
+            tx,
+            rx: Mutex::new(Some(rx)),
+            restoring: servers.iter().map(|s| (s.clone(), AtomicU64::new(0))).collect(),
+            state: RwLock::new(State::default()),
+            push: Notify::new(),
+            looked: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The repository as the settings say now
+    pub fn repo(&self) -> Repo {
+        let s = self.settings.reading().clone();
+        let remote = git::remote(&s.url).ok();
+        let ca = self.dir.join("ca.pem");
+        let env = git::Env {
+            dir: self.dir.clone(),
+            mode: remote.as_ref().map_or(git::Mode::Ssh, |r| r.mode),
+            host: remote.map_or_default(|r| r.authority),
+            https_user: s.https_user.clone(),
+            ca: ca.is_file().then_some(ca),
+        };
+        Repo { path: self.dir.join("repo"), env, branch: s.branch, name: s.name, email: s.email }
+    }
+
+    /// Checks git, makes the repository, and starts the task that commits
+    pub fn start(self: &Arc<Self>) {
+        let me = self.clone();
+        tokio::spawn(async move {
+            if !git::available().await {
+                eprintln!("backup: git not found: no history nor backup");
+                return;
+            }
+            {
+                let _g = me.lock.lock().await;
+                if let Err(e) = me.repo().ready().await {
+                    eprintln!("backup: repository not ready: {e}");
+                    me.state.writing().push_error = e;
+                    return;
+                }
+            }
+            me.git_ok.store(true, Ordering::Relaxed);
+            let Some(rx) = me.rx.locked().take() else { return };
+            let pusher = me.clone();
+            tokio::spawn(async move { pusher.push_loop().await });
+            me.commit_loop(rx).await;
+        });
+    }
+
+    fn counter(&self, server: &str) -> u64 {
+        self.restoring.get(server).map_or(0, |c| c.load(Ordering::SeqCst))
+    }
+
+    /// Reads a server's configuration from its agent
+    pub async fn read(c: &super::Central, s: &super::Server, wait: Duration) -> Result<Snapshot, String> {
+        let v = super::proxy::get_json_max(c, s, "/api/backup", wait, crate::domain::backup::MAX_BYTES * 2).await?;
+        Snapshot::from_agent(&v)
+    }
+
+    /// Whether the changes of this server are backed up
+    pub fn covers(&self, s: &super::Server) -> bool {
+        self.git_ok.load(Ordering::Relaxed) && s.seen.reading().backup
+    }
+
+    /// Before a change: the configuration as it is (none while a restore runs)
+    pub async fn before(&self, c: &super::Central, s: &super::Server) -> Before {
+        let counter = self.counter(&s.cfg.name);
+        let snap = if counter.is_multiple_of(2) { Self::read(c, s, READ_WAIT).await.ok() } else { None };
+        Before { counter, snap }
+    }
+
+    /// After a change that went through: the configuration as it is now,
+    /// queued with what was read before
+    pub async fn after(&self, c: &super::Central, s: &super::Server, before: Before, author: &str, message: String) {
+        let name = &s.cfg.name;
+        let counter = self.counter(name);
+        if counter % 2 == 1 {
+            return;
+        }
+        let after = Self::read(c, s, READ_WAIT).await.map_err(|e| self.failed(name, &e)).ok();
+        // A restore in between: what was read before is not the state the change started from
+        let before = if before.counter == counter { before.snap } else { None };
+        if before.is_none() && after.is_none() {
+            return;
+        }
+        let _ = self.tx.send(Event { server: name.clone(), before, after, author: author.to_string(), message, counter, done: None });
+    }
+
+    /// A look at a server (its history opened): what changed by hand since
+    /// the last commit, at most every 30 s
+    pub async fn look(&self, c: &super::Central, s: &super::Server) {
+        let name = &s.cfg.name;
+        {
+            let mut looked = self.looked.locked();
+            if looked.get(name).is_some_and(|t| t.elapsed() < LOOK_EVERY) {
+                return;
+            }
+            looked.insert(name.clone(), Instant::now());
+        }
+        let b = self.before(c, s).await;
+        if let Some(snap) = b.snap {
+            let _ = self.tx.send(Event { server: name.clone(), before: Some(snap), after: None, author: String::new(), message: String::new(), counter: b.counter, done: None });
+        }
+    }
+
+    fn failed(&self, server: &str, e: &str) {
+        self.state.writing().servers.entry(server.to_string()).or_default().error = e.to_string();
+    }
+
+    async fn commit_loop(self: Arc<Self>, mut rx: mpsc::UnboundedReceiver<Event>) {
+        while let Some(ev) = rx.recv().await {
+            let _g = self.lock.lock().await;
+            let repo = self.repo();
+            let mut ev = Some(ev);
+            // All that came in meanwhile, under one hold of the lock
+            while let Some(e) = ev.take().or_else(|| rx.try_recv().ok()) {
+                let _ = self.commit(&repo, e).await;
+            }
+            if !self.settings.reading().url.is_empty() {
+                self.push.notify_one();
+            }
+        }
+    }
+
+    /// Commits one event (under the lock)
+    async fn commit(&self, repo: &Repo, mut ev: Event) -> Result<(), String> {
+        let done = ev.done.take();
+        let res = self.commit_event(repo, &ev, done.is_some()).await;
+        let name = &ev.server;
+        match &res {
+            Ok(true) => {
+                let mut st = self.state.writing();
+                let s = st.servers.entry(name.clone()).or_default();
+                s.last = crate::util::time::now_secs();
+                s.error.clear();
+            }
+            Ok(false) => {}
+            Err(e) => {
+                eprintln!("backup: {name}: {e}");
+                self.failed(name, e);
+            }
+        }
+        let res = res.map(|_| ());
+        if let Some(d) = done {
+            let _ = d.send(res.clone());
+        }
+        res
+    }
+
+    async fn commit_event(&self, repo: &Repo, ev: &Event, restore: bool) -> Result<bool, String> {
+        // A restore came in between: its own commit holds the state
+        if !restore && self.counter(&ev.server) != ev.counter {
+            return Ok(false);
+        }
+        let mut made = false;
+        if let Some(b) = &ev.before {
+            if !repo.same(&ev.server, b) {
+                let message = if repo.known(&ev.server).await { "Modification hors de la page" } else { "État initial" };
+                made |= repo.commit(&ev.server, b, &repo.name, message).await?;
+            }
+        }
+        if let Some(a) = &ev.after {
+            let message = if repo.known(&ev.server).await { ev.message.as_str() } else { "État initial" };
+            made |= repo.commit(&ev.server, a, &ev.author, message).await?;
+        }
+        Ok(made)
+    }
+
+    async fn push_loop(self: Arc<Self>) {
+        loop {
+            self.push.notified().await;
+            tokio::time::sleep(PUSH_EVERY).await;
+            self.push_now().await;
+        }
+    }
+
+    /// Pushes to the forge, if one is set and the forge has not diverged
+    pub async fn push_now(&self) {
+        if self.settings.reading().url.is_empty() || self.state.reading().diverged {
+            return;
+        }
+        let _g = self.lock.lock().await;
+        let res = self.repo().push().await;
+        let mut st = self.state.writing();
+        match res {
+            Ok(()) => {
+                st.pushed = crate::util::time::now_secs();
+                st.push_error.clear();
+            }
+            Err((refused, e)) => {
+                st.diverged = refused;
+                st.push_error = e;
+            }
+        }
+    }
+
+    /// Waits for every event queued so far to be committed
+    #[cfg(test)]
+    pub async fn sync(&self) {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.tx.send(Event { server: String::new(), before: None, after: None, author: String::new(), message: String::new(), counter: 0, done: Some(tx) });
+        let _ = rx.await;
+    }
+
+    /// Waits for the commit or push running (the central stops)
+    pub async fn settled(&self) {
+        drop(self.lock.lock().await);
+    }
+}

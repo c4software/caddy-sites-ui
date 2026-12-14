@@ -33,6 +33,12 @@ fn main() -> anyhow::Result<()> {
         println!("{}", central::auth::password::hash(pw)?);
         return Ok(());
     }
+    // `caddy-sites-ui credential get`: git's credential helper for the backups' HTTPS forge
+    if std::env::args_os().nth(1).is_some_and(|a| a == "credential") {
+        let action = std::env::args().nth(2).unwrap_or_default();
+        central::backup::credential::run(&action)?;
+        return Ok(());
+    }
     let cfg = Arc::new(config::Config::from_env());
     // The central leaves root before any thread is started
     if cfg.mode == Some(config::RunMode::Central) {

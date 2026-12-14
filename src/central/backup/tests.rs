@@ -1,0 +1,149 @@
+//! The repository with a real git and a forge in a local folder (`file://`,
+//! allowed in tests only)
+
+use super::*;
+
+fn snap(files: &[(&str, &str)]) -> Snapshot {
+    Snapshot { files: files.iter().map(|(p, t)| ((*p).to_string(), (*t).to_string())).collect() }
+}
+
+struct Case {
+    dir: PathBuf,
+    b: Arc<Backup>,
+}
+
+impl Drop for Case {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Backups of servers « a » and « b », their commit task running; a forge
+/// (a bare repository) when asked
+async fn case(tag: &str, forge: bool) -> Case {
+    let dir = std::env::temp_dir().join(format!("csu-bk-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let b = Arc::new(Backup::new(&dir.join("state"), &["a".into(), "b".into()]));
+    if forge {
+        let bare = dir.join("forge.git");
+        let out = std::process::Command::new("git").args(["init", "-q", "--bare", "-b", "main"]).arg(&bare).output().unwrap();
+        assert!(out.status.success());
+        b.settings.writing().url = format!("file://{}", bare.display());
+    }
+    {
+        let repo = b.repo();
+        let url = b.settings.reading().url.clone();
+        repo.ready().await.unwrap();
+        repo.set_remote(&url).await.unwrap();
+    }
+    b.git_ok.store(true, Ordering::Relaxed);
+    let rx = b.rx.locked().take().unwrap();
+    tokio::spawn(b.clone().commit_loop(rx));
+    Case { dir, b }
+}
+
+impl Case {
+    fn send(&self, server: &str, before: Option<Snapshot>, after: Option<Snapshot>, author: &str, message: &str) {
+        let counter = self.b.counter(server);
+        self.b.tx.send(Event { server: server.into(), before, after, author: author.into(), message: message.into(), counter, done: None }).unwrap();
+    }
+
+    /// Waits for every event sent so far to be committed
+    async fn sync(&self) {
+        let (tx, rx) = oneshot::channel();
+        self.b.tx.send(Event { server: "a".into(), before: None, after: None, author: String::new(), message: String::new(), counter: 0, done: Some(tx) }).unwrap();
+        rx.await.unwrap().unwrap();
+    }
+
+    /// `author: message` of the commits, newest first
+    async fn log(&self) -> Vec<String> {
+        let repo = self.b.repo();
+        let out = git::git(&repo.env, &repo.path, &["log", "--format=%an: %s"], git::LOCAL).await.unwrap_or_default();
+        out.lines().map(str::to_string).collect()
+    }
+}
+
+#[tokio::test]
+async fn changes_and_changes_by_hand() {
+    let c = case("log", false).await;
+    let s1 = snap(&[("Caddyfile", "1"), ("sites/x.caddy", "x")]);
+    let s2 = snap(&[("Caddyfile", "1"), ("sites/x.caddy", "x2")]);
+    let s3 = snap(&[("Caddyfile", "1"), ("sites/x.caddy", "x2"), ("sites/y.caddy", "y")]);
+    let s4 = snap(&[("Caddyfile", "2"), ("sites/x.caddy", "x2"), ("sites/y.caddy", "y")]);
+    let s5 = snap(&[("Caddyfile", "2"), ("sites/y.caddy", "y")]);
+    // First change: the state before it is the initial one
+    c.send("a", Some(s1.clone()), Some(s2.clone()), "élise", "PUT sites/x");
+    // Right after: read before = read after the previous one, nothing by hand
+    c.send("a", Some(s2.clone()), Some(s3.clone()), "mcp:claude", "POST sites");
+    // Changed by hand in between
+    c.send("a", Some(s4.clone()), Some(s5.clone()), "élise", "DELETE sites/x");
+    // A look with nothing new: no commit
+    c.send("a", Some(s5.clone()), None, "", "");
+    c.sync().await;
+    assert_eq!(c.log().await, ["élise: DELETE sites/x", "caddy-sites-ui: Modification hors de la page", "mcp:claude: POST sites", "élise: PUT sites/x", "caddy-sites-ui: État initial"]);
+    assert_eq!(Snapshot::read(&c.b.repo().path.join("a")), s5);
+    assert!(c.b.state.reading().servers["a"].last > 0);
+}
+
+#[tokio::test]
+async fn restore_in_between_drops_older_reads() {
+    let c = case("restore", false).await;
+    c.send("a", None, Some(snap(&[("Caddyfile", "1")])), "élise", "first");
+    c.sync().await;
+    // Read before a restore ended: dropped (the restore's commit holds the state)
+    let stale = c.b.counter("a");
+    c.b.restoring["a"].fetch_add(2, Ordering::SeqCst);
+    c.b.tx.send(Event { server: "a".into(), before: None, after: Some(snap(&[("Caddyfile", "old")])), author: "x".into(), message: "stale".into(), counter: stale, done: None }).unwrap();
+    c.sync().await;
+    assert_eq!(c.log().await, ["élise: État initial"]);
+}
+
+#[tokio::test]
+async fn pushed_diverged_caught_up_adopted() {
+    let c = case("push", true).await;
+    c.send("a", None, Some(snap(&[("Caddyfile", "1")])), "élise", "one");
+    c.send("b", None, Some(snap(&[("Caddyfile", "b")])), "élise", "two");
+    c.sync().await;
+    assert_eq!(c.b.repo().unpushed().await, 2);
+    c.b.push_now().await;
+    let st = c.b.state.reading().clone();
+    assert!(st.pushed > 0 && st.push_error.is_empty(), "{st:?}");
+    assert_eq!(c.b.repo().unpushed().await, 0);
+
+    // Another clone pushes: ours is refused, pushes stop until caught up
+    let url = c.b.settings.reading().url.clone();
+    let other = c.dir.join("other");
+    let g = |args: &[&str]| {
+        let out = std::process::Command::new("git").args(["-c", "protocol.file.allow=always", "-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    g(&["clone", "-q", &url, other.to_str().unwrap()]);
+    std::fs::write(other.join("README"), "hi").unwrap();
+    g(&["-C", other.to_str().unwrap(), "add", "README"]);
+    g(&["-C", other.to_str().unwrap(), "commit", "-q", "-m", "elsewhere"]);
+    g(&["-C", other.to_str().unwrap(), "push", "-q", "origin", "HEAD:main"]);
+    c.send("a", None, Some(snap(&[("Caddyfile", "2")])), "élise", "three");
+    c.sync().await;
+    c.b.push_now().await;
+    assert!(c.b.state.reading().diverged, "{:?}", c.b.state.reading().push_error);
+    {
+        let _g = c.b.lock.lock().await;
+        c.b.repo().catch_up().await.unwrap();
+    }
+    c.b.state.writing().diverged = false;
+    c.b.push_now().await;
+    assert!(!c.b.state.reading().diverged && c.b.state.reading().push_error.is_empty());
+    assert_eq!(c.log().await.len(), 4);
+
+    // A central rebuilt: its repository becomes the forge's
+    let fresh = Case { dir: c.dir.join("fresh"), b: Arc::new(Backup::new(&c.dir.join("fresh/state"), &["a".into()])) };
+    fresh.b.settings.writing().url = url.clone();
+    let repo = fresh.b.repo();
+    repo.ready().await.unwrap();
+    repo.set_remote(&url).await.unwrap();
+    assert!(repo.remote_has_branch().await.unwrap());
+    repo.adopt(&url).await.unwrap();
+    assert_eq!(fresh.log().await.len(), 4);
+    assert!(!fresh.dir.join("state/backup/repo.tmp").exists() && !fresh.dir.join("state/backup/repo.old").exists());
+}

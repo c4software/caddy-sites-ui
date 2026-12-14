@@ -6,6 +6,7 @@
 //! every few seconds whether they answer, and in which version.
 
 pub mod auth;
+pub mod backup;
 pub mod mcp;
 mod monitor;
 mod mux;
@@ -44,6 +45,8 @@ pub struct Seen {
     pub read_only: bool,
     /// When it was last checked (none: never)
     pub checked: Option<std::time::Instant>,
+    /// The agent gives its configuration for the backups
+    pub backup: bool,
 }
 
 pub struct Server {
@@ -93,6 +96,8 @@ pub struct Central {
     /// Set when the server stops: the live streams end
     pub closing: tokio::sync::watch::Sender<bool>,
     pub used: Use,
+    /// History and backups of the configurations
+    pub backup: Arc<backup::Backup>,
 }
 
 impl Central {
@@ -111,6 +116,7 @@ impl Central {
             client,
             closing: tokio::sync::watch::Sender::new(false),
             used: Use::default(),
+            backup: Arc::new(backup::Backup::new(&cfg.state_dir, &cfg.servers.iter().map(|s| s.name.clone()).collect::<Vec<_>>())),
         }
     }
 
@@ -228,6 +234,7 @@ pub async fn run(cfg: Arc<Config>) -> anyhow::Result<()> {
     let central = Arc::new(Central::new(&cfg, auth));
     futures_util::future::join_all(central.servers.iter().map(|s| central.check(s))).await;
     central.spawn_checks();
+    central.backup.start();
     let router = router::app(central.clone());
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
     let names: Vec<&str> = central.servers.iter().map(|s| s.cfg.name.as_str()).collect();
@@ -235,6 +242,8 @@ pub async fn run(cfg: Arc<Config>) -> anyhow::Result<()> {
     // With the client's address, for the limit of failed logins
     let service = router.into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, service).with_graceful_shutdown(crate::stopped(central.closing.clone())).await?;
+    // A commit or a push running ends before the process does
+    central.backup.settled().await;
     eprintln!("stopped");
     Ok(())
 }

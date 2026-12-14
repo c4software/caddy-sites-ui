@@ -513,3 +513,41 @@ async fn mcp_two_servers() {
     assert!(text.contains("\"b\"") && !text.contains("\"a\""));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A change relayed to an agent: read before and after, committed under
+/// its author; what changed by hand in between, apart
+#[tokio::test]
+async fn changes_backed_up() {
+    let (dir, r, c, stop) = central_state("backedup").await;
+    c.backup.start();
+    for _ in 0..100 {
+        if c.backup.git_ok.load(std::sync::atomic::Ordering::Relaxed) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(c.backup.covers(&c.servers[0]), "git or the agent's backup missing");
+    let create = |name: &str| {
+        let body = serde_json::json!({ "name": name, "raw": format!("{name}.example {{\n\trespond ok\n}}\n") }).to_string();
+        let mut req = HttpRequest::builder().method("POST").uri("/api/s/local/sites").header("x-requested-by", "caddy-sites-ui").header("content-type", "application/json").body(Body::from(body)).unwrap();
+        req.extensions_mut().insert(crate::http::protocol::User::named("élise"));
+        let r = r.clone();
+        async move { r.oneshot(req).await.unwrap().status() }
+    };
+    assert_eq!(create("one").await, StatusCode::OK);
+    std::fs::write(dir.join("sites/hand.caddy"), "hand.example {\n}\n").unwrap();
+    assert_eq!(create("two").await, StatusCode::OK);
+    // A preview changes nothing
+    let (s, _) = json_of(&r, "POST", "/api/s/local/render").await;
+    assert_ne!(s, StatusCode::INTERNAL_SERVER_ERROR);
+    // Never relayed: the central's own
+    let (s, _) = json_of(&r, "POST", "/api/s/local/backup/restore").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    c.backup.sync().await;
+    let repo = c.backup.repo();
+    let log = crate::central::backup::git::git(&repo.env, &repo.path, &["log", "--format=%an: %s"], crate::central::backup::git::LOCAL).await.unwrap();
+    assert_eq!(log.lines().collect::<Vec<_>>(), ["élise: POST sites", "caddy-sites-ui: Modification hors de la page", "élise: POST sites", "caddy-sites-ui: État initial"]);
+    assert!(repo.path.join("local/sites/two.caddy").is_file() && repo.path.join("local/sites/hand.caddy").is_file());
+    let _ = stop.send(());
+    let _ = std::fs::remove_dir_all(&dir);
+}

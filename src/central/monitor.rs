@@ -47,6 +47,7 @@ impl Central {
                 seen.version = v["version"].as_str().filter(|x| x.len() <= 32 && x.bytes().all(|b| b.is_ascii_alphanumeric() || b".+-_".contains(&b))).unwrap_or("?").to_string();
                 seen.incompatible = api != u64::from(crate::http::protocol::API);
                 seen.read_only = v["read_only"].as_bool().unwrap_or(false);
+                seen.backup = v["backup"].as_bool().unwrap_or(false);
                 // An agent named otherwise: addresses swapped, said once
                 if let Some(other) = v["server"].as_str().filter(|n| !n.is_empty() && *n != s.cfg.name) {
                     if seen.last_ok == 0 {
