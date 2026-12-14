@@ -80,7 +80,7 @@ pub async fn write(app: &App, entries: Vec<Port>) -> Result<(), ApiError> {
     }
     let mut saved = app.saved();
     saved.ports = entries;
-    let text = ports::render(&saved.ports, Some(&app.l4_log()));
+    let text = ports::render(&saved.ports, app.l4_log().as_deref());
     app.apply_saved(vec![Op::Write(path, text)], saved).await?;
     app.push("ports", &json!(app.read_saved(|s| s.ports.clone())));
     Ok(())
@@ -91,7 +91,7 @@ pub async fn write(app: &App, entries: Vec<Port>) -> Result<(), ApiError> {
 pub async fn setup(app: &App) -> Result<(), ApiError> {
     let cf = read_conf(&app.cfg.caddyfile)?;
     let new = ports::with_import(&cf).map_err(bad)?;
-    let text = app.read_saved(|s| ports::render(&s.ports, Some(&app.l4_log())));
+    let text = app.read_saved(|s| ports::render(&s.ports, app.l4_log().as_deref()));
     let path = app.cfg.conf_dir.join(ports::FILE);
     let now = std::fs::read_to_string(&path).unwrap_or_default();
     if !ports::ours(&now) {
@@ -119,7 +119,7 @@ pub async fn refresh(app: &App) -> Result<bool, ApiError> {
     let path = app.cfg.conf_dir.join(ports::FILE);
     let now = std::fs::read_to_string(&path).unwrap_or_default();
     let cf = std::fs::read_to_string(&app.cfg.caddyfile).unwrap_or_default();
-    let text = app.read_saved(|s| ports::render(&s.ports, Some(&app.l4_log())));
+    let text = app.read_saved(|s| ports::render(&s.ports, app.l4_log().as_deref()));
     if now.trim().is_empty() || !ports::ours(&now) || !ports::imported(&cf) || now == text {
         return Ok(false);
     }

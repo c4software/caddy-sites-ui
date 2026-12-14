@@ -79,8 +79,6 @@ pub async fn run(cfg: Arc<Config>) -> anyhow::Result<()> {
     {
         let logs = app.logs.clone();
         std::thread::spawn(move || logs.follow());
-        let logs = app.logs.clone();
-        std::thread::spawn(move || logs.follow_l4());
     }
     workers::spawn_ticker(app.clone());
     workers::spawn_health(app.clone());

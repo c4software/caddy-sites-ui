@@ -170,8 +170,13 @@ impl L4 {
             self.open.clear();
         }
         match l.msg.as_str() {
+            // A new connection: nothing left of one before from the same address and port
+            "started handling connection" => {
+                self.open.remove(&l.remote);
+                None
+            }
             "dial upstream" => {
-                self.open.entry(l.remote).or_insert((200, cut(l.upstream, 300)));
+                self.open.insert(l.remote, (200, cut(l.upstream, 300)));
                 None
             }
             "stopped handling connection; connection stats" => {
@@ -196,7 +201,7 @@ impl L4 {
             }
             _ => {
                 if l.level == "error" {
-                    self.open.insert(l.remote, (502, String::new()));
+                    self.open.entry(l.remote).or_insert((502, String::new())).0 = 502;
                 }
                 None
             }
@@ -300,6 +305,14 @@ mod tests {
         assert_eq!((refused.host.as_str(), refused.ip_text.as_str(), refused.l.status), ("udp/53", "2001:db8::1", 403));
         assert_eq!(failed.l.status, 502);
         assert!(r.open.is_empty());
+        // A connection left open (no stop line) says nothing of the next one from that address
+        let start = format!(r#"{{"level":"debug","ts":{t},"logger":"layer4","msg":"started handling connection","network":"udp","local":"[::]:53","remote":"192.0.2.5:123"}}"#);
+        let dial = format!(r#"{{"level":"debug","ts":{t},"logger":"layer4.handlers.proxy","msg":"dial upstream","remote":"192.0.2.5:123","upstream":"ntp:123"}}"#);
+        let stop = format!(r#"{{"level":"debug","ts":{t},"logger":"layer4","msg":"stopped handling connection; connection stats","network":"udp","local":"[::]:53","remote":"192.0.2.5:123","written":0,"duration":0.1}}"#);
+        for l in [&start, &dial, &start] {
+            assert!(r.read(l).is_none());
+        }
+        assert_eq!(r.read(&stop).unwrap().l.status, 403);
         // An access log line is not one
         assert!(r.read(r#"{"level":"info","ts":1,"logger":"http.log.access","msg":"handled request"}"#).is_none());
     }

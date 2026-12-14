@@ -57,9 +57,10 @@ impl Logs {
     /// The sites' addresses, as their files give them. Exact names only: any
     /// client can make up a name under a wildcard
     pub fn set_known(&self, addresses: &[String]) {
+        // A relayed port's key (tcp/2222) is no address: kept as is
         let names = addresses
             .iter()
-            .map(|a| crate::util::net::address_host(a))
+            .map(|a| if a.starts_with("tcp/") || a.starts_with("udp/") { a.clone() } else { crate::util::net::address_host(a) })
             .filter(|h| !h.is_empty() && !h.contains('*'))
             .collect();
         *self.known.locked() = Arc::new(names);
@@ -72,8 +73,13 @@ impl Logs {
         let started = std::time::Instant::now();
         // The caller checked from < to, both finite and not before 1970
         let since = SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs_f64(s.from.clamp(0.0, 1e11))).unwrap_or(SystemTime::UNIX_EPOCH);
-        let mut files = self.rotated(since);
-        files.push(self.cfg.log_dir.join(&self.cfg.log_file));
+        let is_port = |h: &String| h.starts_with("tcp/") || h.starts_with("udp/");
+        // The access log has no connection of a port: skipped when only ports are asked
+        let mut files = Vec::new();
+        if s.hosts.is_empty() || !s.hosts.iter().all(is_port) {
+            files = self.rotated(since);
+            files.push(self.cfg.log_dir.join(&self.cfg.log_file));
+        }
         let mut found = crate::infra::logs::search::Found::new(s.limit);
         let mut places: HashMap<String, Place> = HashMap::new();
         let mut cut = false;
@@ -99,13 +105,12 @@ impl Logs {
             }
         }
         // The relayed ports' connections, unless the hosts asked are all sites'
-        let ports = s.hosts.is_empty() || s.hosts.iter().any(|h| h.starts_with("tcp/") || h.starts_with("udp/"));
-        if ports && !cut {
+        if (s.hosts.is_empty() || s.hosts.iter().any(is_port)) && !cut {
             let mut files = self.rotated_of(crate::domain::ports::LOG_FILE, since);
             files.push(self.cfg.log_dir.join(crate::domain::ports::LOG_FILE));
+            // Oldest file first: a connection open across a rotation is followed
+            let mut l4 = parser::L4::default();
             for path in files {
-                // Each file read on its own: a connection open across a rotation counts as refused
-                let mut l4 = parser::L4::default();
                 Self::read_file(&path, |line| {
                     n = n.wrapping_add(1);
                     if n.is_multiple_of(4096) && (stop.load(Ordering::Relaxed) || started.elapsed() > budget) {

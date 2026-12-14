@@ -2,7 +2,6 @@
 //! the requests kept in memory.
 
 use super::{status_class, Event};
-use std::collections::VecDeque;
 
 /// Most requests returned at once
 pub const MAX_LIMIT: usize = 2000;
@@ -65,32 +64,37 @@ fn contains_ci(hay: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty() && hay.windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle))
 }
 
-/// The newest matches, in a ring of `limit`
+/// The `limit` newest matches, whatever the order they are read in (two
+/// logs, rotated files that overlap): at most twice as many held
 pub struct Found {
-    ring: VecDeque<Event>,
+    kept: Vec<Event>,
     limit: usize,
     total: u64,
 }
 
 impl Found {
     pub fn new(limit: usize) -> Found {
-        Found { ring: VecDeque::with_capacity(limit.min(MAX_LIMIT)), limit: limit.clamp(1, MAX_LIMIT), total: 0 }
+        let limit = limit.clamp(1, MAX_LIMIT);
+        Found { kept: Vec::with_capacity(2 * limit), limit, total: 0 }
     }
 
     pub fn push(&mut self, ev: Event) {
         self.total += 1;
-        if self.ring.len() == self.limit {
-            self.ring.pop_front();
+        self.kept.push(ev);
+        if self.kept.len() >= 2 * self.limit {
+            self.trim();
         }
-        self.ring.push_back(ev);
     }
 
-    /// Newest first (files are read oldest first, and lines in order)
-    pub fn finish(self) -> (Vec<Event>, u64) {
-        let mut v: Vec<Event> = self.ring.into();
-        // Lines of rotated files may overlap: order by time
-        v.sort_by(|a, b| b.ts.total_cmp(&a.ts));
-        (v, self.total)
+    fn trim(&mut self) {
+        self.kept.sort_by(|a, b| b.ts.total_cmp(&a.ts));
+        self.kept.truncate(self.limit);
+    }
+
+    /// Newest first
+    pub fn finish(mut self) -> (Vec<Event>, u64) {
+        self.trim();
+        (self.kept, self.total)
     }
 }
 

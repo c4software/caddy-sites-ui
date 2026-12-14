@@ -131,33 +131,25 @@ impl Logs {
         }
     }
 
-    /// Reads the access log's history then follows it; never returns
+    /// Reads the history of the access log and of the relayed ports' log
+    /// (layer4.log), then follows both, in one thread woken by one watcher;
+    /// never returns
     pub fn follow(&self) {
-        self.follow_file(&self.cfg.log_file.clone(), true, &mut |line, live| self.handle(line, live));
-    }
-
-    /// Same for the connections relayed by caddy-l4 (layer4.log)
-    pub fn follow_l4(&self) {
+        let started = std::time::Instant::now();
         let mut l4 = super::parser::L4::default();
-        self.follow_file(crate::domain::ports::LOG_FILE, false, &mut |line, live| {
+        let mut access = |line: &str, live: bool| self.handle(line, live);
+        let mut ports = |line: &str, live: bool| {
             if let Some(p) = l4.read(line) {
                 self.handle_parsed(p, live);
             }
-        });
-    }
-
-    /// Reads a log's history then follows it; `main`: the access log, whose
-    /// first read ends the loading. Never returns
-    fn follow_file(&self, name: &str, main: bool, handle: &mut dyn FnMut(&str, bool)) {
-        let path = self.cfg.log_dir.join(name);
-        let started = std::time::Instant::now();
-        self.backlog(name, handle);
-        let mut file: Option<File> = None;
-        let mut ino = 0;
-        let mut pos = 0u64;
-        let mut partial: Vec<u8> = Vec::new();
+        };
+        self.backlog(&self.cfg.log_file, &mut access);
+        self.backlog(crate::domain::ports::LOG_FILE, &mut ports);
+        let mut tails = [
+            Tail::new(self.cfg.log_dir.join(&self.cfg.log_file), &mut access),
+            Tail::new(self.cfg.log_dir.join(crate::domain::ports::LOG_FILE), &mut ports),
+        ];
         let mut chunk = vec![0u8; 256 << 10];
-        let mut first = true;
         // Woken when the log directory changes; read again every few seconds anyway
         // (rotation by another container, a file system without notifications)
         // One pending wake-up is enough: the read that follows takes all that was written
@@ -176,55 +168,34 @@ impl Logs {
                 Duration::from_secs(1)
             }
         };
+        // The files as they are now, then the requests kept put back in order
+        // of time (two files, read one after the other)
+        for t in &mut tails {
+            while t.step(&mut chunk, false) {}
+        }
+        {
+            let mut agg = self.agg.locked();
+            agg.recent.make_contiguous().sort_by(|a, b| a.ts.total_cmp(&b.ts));
+        }
+        self.loading.store(false, Ordering::Relaxed);
+        let n = self.agg.locked().ips.len();
+        eprintln!("logs: history read in {:.1}s, {n} addresses", started.elapsed().as_secs_f64());
         let mut last_prune = std::time::Instant::now();
         let mut geo_ready = self.geo.ready();
         loop {
-            if main && !geo_ready && self.geo.ready() {
+            if !geo_ready && self.geo.ready() {
                 geo_ready = true;
                 self.locate_missing();
             }
-            if file.is_none() {
-                if let Ok(f) = File::open(&path) {
-                    ino = f.metadata().map_or(0, |m| m.ino());
-                    pos = 0;
-                    partial.clear();
-                    file = Some(f);
-                }
+            // A file rotated whose new one is there: read again at once
+            let mut again = false;
+            for t in &mut tails {
+                again |= t.step(&mut chunk, true);
             }
-            if let Some(f) = file.as_mut() {
-                Self::drain(f, &mut pos, &mut partial, &mut chunk, !first, handle);
-                if first {
-                    first = false;
-                    if main {
-                        self.loading.store(false, Ordering::Relaxed);
-                        let n = self.agg.locked().ips.len();
-                        eprintln!("logs: history read in {:.1}s, {n} addresses", started.elapsed().as_secs_f64());
-                    }
-                }
-                // Rotation: the path now names another file (the end of the old
-                // one was read above), or the file was truncated
-                let rotated = match std::fs::metadata(&path) {
-                    Ok(m) => m.ino() != ino || m.len() < pos,
-                    Err(_) => true,
-                };
-                if rotated {
-                    // Lines written to the old file just before the rotation
-                    if let Some(f) = file.as_mut() {
-                        Self::drain(f, &mut pos, &mut partial, &mut chunk, true, handle);
-                    }
-                    file = None;
-                    // The new file is opened at once if it is there
-                    if path.exists() {
-                        continue;
-                    }
-                }
-            } else if first {
-                first = false;
-                if main {
-                    self.loading.store(false, Ordering::Relaxed);
-                }
+            if again {
+                continue;
             }
-            if main && last_prune.elapsed() > Duration::from_secs(600) {
+            if last_prune.elapsed() > Duration::from_secs(600) {
                 self.prune();
                 last_prune = std::time::Instant::now();
             }
@@ -239,5 +210,51 @@ impl Logs {
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => std::thread::sleep(Duration::from_secs(1)),
             }
         }
+    }
+}
+
+/// One log file followed: where it was read up to, across rotations
+struct Tail<'a> {
+    path: std::path::PathBuf,
+    file: Option<File>,
+    ino: u64,
+    pos: u64,
+    partial: Vec<u8>,
+    handle: &'a mut dyn FnMut(&str, bool),
+}
+
+impl<'a> Tail<'a> {
+    fn new(path: std::path::PathBuf, handle: &'a mut dyn FnMut(&str, bool)) -> Tail<'a> {
+        Tail { path, file: None, ino: 0, pos: 0, partial: Vec::new(), handle }
+    }
+
+    /// Reads what was written since; true when the file rotated and the new
+    /// one is there, to be read at once
+    fn step(&mut self, chunk: &mut [u8], live: bool) -> bool {
+        if self.file.is_none() {
+            if let Ok(f) = File::open(&self.path) {
+                self.ino = f.metadata().map_or(0, |m| m.ino());
+                self.pos = 0;
+                self.partial.clear();
+                self.file = Some(f);
+            }
+        }
+        let Some(f) = self.file.as_mut() else { return false };
+        Logs::drain(f, &mut self.pos, &mut self.partial, chunk, live, self.handle);
+        // Rotation: the path now names another file (the end of the old
+        // one was read above), or the file was truncated
+        let rotated = match std::fs::metadata(&self.path) {
+            Ok(m) => m.ino() != self.ino || m.len() < self.pos,
+            Err(_) => true,
+        };
+        if !rotated {
+            return false;
+        }
+        // Lines written to the old file just before the rotation
+        if let Some(f) = self.file.as_mut() {
+            Logs::drain(f, &mut self.pos, &mut self.partial, chunk, true, self.handle);
+        }
+        self.file = None;
+        self.path.exists()
     }
 }

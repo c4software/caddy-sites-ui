@@ -101,7 +101,7 @@ pub fn init_conf(cfg: &Config) -> anyhow::Result<()> {
 }
 
 /// A value Caddy reads as one token: no spaces, quotes, braces nor comment
-fn plain_token(v: &str) -> bool {
+pub(crate) fn plain_token(v: &str) -> bool {
     !v.chars().any(|c| c.is_whitespace() || c.is_control() || "\"'`{}#".contains(c))
 }
 

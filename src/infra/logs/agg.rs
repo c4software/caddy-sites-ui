@@ -97,6 +97,7 @@ impl Logs {
             (stat.cc, stat.country, stat.city, stat.lat, stat.lon) = (p.cc, p.country, p.city, p.lat, p.lon);
         }
         stat.count += 1;
+        stat.first = stat.first.min(l.ts);
         stat.last = stat.last.max(l.ts);
         if stat.hosts.len() < MAX_HOSTS_PER_IP || stat.hosts.contains_key(&host) {
             *stat.hosts.entry(host.clone()).or_default() += 1;

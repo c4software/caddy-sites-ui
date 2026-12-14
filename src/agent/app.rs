@@ -48,6 +48,8 @@ type ConfFile = (PathBuf, u64, u64, i64, i64);
 struct Conf {
     key: Vec<ConfFile>,
     roles: Snippets,
+    /// Keys of the relayed ports (tcp/2222), known to the logs
+    ports: Vec<String>,
     bodies: Arc<Bodies>,
     sites: Vec<sites::SiteInfo>,
 }
@@ -120,15 +122,15 @@ impl App {
     fn conf(&self) -> std::io::Result<Arc<Conf>> {
         let key = self.fingerprint();
         let roles = self.snippets();
-        if let Some(c) = self.conf.locked().as_ref().filter(|c| c.key == key && c.roles == roles) {
+        let ports: Vec<String> = self.read_saved(|s| s.ports.iter().map(|p| crate::infra::logs::l4_host(if p.udp { "udp" } else { "tcp" }, p.port)).collect());
+        if let Some(c) = self.conf.locked().as_ref().filter(|c| c.key == key && c.roles == roles && c.ports == ports) {
             return Ok(c.clone());
         }
         let bodies = Arc::new(snippets::bodies(&self.cfg.conf_dir, &self.cfg.caddyfile));
         let sites = sites::list(&self.cfg.sites_dir, &roles, &bodies)?;
         // The ports relayed too (their connections, per port)
-        let ports: Vec<String> = self.read_saved(|s| s.ports.iter().map(|p| crate::infra::logs::l4_host(if p.udp { "udp" } else { "tcp" }, p.port)).collect());
-        self.logs.set_known(&sites.iter().flat_map(|s| s.hosts.iter().cloned()).chain(ports).collect::<Vec<_>>());
-        let c = Arc::new(Conf { key, roles, bodies, sites });
+        self.logs.set_known(&sites.iter().flat_map(|s| s.hosts.iter().cloned()).chain(ports.iter().cloned()).collect::<Vec<_>>());
+        let c = Arc::new(Conf { key, roles, ports, bodies, sites });
         *self.conf.locked() = Some(c.clone());
         Ok(c)
     }
@@ -160,9 +162,11 @@ impl App {
         out
     }
 
-    /// Where Caddy writes the relayed connections, as Caddy sees it: next to its access log
-    pub fn l4_log(&self) -> String {
-        std::path::Path::new(&self.cfg.caddy_log_path).with_file_name(crate::domain::ports::LOG_FILE).to_string_lossy().into_owned()
+    /// Where Caddy writes the relayed connections, as Caddy sees it: next to
+    /// its access log. None (no log) for a path Caddy would read as several tokens
+    pub fn l4_log(&self) -> Option<String> {
+        let p = std::path::Path::new(&self.cfg.caddy_log_path).with_file_name(crate::domain::ports::LOG_FILE).to_string_lossy().into_owned();
+        crate::infra::bootstrap::plain_token(&p).then_some(p)
     }
 
     /// (name, target) of the enabled TCP ports relayed: UDP has no connection to check
