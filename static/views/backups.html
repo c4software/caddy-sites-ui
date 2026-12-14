@@ -68,16 +68,26 @@
         </ol>
       </div>
       <aside class="min-w-0">
-        <h2 class="text-sm font-semibold text-neutral-200">Fichiers</h2>
-        <p class="text-xs text-neutral-500 mt-1">Ceux qui ont un historique, sites supprimés compris.</p>
-        <div class="mt-3 divide-y divide-neutral-800 border-y border-neutral-800">
-          <template x-for="f in bk.files" :key="f.file">
-            <button @click="openHistory(f.file, f.file, bk.server)" class="w-full flex items-center gap-2 px-1 py-1.5 text-left text-sm hover:bg-neutral-900/60">
-              <code class="flex-1 min-w-0 truncate" :class="f.deleted ? 'text-neutral-500 line-through' : 'text-neutral-200'" x-text="f.file"></code>
-              <span class="text-xs text-neutral-500 tabular-nums" x-text="f.versions"></span>
-            </button>
-          </template>
+        <div class="flex items-baseline gap-2">
+          <h2 class="text-sm font-semibold text-neutral-200">Historique d'un fichier</h2>
+          <span class="ml-auto text-xs text-neutral-500" x-show="bk.files.length" x-text="bk.files.length + (bk.files.length > 1 ? ' fichiers' : ' fichier')"></span>
         </div>
+        <input x-show="bk.files.length > 8" x-model="bk.fileQ" type="search" class="mt-2 w-full inp py-1 text-sm" placeholder="Filtrer…" aria-label="Filtrer les fichiers">
+        <div class="mt-2 rounded-md border border-neutral-800 max-h-[60vh] overflow-y-auto">
+          <template x-for="g in bkFileGroups()" :key="g.title">
+            <div>
+              <div class="sticky top-0 bg-neutral-950 px-2.5 py-1 text-[11px] font-medium tracking-wider text-neutral-500 uppercase border-b border-neutral-800" x-text="g.title"></div>
+              <template x-for="f in g.files" :key="f.file">
+                <button @click="openHistory(f.file, f.file, bk.server)" :title="f.file + ' · ' + f.versions + (f.versions > 1 ? ' versions' : ' version') + ' · ' + dateTime(f.last)" class="w-full flex items-center gap-2 px-2.5 py-1 text-left text-[13px] hover:bg-neutral-900">
+                  <span class="flex-1 min-w-0 truncate" :class="f.deleted ? 'text-neutral-500 line-through' : 'text-neutral-300'" x-text="f.label"></span>
+                  <span x-show="f.versions > 1" class="shrink-0 text-[10px] tabular-nums px-1.5 rounded-full bg-neutral-800 text-neutral-400" x-text="f.versions"></span>
+                </button>
+              </template>
+            </div>
+          </template>
+          <p x-show="bk.files.length && !bkFileGroups().length" class="px-2.5 py-2 text-xs text-neutral-500">Aucun fichier ne correspond.</p>
+        </div>
+        <p class="mt-1.5 text-[11px] text-neutral-600">Sites supprimés compris (barrés).</p>
       </aside>
     </div>
   </div>

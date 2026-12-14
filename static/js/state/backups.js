@@ -8,7 +8,7 @@ const q = (o) => Object.entries(o).filter((e) => e[1] !== undefined && e[1] !== 
 
 export const backups = () => ({
   /** Page: server shown, state of the backups, its versions and files */
-  bk: { server: '', status: null, log: [], files: [], sel: null, diff: '', diffLoading: false, loading: false, busy: '', seq: 0, diffSeq: 0 },
+  bk: { server: '', status: null, log: [], files: [], fileQ: '', sel: null, diff: '', diffLoading: false, loading: false, busy: '', seq: 0, diffSeq: 0 },
   /** Dialog: a whole server put back as a version holds it */
   bkRestore: null,
   /** Settings tab: the forge as read, the form, the last test */
@@ -45,6 +45,7 @@ export const backups = () => ({
 
   bkPick(ev) {
     this.bk.server = ev.target.value;
+    this.bk.fileQ = '';
     this.bkLoad();
   },
   /** The selector shows the server of the page once known */
@@ -52,6 +53,21 @@ export const backups = () => ({
     void this.servers;
     void this.bk.server;
     this.$nextTick(() => { el.value = this.bk.server; });
+  },
+
+  /** Files with a history: the server's own, then its sites by name (filtered) */
+  bkFileGroups() {
+    const q = this.bk.fileQ.trim().toLowerCase();
+    const conf = [];
+    const sites = [];
+    for (const f of this.bk.files) {
+      const m = /^[^/]+\/(.+)\.caddy$/.exec(f.file);
+      const row = { ...f, label: m ? m[1] : f.file };
+      if (q && !f.file.toLowerCase().includes(q)) continue;
+      (m ? sites : conf).push(row);
+    }
+    sites.sort((a, b) => a.label.localeCompare(b.label));
+    return [['Configuration', conf], [`Sites (${sites.length})`, sites]].filter((g) => g[1].length).map((g) => ({ title: g[0], files: g[1] }));
   },
 
   bkServerState() {
