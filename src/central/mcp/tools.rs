@@ -255,9 +255,16 @@ async fn history(app: &Arc<App>, srv: &str, file: Option<&str>) -> Result<Value,
     app.backup.freshen(app, &s).await;
     let _g = app.backup.lock.lock().await;
     let repo = app.backup.repo();
+    let outdated = {
+        let seen = crate::util::sync::ReadWrite::reading(&s.seen);
+        seen.online && !seen.backup
+    };
     match file {
         None => {
             let files = repo.files(srv).await.map_err(Fail::Tool)?;
+            if files.is_empty() && outdated {
+                return Err(Fail::Tool("agent trop ancien pour l'historique : mettez-le à jour".into()));
+            }
             Ok(json!(files.iter().map(|f| json!({ "file": f.file, "versions": f.versions, "last": f.last, "deleted": f.deleted })).collect::<Vec<_>>()))
         }
         Some(f) => {

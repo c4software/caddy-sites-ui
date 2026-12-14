@@ -168,29 +168,39 @@ impl Repo {
     pub async fn snapshot_at(&self, server: &str, sha: &str) -> Result<Snapshot, String> {
         self.commit_exists(sha).await?;
         let prefix = format!("{server}/");
-        let list = git::git(&self.env, &self.path, &["ls-tree", "-r", "--name-only", sha, "--", &prefix], git::LOCAL).await?;
-        let names: Vec<&str> = list.lines().filter(|l| l.starts_with(&prefix)).collect();
+        // « <mode> <type> <oid>\t<path>\0 »: names as they are, any character
+        let list = git::git(&self.env, &self.path, &["ls-tree", "-r", "-z", sha, "--", &prefix], git::LOCAL).await?;
+        let blobs: Vec<(&str, &str)> = list
+            .split('\0')
+            .filter_map(|e| {
+                let (meta, path) = e.split_once('\t')?;
+                let mut m = meta.split(' ');
+                let (mode, kind, oid) = (m.next()?, m.next()?, m.next()?);
+                // Regular files only: no link nor submodule a forge could hold
+                (kind == "blob" && matches!(mode, "100644" | "100755") && git::sha_ok(oid)).then_some(())?;
+                Some((path.strip_prefix(&prefix)?, oid))
+            })
+            .collect();
         let mut files = BTreeMap::new();
-        if names.is_empty() {
+        if blobs.is_empty() {
             return Ok(Snapshot { files });
         }
-        let input = names.iter().fold(String::new(), |mut all, n| {
-            all += sha;
-            all.push(':');
-            all += n;
-            all.push('\n');
-            all
-        });
+        let input: String = blobs.iter().flat_map(|(_, oid)| [*oid, "\n"]).collect();
         let out = git::git_raw(&self.env, &self.path, &["cat-file", "--batch"], Some(input.into_bytes()), git::LOCAL).await?;
         // « <oid> blob <size>\n<content>\n » for each, in order
+        let cut = || "lecture de la version interrompue".to_string();
         let mut rest = out.as_slice();
-        for n in names {
-            let nl = rest.iter().position(|&b| b == b'\n').ok_or("lecture de la version interrompue")?;
+        for (rel, _) in blobs {
+            let nl = rest.iter().position(|&b| b == b'\n').ok_or_else(cut)?;
             let head = String::from_utf8_lossy(&rest[..nl]).into_owned();
             let size: usize = head.rsplit(' ').next().and_then(|s| s.parse().ok()).ok_or_else(|| format!("objet illisible : {head}"))?;
-            let body = rest.get(nl + 1..nl + 1 + size).ok_or("lecture de la version interrompue")?;
-            files.insert(n[prefix.len()..].to_string(), String::from_utf8_lossy(body).into_owned());
-            rest = rest.get(nl + 2 + size..).unwrap_or_default();
+            let end = nl.checked_add(1).and_then(|s| s.checked_add(size)).ok_or_else(cut)?;
+            let body = rest.get(nl + 1..end).ok_or_else(cut)?;
+            if rest.get(end) != Some(&b'\n') {
+                return Err(cut());
+            }
+            files.insert(rel.to_string(), String::from_utf8_lossy(body).into_owned());
+            rest = &rest[end + 1..];
         }
         Ok(Snapshot { files })
     }

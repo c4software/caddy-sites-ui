@@ -71,6 +71,8 @@ fn base(program: &str, env: &Env) -> Command {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_TERMINAL_PROMPT", "0")
+        // Paths are names, never patterns (`*`, `?`, `:(…)`)
+        .env("GIT_LITERAL_PATHSPECS", "1")
         .env("GIT_ALLOW_PROTOCOL", if cfg!(test) { "ssh:https:file" } else { "ssh:https" })
         .env("GIT_SSH_COMMAND", SSH)
         .env("CSU_SSH_KEY", env.key())

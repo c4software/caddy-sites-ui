@@ -36,6 +36,11 @@ fn failed(e: impl std::fmt::Display) -> ApiError {
     ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Historique illisible", e.to_string())
 }
 
+/// A version or a file git cannot give: said in French, git's words as detail
+fn absent(e: String) -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "Version ou fichier absent pour ce serveur", e)
+}
+
 fn server<'a>(c: &'a Central, name: &str) -> Result<&'a Arc<Server>, ApiError> {
     c.server(name).filter(|_| crate::config::ok_server_name(name)).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, format!("Serveur inconnu : {}", crate::util::text::loggable(name)), ""))
 }
@@ -191,14 +196,14 @@ pub async fn file(State(c): Shared, Query(q): Query<Ask>) -> ApiResult {
     let p = path(q.path.as_deref().unwrap_or_default())?;
     let sha = sha(&q.sha)?;
     let _g = c.backup.lock.lock().await;
-    match c.backup.repo().file_at(&q.server, sha, p).await.map_err(|e| ApiError::new(StatusCode::NOT_FOUND, e, ""))? {
+    match c.backup.repo().file_at(&q.server, sha, p).await.map_err(absent)? {
         Some((at, text)) => Ok(Json(json!({ "path": at, "text": text, "off": at != site_base(&at) }))),
         None => Err(ApiError::new(StatusCode::NOT_FOUND, "Fichier absent de cette version", "")),
     }
 }
 
-/// What a version changed; with `against=current`, from that version to the
-/// server's present state
+/// What a version changed; with `against=current`, what restoring it would
+/// change: from the server's present state to that version
 pub async fn diff(State(c): Shared, Query(q): Query<Ask>) -> ApiResult {
     ready(&c)?;
     let s = server(&c, &q.server)?;
@@ -206,7 +211,7 @@ pub async fn diff(State(c): Shared, Query(q): Query<Ask>) -> ApiResult {
     let sha = sha(&q.sha)?;
     if q.against.as_deref() != Some("current") {
         let _g = c.backup.lock.lock().await;
-        let patch = c.backup.repo().diff_commit(&q.server, sha, p).await.map_err(|e| ApiError::new(StatusCode::NOT_FOUND, e, ""))?;
+        let patch = c.backup.repo().diff_commit(&q.server, sha, p).await.map_err(absent)?;
         return Ok(Json(json!({ "diff": patch })));
     }
     c.relied_on(Some(&q.server)).await;
@@ -224,7 +229,7 @@ pub async fn archive(State(c): Shared, Query(q): Query<Ask>) -> Result<Response,
     let sha = sha(&q.sha)?;
     let bytes = {
         let _g = c.backup.lock.lock().await;
-        c.backup.repo().archive(&q.server, sha).await.map_err(|e| ApiError::new(StatusCode::NOT_FOUND, e, ""))?
+        c.backup.repo().archive(&q.server, sha).await.map_err(absent)?
     };
     let name = format!("attachment; filename=\"caddy-{}-{}.tar.gz\"", q.server, &sha[..7]);
     Ok(([(header::CONTENT_TYPE, "application/gzip".to_string()), (header::CONTENT_DISPOSITION, name)], bytes).into_response())
@@ -245,8 +250,8 @@ async fn target(c: &Central, server: &str, sha: &str, p: Option<&str>) -> Result
     let _g = c.backup.lock.lock().await;
     let repo = c.backup.repo();
     match p {
-        None => repo.snapshot_at(server, sha).await.map_err(|e| ApiError::new(StatusCode::NOT_FOUND, e, "")),
-        Some(p) => match repo.file_at(server, sha, p).await.map_err(|e| ApiError::new(StatusCode::NOT_FOUND, e, ""))? {
+        None => repo.snapshot_at(server, sha).await.map_err(absent),
+        Some(p) => match repo.file_at(server, sha, p).await.map_err(absent)? {
             Some((at, text)) => Ok(Snapshot { files: BTreeMap::from([(at, text)]) }),
             None => Err(ApiError::new(StatusCode::NOT_FOUND, "Fichier absent de cette version", "")),
         },
@@ -345,7 +350,7 @@ pub async fn restore(State(c): Shared, user: Option<Extension<User>>, Json(ask):
     }
     let who = author(&c, user.as_ref());
     let body = json!({ "files": plan.write, "delete": plan.delete });
-    let done = crate::central::proxy::post_json_max(&c, srv, "/api/backup/restore", &body, &who, RESTORE_WAIT, 1 << 20).await.map_err(|(st, e)| ApiError::new(st, format!("{} : {e}", ask.server), ""))?;
+    let done = crate::central::proxy::post_json_max(&c, srv, "/api/backup/restore", &body, &who, RESTORE_WAIT, 1 << 20).await.map_err(|(st, e, detail)| ApiError::new(st, format!("{} : {e}", ask.server), detail))?;
     // What is there now, committed while the server is still held
     let after = super::Backup::read(&c, srv, READ_WAIT).await;
     let message = match &one {
@@ -354,7 +359,11 @@ pub async fn restore(State(c): Shared, user: Option<Extension<User>>, Json(ask):
     };
     let committed = match after {
         Ok(a) => c.backup.commit_restore(&ask.server, Some(current), Some(a), &who, message).await,
-        Err(e) => Err(format!("état après restauration illisible ({e}) : il sera sauvegardé plus tard")),
+        Err(e) => {
+            // What was changed by hand before it is kept apart all the same
+            let _ = c.backup.commit_restore(&ask.server, Some(current), None, &who, message).await;
+            Err(format!("état après restauration illisible ({e}) : il sera sauvegardé plus tard"))
+        }
     };
     Ok(Json(json!({ "ok": true, "written": done["written"], "deleted": done["deleted"], "commit_error": committed.err() })))
 }

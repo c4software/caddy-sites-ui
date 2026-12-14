@@ -614,11 +614,34 @@ async fn history_and_restore() {
     assert_eq!(v["entries"][0]["message"], format!("Restauration de {} (sites/one.caddy)", &first[..7]));
     assert_eq!(v["entries"][0]["author"], "élise");
 
-    // Disabled, then the whole server as it first was: the site goes
+    // Disabled: its enabled version back takes the disabled file away
     assert_eq!(call("POST", "/api/s/local/sites/one/toggle", json!({ "enabled": false })).await.0, StatusCode::OK);
     c.backup.sync().await;
     let (_, l) = call("GET", "/api/backup/log?server=local&path=sites/one.caddy", json!(null)).await;
     assert_eq!((&l["entries"][0]["off"], &l["entries"][1]["off"]), (&json!(true), &json!(false)), "{l}");
+    let (s, v) = call("POST", "/api/backup/restore", json!({ "server": "local", "sha": first, "path": "sites/one.caddy.off" })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(dir.join("sites/one.caddy").exists() && !dir.join("sites/one.caddy.off").exists());
+    assert_eq!(call("POST", "/api/s/local/sites/one/toggle", json!({ "enabled": false })).await.0, StatusCode::OK);
+
+    // Read only: shown, never applied; an agent too old: refused with its code
+    let ask = json!({ "server": "local", "sha": initial });
+    c.servers[0].seen.writing().read_only = true;
+    let (_, p) = call("POST", "/api/backup/restore/preview", ask.clone()).await;
+    assert_eq!(p["read_only"], true, "{p}");
+    assert_eq!(call("POST", "/api/backup/restore", ask.clone()).await.0, StatusCode::FORBIDDEN);
+    c.servers[0].seen.writing().read_only = false;
+    c.servers[0].seen.writing().backup = false;
+    let (s, v) = call("POST", "/api/backup/restore/preview", ask.clone()).await;
+    assert_eq!((s, &v["code"]), (StatusCode::CONFLICT, &json!("agent_outdated")), "{v}");
+    c.servers[0].seen.writing().backup = true;
+    // A restore running: another one waits its turn
+    let held = c.backup.restoring("local").unwrap();
+    let (s, v) = call("POST", "/api/backup/restore", ask).await;
+    assert_eq!((s, &v["code"]), (StatusCode::CONFLICT, &json!("restoring")), "{v}");
+    drop(held);
+
+    // The whole server as it first was: the site goes
     let (s, v) = call("POST", "/api/backup/restore", json!({ "server": "local", "sha": initial, "delete_added": false })).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert!(dir.join("sites/one.caddy.off").exists(), "kept without delete_added");

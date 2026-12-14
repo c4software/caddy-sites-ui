@@ -230,3 +230,33 @@ async fn never_through_links() {
     snap(&[("Caddyfile", "1"), ("sites", "now a file")]).write(&a).unwrap();
     assert!(a.join("sites").is_file());
 }
+
+/// Names with spaces, empty files, patterns taken as names
+#[tokio::test]
+async fn versions_read_back() {
+    let c = case("names", false).await;
+    let s = snap(&[("my file.caddy", "x y"), ("empty.caddy", ""), ("sites/a b.caddy", "ab"), ("sites/c.caddy", "c")]);
+    c.send("a", None, Some(s.clone()), "élise", "one");
+    c.sync().await;
+    let repo = c.b.repo();
+    let head = repo.head().await.unwrap();
+    assert_eq!(repo.snapshot_at("a", &head).await.unwrap(), s);
+    assert_eq!(repo.file_at("a", &head, "sites/a b.caddy").await.unwrap().unwrap().1, "ab");
+    assert!(repo.log("a", Some("*")).await.unwrap().is_empty());
+    assert_eq!(repo.log("a", Some("sites/c.caddy")).await.unwrap().len(), 1);
+    assert!(repo.diff_commit("a", &head, Some("sites/*.caddy")).await.unwrap().is_empty());
+    assert!(repo.snapshot_at("b", &head).await.unwrap().files.is_empty());
+    assert!(repo.snapshot_at("a", &"0".repeat(40)).await.is_err());
+}
+
+/// One restore of a server at a time, its count even again once done
+#[tokio::test]
+async fn one_restore_at_a_time() {
+    let c = case("restoring", false).await;
+    let held = c.b.restoring("a").unwrap();
+    assert!(c.b.restoring("a").is_none() && c.b.restoring("b").is_some() && c.b.restoring("zz").is_none());
+    assert_eq!(c.b.counter("a") % 2, 1);
+    drop(held);
+    assert_eq!(c.b.counter("a"), 2);
+    assert!(c.b.restoring("a").is_some());
+}
