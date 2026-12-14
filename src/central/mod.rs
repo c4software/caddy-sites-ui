@@ -143,13 +143,14 @@ impl Central {
 
     /// A request: the checks go on (or start again)
     pub fn touch(&self) {
-        self.used.last.store(crate::util::time::now_secs(), std::sync::atomic::Ordering::Relaxed);
+        // SeqCst: seen by a loop woken by the notification below
+        self.used.last.store(crate::util::time::now_secs(), std::sync::atomic::Ordering::SeqCst);
         self.used.wake.notify_one();
         self.used.look.notify_one();
     }
 
     pub(super) fn in_use(&self) -> bool {
-        self.used.open.load(std::sync::atomic::Ordering::Relaxed) > 0 || crate::util::time::now_secs().saturating_sub(self.used.last.load(std::sync::atomic::Ordering::Relaxed)) < IN_USE
+        self.used.open.load(std::sync::atomic::Ordering::Relaxed) > 0 || crate::util::time::now_secs().saturating_sub(self.used.last.load(std::sync::atomic::Ordering::SeqCst)) < IN_USE
     }
 
     pub fn server(&self, name: &str) -> Option<&Arc<Server>> {
