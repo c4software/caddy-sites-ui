@@ -811,7 +811,11 @@ async fn forge_settings() {
     assert_eq!(call(&r, "POST", "/api/backup/trust", json!({ "url": "git@forge.example:a.git", "fingerprints": [fp] })).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(call(&r, "POST", "/api/backup/trust", json!({ "url": https, "fingerprints": [] })).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(call(&r, "POST", "/api/backup/trust", json!({ "url": https, "fingerprints": [fp] })).await.0, StatusCode::OK);
-    assert_eq!(std::fs::metadata(c.backup.dir.join("ca.pem")).unwrap().permissions().mode() & 0o777, 0o600);
+    // Apart until saved: the forge in use keeps its authority
+    assert_eq!(std::fs::metadata(c.backup.dir.join("ca.pinned.pem")).unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(!c.backup.dir.join("ca.pem").exists());
+    let (_, v) = call(&r, "GET", "/api/backup/config", json!(null)).await;
+    assert_eq!((v["ca"].as_array().map(Vec::len), v["ca_pinned"].as_array().map(Vec::len)), (Some(0), Some(1)));
     let line = "forge.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICl7K4/aw6fzfMzGLZc8aMppMvtK2A2qaiQKexYLZW6Q\n";
     shown(Mode::Ssh, "forge.example", Pending::Ssh(line.into()));
     let (s, v) = call(&r, "POST", "/api/backup/trust", json!({ "url": "git@forge.example:a.git", "fingerprints": ["ssh-ed25519 SHA256:0/cdbPZ5zQsbnpR0aB9iKCFJTRVflQGNlEpsOeYl0fI"] })).await;

@@ -28,6 +28,19 @@ impl Author {
     }
 }
 
+/// The `*.lock` files under a folder of refs
+fn remove_locks(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let p = e.path();
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            remove_locks(&p);
+        } else if p.extension().is_some_and(|x| x == "lock") {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
 pub struct Repo {
     pub path: PathBuf,
     pub env: Env,
@@ -74,7 +87,18 @@ impl Repo {
             std::fs::create_dir_all(&self.path).map_err(|e| e.to_string())?;
             self.git(&["init", "-q", "-b", &self.branch]).await?;
         }
-        let _ = std::fs::remove_file(self.path.join(".git/index.lock"));
+        // Locks of a git command killed, and secrets of a test or setting cut
+        for lock in ["index.lock", "HEAD.lock", "packed-refs.lock", "config.lock"] {
+            let _ = std::fs::remove_file(self.path.join(".git").join(lock));
+        }
+        remove_locks(&self.path.join(".git/refs"));
+        for e in std::fs::read_dir(parent).map_err(|e| e.to_string())?.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let staged = (name.starts_with("token.") || (name.starts_with("ca.") && name.ends_with(".pem") && name != "ca.pem")) && name != super::staged::PINNED;
+            if staged {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
         if self.path.join(".git/rebase-merge").exists() || self.path.join(".git/rebase-apply").exists() {
             let _ = self.git(&["rebase", "--abort"]).await;
         }

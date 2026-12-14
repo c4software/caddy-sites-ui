@@ -13,13 +13,24 @@ pub struct Staged {
     made: Vec<(PathBuf, PathBuf)>,
     /// In use, to be taken away when kept (an empty value asked)
     cleared: Vec<PathBuf>,
+    /// The certificate a test pinned (`ca.pinned.pem`): in place of the
+    /// authority in use only when a setting is kept, left as is otherwise
+    pinned: Option<(PathBuf, PathBuf)>,
 }
+
+/// File of the certificate pinned after a test, until a setting is kept
+pub const PINNED: &str = "ca.pinned.pem";
 
 impl Staged {
     /// `token`, `ca`: absent kept, empty taken away. `tag` names the files:
     /// one per setting kept (under the backups' lock), one per test
     pub fn new(dir: &Path, token: Option<&str>, ca: Option<&str>, tag: &str) -> std::io::Result<Staged> {
-        let mut st = Staged { token: dir.join("token"), ca: Some(dir.join("ca.pem")).filter(|p| p.is_file()), made: Vec::new(), cleared: Vec::new() };
+        let pinned = dir.join(PINNED);
+        let mut st = Staged { token: dir.join("token"), ca: Some(dir.join("ca.pem")).filter(|p| p.is_file()), made: Vec::new(), cleared: Vec::new(), pinned: None };
+        if pinned.is_file() {
+            st.ca = Some(pinned.clone());
+            st.pinned = Some((pinned.clone(), dir.join("ca.pem")));
+        }
         if let Some(t) = token {
             let p = dir.join(format!("token.{tag}"));
             let _ = std::fs::remove_file(&p);
@@ -32,7 +43,11 @@ impl Staged {
             st.token = p;
         }
         if let Some(text) = ca {
+            // An authority given replaces the certificate pinned too
             st.ca = None;
+            if st.pinned.take().is_some() {
+                st.cleared.push(pinned);
+            }
             if text.trim().is_empty() {
                 st.cleared.push(dir.join("ca.pem"));
             } else {
@@ -55,6 +70,9 @@ impl Staged {
 
     /// In place of those in use
     pub fn keep(&mut self) -> std::io::Result<()> {
+        if let Some((pinned, to)) = self.pinned.take() {
+            std::fs::rename(pinned, to)?;
+        }
         // Each one forgotten once in place: those left are taken away by Drop
         while let Some((new, to)) = self.made.last() {
             std::fs::rename(new, to)?;

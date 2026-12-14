@@ -187,6 +187,7 @@ pub async fn get_config(State(c): Shared) -> ApiResult {
         "known_hosts": hosts,
         "token_set": env.token().is_file(),
         "ca": pem_fingerprints(&c.backup.dir.join("ca.pem")),
+        "ca_pinned": pem_fingerprints(&c.backup.dir.join(super::staged::PINNED)),
     })))
 }
 
@@ -304,7 +305,8 @@ pub async fn trust(State(c): Shared, Json(t): Json<Trust>) -> ApiResult {
             if asked != [cand.fingerprint.clone()] {
                 return Err(bad("Empreinte différente de celle affichée : testez à nouveau"));
             }
-            crate::util::fs::write_private(&c.backup.dir.join("ca.pem"), &cand.pem).map_err(not_saved)?;
+            // Apart until the forge is saved: the one in use keeps its authority
+            crate::util::fs::write_private(&c.backup.dir.join(super::staged::PINNED), &cand.pem).map_err(not_saved)?;
         }
     }
     Ok(Json(json!({ "ok": true })))

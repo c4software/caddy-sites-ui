@@ -316,6 +316,7 @@ export const backups = () => ({
       const c = await api('GET', '/api/backup/config');
       this.bkForge.known_hosts = c.known_hosts;
       this.bkForge.ca = c.ca;
+      this.bkForge.ca_pinned = c.ca_pinned;
       await this.bkRunTest();
     } catch (e) {
       this.toast(e.message, e);

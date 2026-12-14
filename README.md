@@ -688,7 +688,7 @@ claude mcp add --transport http caddy https://caddy.example.com/mcp --header "Au
 | `OIDC_ALLOW_HTTP` | `off` | accept a provider in plain http (tests only) |
 | `AUTH_USER`, `AUTH_PASSWORD_HASH`, `AUTH_PASSWORD` | | one user and its password, when OIDC is not set |
 | `SESSION_SECRET` | | key of the session cookies; none: a key kept in `STATE_DIR` |
-| `STATE_DIR` | `/state` (image) | central: tokens, session key, logouts, MCP journal; not a folder Caddy reads |
+| `STATE_DIR` | `/state` (image) | central: tokens, session key, logouts, MCP journal, backups (`backup/`: repository, forge key and token); not a folder Caddy reads |
 | `ALLOWED_HOSTS` | | other names the page answers to, comma-separated |
 | `SESSION_HOURS` | `168` | how long a login lasts |
 | `AUTH_INSECURE_COOKIES` | `off` | cookies without `Secure` (plain http, tests only) |
@@ -724,7 +724,7 @@ Layout:
   - `infra/`: the agent's links to the system: `caddy.rs` applies changes (write, `caddy validate`,
     reload, put back on failure), `logs/` (access log: parse, aggregate, follow, search),
     `geo.rs`, `health.rs`, `docker.rs`, `bootstrap.rs`
-  - `domain/`: no I/O of its own: `caddyfile/` (Caddyfile reader, snippets), `sites/` (the form's
+  - `domain/`: no I/O of its own: `backup.rs` (the files of a configuration), `caddyfile/` (Caddyfile reader, snippets), `sites/` (the form's
     model, the text it writes, what a site does), `settings.rs`, `blocks.rs`, `certs.rs`, `stats.rs`
   - `http/` (errors, request checks, the agent protocol), `util/` (time, files, text, addresses,
     crypto), `config.rs` (environment)

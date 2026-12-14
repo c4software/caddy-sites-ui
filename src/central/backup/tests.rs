@@ -284,3 +284,29 @@ async fn authors_named_by_their_login() {
     assert_eq!(super::repo::Author::of(&odd).name, "elise");
     assert!(!super::email_ok("a\u{7}@b") && !super::email_ok("ab") && super::email_ok("a@b"));
 }
+
+#[test]
+fn staged_pinned_kept_only_with_the_setting() {
+    let dir = std::env::temp_dir().join(format!("csu-bk-pin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ca.pem"), "in use").unwrap();
+    std::fs::write(dir.join(staged::PINNED), "pinned").unwrap();
+    // A test: the pinned one is used, nothing moves
+    {
+        let t = staged::Staged::new(&dir, None, None, "test0").unwrap();
+        assert_eq!(t.ca.as_deref(), Some(dir.join(staged::PINNED).as_path()));
+    }
+    assert_eq!(std::fs::read_to_string(dir.join("ca.pem")).unwrap(), "in use");
+    assert!(dir.join(staged::PINNED).is_file());
+    // Kept: in place of the one in use
+    staged::Staged::new(&dir, None, None, "new").unwrap().keep().unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("ca.pem")).unwrap(), "pinned");
+    assert!(!dir.join(staged::PINNED).exists());
+    // An authority pasted wins over a certificate pinned
+    std::fs::write(dir.join(staged::PINNED), "pinned2").unwrap();
+    staged::Staged::new(&dir, None, Some("pasted"), "new").unwrap().keep().unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("ca.pem")).unwrap(), "pasted");
+    assert!(!dir.join(staged::PINNED).exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

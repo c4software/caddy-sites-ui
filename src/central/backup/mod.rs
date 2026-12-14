@@ -16,7 +16,7 @@ pub mod history;
 pub mod repo;
 pub mod routes;
 pub mod settings;
-mod staged;
+pub mod staged;
 pub mod tls;
 pub mod tree;
 #[cfg(test)]
@@ -370,6 +370,14 @@ impl Backup {
             self.push.notified().await;
             tokio::time::sleep(PUSH_EVERY).await;
             self.push_now().await;
+        }
+    }
+
+    /// A push asked again (versions left after a forge down or a restart);
+    /// none when the forge is ahead: that waits for « Rattraper »
+    pub fn push_later(&self) {
+        if self.git_ok.load(Ordering::Relaxed) && !self.settings.reading().url.is_empty() && !self.state.reading().diverged {
+            self.push.notify_one();
         }
     }
 

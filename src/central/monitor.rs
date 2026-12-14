@@ -12,7 +12,7 @@ const CHECK_EVERY: u64 = 15;
 const RETRY_DOWN: Duration = Duration::from_secs(3);
 /// Every server's configuration read for the backups this often (and soon
 /// after the start): its first state, and what changed by hand, kept even
-/// when nobody opens the page
+/// when nobody opens the page; the versions not pushed yet are pushed
 const BACKUP_LOOK: Duration = Duration::from_secs(3600);
 /// After the start: time for git to be checked and the repository made
 const BACKUP_FIRST: Duration = Duration::from_secs(10);
@@ -90,6 +90,8 @@ impl Central {
                 // What is known of the agents may be old: the central unused
                 c.fresh(true, None).await;
                 futures_util::future::join_all(c.servers.iter().map(|s| c.backup.look(&c, s))).await;
+                // What is left to push (a forge down, a restart) goes too
+                c.backup.push_later();
                 tokio::time::sleep(BACKUP_LOOK).await;
             }
         });

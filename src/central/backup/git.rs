@@ -269,8 +269,12 @@ pub fn remote(url: &str) -> Result<Remote, String> {
     } else {
         // scp form: user@host:path
         let (user_host, path) = url.split_once(':').ok_or_else(|| "adresse du dépôt refusée : forme utilisateur@hôte:chemin attendue".to_string())?;
-        let (user, host) = user_host.split_once('@').unwrap_or(("", user_host));
-        if user.starts_with('-') || !host_ok(host) || path.is_empty() || path.starts_with('-') {
+        let (user, host) = match user_host.split_once('@') {
+            Some((u, h)) if !u.is_empty() => (u, h),
+            Some(_) => return bad("utilisateur invalide"),
+            None => ("", user_host),
+        };
+        if user.starts_with('-') || user.contains('/') || !host_ok(host) || path.is_empty() || path.starts_with('-') {
             return bad("utilisateur, hôte ou chemin invalide");
         }
         return Ok(Remote { mode: Mode::Ssh, authority: host.to_ascii_lowercase(), host: host.to_ascii_lowercase(), port: None });
@@ -367,6 +371,8 @@ mod tests {
             "-oProxyCommand=x@host:a",
             "git@forge.example:",
             "git@forge.example:-a",
+            "@forge.example:a.git",
+            "a/b@forge.example:a.git",
             "ssh://-oProxy/a.git",
             "https://forge.example/a b.git",
             "https://forge.example:x/a.git",

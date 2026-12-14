@@ -14,7 +14,7 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 /// The longest body a restore may have (`guard` reads it before the route)
-pub const MAX_BODY: usize = backup::MAX_BYTES + (1 << 20);
+pub const MAX_BODY: usize = backup::MAX_BYTES * 2 + (1 << 20);
 
 /// Where the files are, or why a backup cannot be made of them
 fn layout(app: &crate::agent::app::App) -> Result<Layout, ApiError> {
