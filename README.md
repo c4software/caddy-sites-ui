@@ -513,7 +513,7 @@ Read with the page's session or a token opening every server, `/api/status` also
 `backup`, and `ok` is false when they fail:
 
 ```json
-"backup": { "ok": false, "error": "Envoi vers la forge en échec : La forge refuse la clé du central : …",
+"backup": { "ok": false, "error": "Envoi vers la forge en échec. La forge refuse la clé du central : …",
             "forge": true, "unpushed": 3, "waiting_since": 1765100000, "pushed": 1765096400, "servers": [] }
 ```
 

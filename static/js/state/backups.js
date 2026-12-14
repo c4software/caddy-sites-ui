@@ -352,7 +352,7 @@ export const backups = () => ({
       // Confirmed too late: shown again, fresh
       if (e.code === 'expired') again = true;
       // A key replacing others, not shown as such here: asked
-      else if (e.code === 'confirm') { this.bkTest = Object.assign({}, t, { trust: 'changed' }); }
+      else if (e.code === 'confirm') { this.bkTest = Object.assign({}, t, { trust: 'changed' }, e.data || {}); }
       else this.toast(e.message, e);
     } finally {
       this.bkBusy = '';

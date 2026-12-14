@@ -330,15 +330,21 @@ impl Backup {
         let done = ev.done.take();
         let res = self.commit_event(repo, &ev).await;
         let name = &ev.server;
+        // The server's last read went through: the state after a change, or
+        // a look (no message); a change whose state after could not be read
+        // keeps its failure
+        let read = !name.is_empty() && (ev.after.is_some() || (ev.before.is_some() && ev.message.is_empty()));
         match &res {
             Ok(true) => {
                 let mut st = self.state.writing();
                 let s = st.servers.entry(name.clone()).or_default();
                 s.last = crate::util::time::now_secs();
-                s.error.clear();
+                if read {
+                    s.error.clear();
+                }
             }
             // Read, nothing changed: a failure before is over
-            Ok(false) if !name.is_empty() && (ev.before.is_some() || ev.after.is_some()) => {
+            Ok(false) if read => {
                 if let Some(s) = self.state.writing().servers.get_mut(name) {
                     s.error.clear();
                 }

@@ -193,7 +193,7 @@ pub async fn trust(State(c): Shared, Json(t): Json<Trust>) -> ApiResult {
         return Err(bad("Aucune empreinte confirmée"));
     }
     let key = if remote.mode == git::Mode::Ssh { host_token(&remote) } else { remote.authority.clone() };
-    let pending = take(&c, remote.mode, &key).ok_or_else(|| bad("Confirmation expirée : recommencez").coded("expired", None))?;
+    let (found, pending) = take(&c, remote.mode, &key).ok_or_else(|| bad("Confirmation expirée : recommencez").coded("expired", None))?;
     let mut asked = t.fingerprints.clone();
     asked.sort();
     let _g = c.backup.lock.lock().await;
@@ -207,8 +207,9 @@ pub async fn trust(State(c): Shared, Json(t): Json<Trust>) -> ApiResult {
             let replaces = changed || (!known.is_empty() && host_keys(&lines.lines().collect::<Vec<_>>(), &known) != HostKeys::Trusted);
             if replaces && !t.confirmed {
                 // Kept for the confirmation, unless a newer test replaced it
-                keep_back(&c, remote.mode, key, Pending::Ssh { lines, changed: true });
-                return Err(bad("La clé de la forge a changé : confirmez son remplacement").coded("confirm", None));
+                let known = git::fingerprints(&known.join("\n"));
+                keep_back(&c, remote.mode, key, found, Pending::Ssh { lines, changed: true });
+                return Err(bad("La clé de la forge a changé : confirmez son remplacement").coded("confirm", Some(json!({ "known": known }))));
             }
             let mut shown = git::fingerprints(&lines);
             shown.sort();
