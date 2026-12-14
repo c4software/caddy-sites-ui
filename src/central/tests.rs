@@ -553,7 +553,7 @@ async fn changes_backed_up() {
     c.backup.sync().await;
     let repo = c.backup.repo();
     let log = crate::central::backup::git::git(&repo.env, &repo.path, &["log", "--format=%an: %s"], crate::central::backup::git::LOCAL).await.unwrap();
-    assert_eq!(log.lines().collect::<Vec<_>>(), ["élise: POST sites", "caddy-sites-ui: Modification hors de la page", "élise: POST sites", "caddy-sites-ui: État initial"]);
+    assert_eq!(log.lines().collect::<Vec<_>>(), ["élise: Nouveau site", "caddy-sites-ui: Modification hors de la page", "élise: Nouveau site", "caddy-sites-ui: État initial"]);
     assert!(repo.path.join("local/sites/two.caddy").is_file() && repo.path.join("local/sites/hand.caddy").is_file());
     let _ = stop.send(());
     let _ = std::fs::remove_dir_all(&dir);
@@ -592,7 +592,7 @@ async fn history_and_restore() {
     let (s, v) = call("GET", "/api/backup/log?server=local", json!(null)).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     let messages: Vec<&str> = v["entries"].as_array().unwrap().iter().map(|e| e["message"].as_str().unwrap()).collect();
-    assert_eq!(messages, ["PUT sites/one", "POST sites", "État initial"]);
+    assert_eq!(messages, ["Site one modifié", "Nouveau site", "État initial"]);
     let sha = |i: usize| v["entries"][i]["sha"].as_str().unwrap().to_string();
     let (first, initial) = (sha(1), sha(2));
     let (_, f) = call("GET", "/api/backup/files?server=local", json!(null)).await;
@@ -677,7 +677,7 @@ async fn history_and_restore() {
     let out = mcp(json!({})).await;
     assert!(out.contains("sites/one.caddy") && out.contains("versions"), "{out}");
     let out = mcp(json!({ "file": "sites/one.caddy" })).await;
-    assert!(out.contains("Restauration de") && out.contains("POST sites"), "{out}");
+    assert!(out.contains("Restauration de") && out.contains("Nouveau site"), "{out}");
     let _ = stop.send(());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -751,7 +751,7 @@ async fn forge_settings() {
     assert!(s == StatusCode::OK && v["adopted"] == true, "{v}");
     let repo = c2.backup.repo();
     let log = crate::central::backup::git::git(&repo.env, &repo.path, &["log", "--format=%s"], crate::central::backup::git::LOCAL).await.unwrap();
-    assert_eq!(log.lines().collect::<Vec<_>>(), ["Modification hors de la page", "POST sites", "État initial"]);
+    assert_eq!(log.lines().collect::<Vec<_>>(), ["Modification hors de la page", "Nouveau site", "État initial"]);
     // Forge taken away: the history stays here
     let (s, _) = call(&r2, "PUT", "/api/backup/config", json!({ "url": "" })).await;
     assert_eq!(s, StatusCode::OK);

@@ -14,9 +14,41 @@ pub fn changes(method: &Method, rest: &str) -> bool {
     )
 }
 
+/// What a change did, as its version says it
+pub fn message(method: &Method, rest: &str) -> String {
+    let parts: Vec<&str> = rest.trim_start_matches('/').split('/').collect();
+    match (method.as_str(), parts.as_slice()) {
+        ("POST", ["sites"]) => "Nouveau site".into(),
+        ("PUT", ["sites", n]) => format!("Site {n} modifié"),
+        ("DELETE", ["sites", n]) => format!("Site {n} supprimé"),
+        ("POST", ["sites", n, "toggle"]) => format!("Site {n} activé ou désactivé"),
+        ("POST", ["blocks"]) => "Blocage ajouté".into(),
+        ("POST", ["blocks", "remove"]) => "Blocage retiré".into(),
+        ("POST", ["blocks", "setup"]) => "Blocages mis en place".into(),
+        ("POST", ["ports"]) => "Nouveau port".into(),
+        ("POST", ["ports", "setup"]) => "Ports relayés mis en place".into(),
+        ("PUT", ["ports", n]) => format!("Port {n} modifié"),
+        ("DELETE", ["ports", n]) => format!("Port {n} supprimé"),
+        ("PUT", ["settings"]) => "Réglages du formulaire modifiés".into(),
+        ("PUT", ["unlimited"]) => "Adresses sans limite de débit modifiées".into(),
+        ("PUT", ["access", n]) => format!("Accès {n} modifié"),
+        ("DELETE", ["access", n]) => format!("Accès {n} supprimé"),
+        ("PUT", ["snippets", n]) => format!("Snippet {n} modifié"),
+        ("DELETE", ["snippets", n]) => format!("Snippet {n} supprimé"),
+        _ => format!("{method} {}", rest.trim_start_matches('/')),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn messages() {
+        assert_eq!(message(&Method::POST, "/sites/app/toggle"), "Site app activé ou désactivé");
+        assert_eq!(message(&Method::DELETE, "/snippets/base"), "Snippet base supprimé");
+        assert_eq!(message(&Method::PATCH, "/x"), "PATCH x");
+    }
 
     #[test]
     fn changes_only() {

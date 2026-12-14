@@ -11,7 +11,7 @@ let server = '';
 /** « All servers »: reads go to each one (apiAll), nothing is changed */
 export const ALL = '*';
 /** The central's own data: never a server's */
-const CENTRAL = ['/api/servers', '/api/tokens', '/api/mcp'];
+const CENTRAL = ['/api/servers', '/api/tokens', '/api/mcp', '/api/backup'];
 const central = (url) => !url.startsWith('/api/') || CENTRAL.some((p) => url === p || url.startsWith(p + '/') || url.startsWith(p + '?'));
 
 export function setServer(name) { server = name; }
@@ -35,11 +35,14 @@ export async function apiAll(url, names, { signal } = {}) {
 }
 
 export class ApiError extends Error {
-  /** `section`: the part of the form a refusal is about (site, access, paths, options) */
-  constructor(message, detail = '', section = '') {
+  /** `section`: the part of the form a refusal is about (site, access, paths, options);
+   *  `code`: what the page acts on (remote_not_empty, restoring, agent_outdated), with `data` */
+  constructor(message, detail = '', section = '', code = '', data = null) {
     super(message);
     this.detail = detail;
     this.section = section;
+    this.code = code;
+    this.data = data;
   }
 }
 
@@ -69,6 +72,6 @@ async function request(method, url, body, signal) {
     throw new ApiError('Session expirée ou réponse inattendue : rechargez la page', `${r.status} ${r.statusText}`);
   }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new ApiError(j.error || `${r.status} ${r.statusText}`, j.detail || '', j.section || '');
+  if (!r.ok) throw new ApiError(j.error || `${r.status} ${r.statusText}`, j.detail || '', j.section || '', j.code || '', j.data || null);
   return j;
 }

@@ -7,7 +7,7 @@
       </template>
     </div>
     <span x-show="multiServer && !allMode && serverTab()" class="text-sm text-neutral-400" x-text="'Serveur ' + server"></span>
-    <span x-show="allMode" class="text-sm text-neutral-500">Réglages d’un serveur (formulaire, accès, snippets, supervision, historique) : choisissez-le dans le menu</span>
+    <span x-show="allMode" class="text-sm text-neutral-500">Réglages d’un serveur (formulaire, accès, snippets, supervision) : choisissez-le dans le menu</span>
     <span x-show="settings && (setTab === 'form' || setTab === 'acces')" class="hidden lg:inline text-sm text-neutral-500" x-text="settings && 'enregistrés dans ' + settings.file"></span>
   </header>
   <div class="flex-1 min-h-0 overflow-y-auto px-4 lg:px-6 py-6 space-y-8 max-w-5xl" x-ref="setBody">
@@ -112,7 +112,7 @@
             </summary>
             <div class="px-4 pb-4 space-y-2">
               <textarea x-model="x.body" @keydown.tab.prevent="insertTab($event)" spellcheck="false" class="code w-full h-56 inp font-mono text-[12px] leading-relaxed"></textarea>
-              <div class="flex justify-end gap-2"><button @click="openHistory(x.file)" class="btn mr-auto" :title="'Versions de ' + x.file">Historique de <span x-text="x.file"></span></button><button x-show="!noWrite" @click="deleteSnippet(x)" class="btn-del">Supprimer</button><button x-show="!noWrite" @click="saveSnippet(x)" class="btn-ok">Enregistrer</button></div>
+              <div class="flex justify-end gap-2"><button @click="openHistory(x.file, x.file, server)" class="btn mr-auto" :title="'Versions de ' + x.file">Historique de <span x-text="x.file"></span></button><button x-show="!noWrite" @click="deleteSnippet(x)" class="btn-del">Supprimer</button><button x-show="!noWrite" @click="saveSnippet(x)" class="btn-ok">Enregistrer</button></div>
             </div>
           </details>
         </template>
@@ -288,19 +288,72 @@
       </div>
     </section>
 
-    <section role="tabpanel" id="panel-historique" aria-labelledby="tab-historique" x-show="setTab === 'historique'">
-      <h2 class="text-sm font-semibold text-neutral-200">Historique des modifications</h2>
-      <p class="text-xs text-neutral-500 mt-1">Les fichiers modifiés depuis cette page, du plus récent au plus ancien. Chacun garde ses 50 dernières versions, y compris après une suppression.</p>
-      <p x-show="!histFiles.length" class="mt-3 text-sm text-neutral-500">Aucune modification enregistrée pour l'instant.</p>
-      <div x-show="histFiles.length" class="mt-3 divide-y divide-neutral-800 border-y border-neutral-800">
-        <template x-for="f in histFiles" :key="f.file">
-          <button @click="openHistory(f.file)" class="w-full flex items-center gap-4 py-2 text-left text-sm hover:bg-neutral-900/60">
-            <code class="text-neutral-100" x-text="f.file"></code>
-            <span class="text-xs text-neutral-500" x-text="f.count + ' version' + (f.count > 1 ? 's' : '')"></span>
-            <span class="ml-auto text-xs text-neutral-500" x-text="dateTime(f.last / 1000)"></span>
-          </button>
-        </template>
-      </div>
+    <section role="tabpanel" id="panel-sauvegarde" aria-labelledby="tab-sauvegarde" x-show="setTab === 'sauvegarde'">
+      <h2 class="text-sm font-semibold text-neutral-200">Sauvegarde des configurations</h2>
+      <p class="text-xs text-neutral-500 mt-1 max-w-4xl">Le central tient un dépôt git de la configuration de chaque serveur (un dossier par serveur) : c'est l'historique des fichiers, toujours actif. Avec une forge (Forgejo, GitLab, GitHub…), chaque version y est aussi envoyée : l'historique survit alors à la perte du central. Le dépôt doit être <strong class="text-neutral-300">privé</strong> : la configuration peut contenir des empreintes de mots de passe (basic_auth) et des adresses internes.</p>
+      <div x-show="bkForge && !bkForge.git" class="mt-3 rounded-md border border-rose-800 bg-rose-950/50 px-4 py-3 text-sm text-rose-200">git est absent du central ou son dépôt est illisible : ni historique ni sauvegarde (voir ses journaux).</div>
+      <template x-if="bkForge">
+        <div class="mt-4 max-w-4xl space-y-4">
+          <div class="rounded-lg border border-neutral-800 p-4 space-y-3">
+            <label class="block"><span class="block text-xs text-neutral-400">Dépôt de la forge (vide : historique sur ce central seulement)</span>
+              <input x-model="bkForm.url" class="mt-1 w-full inp font-mono text-[13px]" placeholder="git@forge.example:equipe/caddy-conf.git  ou  https://forge.example/equipe/caddy-conf.git" spellcheck="false" autocomplete="off"></label>
+            <div class="flex flex-wrap gap-3">
+              <label class="block w-48"><span class="block text-xs text-neutral-400">Branche</span><input x-model="bkForm.branch" class="mt-1 w-full inp font-mono text-[13px]" spellcheck="false"></label>
+              <label class="block flex-1 min-w-48"><span class="block text-xs text-neutral-400">Auteur des versions sans auteur</span><input x-model="bkForm.name" class="mt-1 w-full inp text-[13px]"></label>
+              <label class="block flex-1 min-w-48"><span class="block text-xs text-neutral-400">Son adresse</span><input x-model="bkForm.email" class="mt-1 w-full inp text-[13px]" spellcheck="false"></label>
+            </div>
+          </div>
+
+          <div x-show="!bkHttps()" class="rounded-lg border border-neutral-800 p-4 space-y-2">
+            <div class="text-sm text-neutral-200">Clé SSH du central</div>
+            <p class="text-xs text-neutral-500">À ajouter à la forge comme clé de déploiement, avec le droit d'écriture.</p>
+            <div x-show="bkForge.public_key" class="flex items-start gap-2">
+              <code class="flex-1 min-w-0 break-all rounded-md border border-neutral-800 bg-neutral-900 px-3 py-2 text-[12px] text-neutral-200" x-text="bkForge.public_key"></code>
+              <button @click="copyText(bkForge.public_key)" class="btn shrink-0">Copier</button>
+            </div>
+            <button @click="bkGenKey()" :disabled="!!bkBusy" class="btn" x-text="bkForge.public_key ? 'Remplacer la clé' : 'Créer la clé'"></button>
+            <template x-for="h in bkForge.known_hosts" :key="h.host + h.fingerprint">
+              <div class="text-xs text-neutral-500">Hôte reconnu <code class="text-neutral-300" x-text="h.host"></code> <code x-text="h.fingerprint"></code></div>
+            </template>
+          </div>
+
+          <div x-show="bkHttps()" class="rounded-lg border border-neutral-800 p-4 space-y-3">
+            <div class="text-sm text-neutral-200">Accès HTTPS (si SSH n'est pas possible)</div>
+            <div class="flex flex-wrap gap-3">
+              <label class="block w-48"><span class="block text-xs text-neutral-400">Utilisateur</span><input x-model="bkForm.https_user" class="mt-1 w-full inp font-mono text-[13px]" spellcheck="false"></label>
+              <label class="block flex-1 min-w-48"><span class="block text-xs text-neutral-400">Jeton d'accès (écriture sur le dépôt)</span>
+                <input type="password" x-model="bkForm.token" @input="bkTouch('token')" class="mt-1 w-full inp font-mono text-[13px]" :placeholder="bkForge.token_set ? 'enregistré : laisser vide pour le garder' : ''" autocomplete="off"></label>
+            </div>
+            <button x-show="bkForge.token_set && !bkForm.tokenTouched" type="button" @click="bkClear('token')" class="text-xs text-rose-400 hover:underline">Effacer le jeton enregistré</button>
+            <label class="block"><span class="block text-xs text-neutral-400">Autorité de certification de la forge, si elle n'est pas reconnue (PEM)</span>
+              <textarea x-model="bkForm.ca" @input="bkTouch('ca')" class="mt-1 w-full h-24 inp font-mono text-[12px]" placeholder="-----BEGIN CERTIFICATE-----" spellcheck="false"></textarea></label>
+            <template x-for="f in bkForge.ca" :key="f">
+              <div class="text-xs text-neutral-500">Autorité épinglée <code x-text="f"></code></div>
+            </template>
+            <button x-show="bkForge.ca.length && !bkForm.caTouched" type="button" @click="bkClear('ca')" class="text-xs text-rose-400 hover:underline">Retirer l'autorité épinglée</button>
+          </div>
+
+          <template x-if="bkTest">
+            <div class="rounded-md border px-4 py-3 text-sm" :class="bkTest.ok ? 'border-emerald-800 bg-emerald-950/40 text-emerald-200' : (bkTest.trust === 'changed' ? 'border-rose-800 bg-rose-950/50 text-rose-200' : 'border-amber-800 bg-amber-950/40 text-amber-200')">
+              <p x-show="bkTest.ok" x-text="'Connexion réussie : la branche ' + (bkTest.branch_exists ? 'existe déjà sur la forge (son historique pourra être repris)' : 'n’existe pas encore, l’historique d’ici y sera envoyé')"></p>
+              <p x-show="bkTest.trust === 'new'">Première connexion à <code x-text="bkTest.host"></code> : vérifiez ces empreintes auprès de la forge avant de leur faire confiance.</p>
+              <p x-show="bkTest.trust === 'changed'"><strong>La clé de <code x-text="bkTest.host"></code> a changé.</strong> Si la forge n'a pas été réinstallée, n'acceptez pas : quelqu'un peut se faire passer pour elle.</p>
+              <p x-show="bkTest.trust === 'certificate'">Certificat non reconnu : <span x-text="bkTest.subject"></span>. Vérifiez son empreinte avant de l'épingler.</p>
+              <p x-show="bkTest.need_ca">Certificat non reconnu, et la forge n'envoie pas son autorité : collez-la ci-dessus (PEM).</p>
+              <template x-for="f in (bkTest.fingerprints || [])" :key="f"><code class="block mt-1 text-xs" x-text="f"></code></template>
+              <p x-show="!bkTest.ok && bkTest.error" class="mt-1 font-mono text-xs whitespace-pre-wrap" x-text="bkTest.error"></p>
+              <p x-show="!bkTest.ok && bkTest.detail" class="mt-1 font-mono text-xs whitespace-pre-wrap opacity-80" x-text="bkTest.detail"></p>
+              <button x-show="bkTest.fingerprints" @click="bkTrust()" :disabled="!!bkBusy" class="mt-2 btn" x-text="bkTest.trust === 'certificate' ? 'Épingler ce certificat' : 'Faire confiance à ces clés'"></button>
+            </div>
+          </template>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button @click="bkTestForge()" :disabled="!!bkBusy || !bkForm.url.trim()" class="btn" x-text="bkBusy === 'test' ? 'Test…' : 'Tester la connexion'"></button>
+            <button @click="bkSaveForge(false)" :disabled="!!bkBusy" class="btn-ok" x-text="bkBusy === 'save' ? 'Enregistrement…' : 'Enregistrer'"></button>
+            <a href="/sauvegardes" class="ml-auto text-sm text-emerald-400 hover:underline">Voir les sauvegardes</a>
+          </div>
+        </div>
+      </template>
     </section>
   </div>
 </section>

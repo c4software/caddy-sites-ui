@@ -59,6 +59,7 @@
 <template x-route="/blocages" x-handler="[blocksEnter]" x-template.target.app="/views/blocks.html"></template>
 <!-- Old page of the ports relayed: the site list, its ports -->
 <template x-route="/ports" x-handler="[portsEnter]"></template>
+<template x-route="/sauvegardes" x-handler="[backupsEnter]" x-template.target.app="/views/backups.html"></template>
 <template x-route="/certificats" x-handler="[certsEnter]" x-template.target.app="/views/certs.html"></template>
 <template x-route="/reglages" x-handler="[settingsEnter]" x-template.target.app="/views/settings.html"></template>
 <template x-route="notfound" x-handler="[goHome]"></template>
@@ -66,6 +67,7 @@
 <!-- Dialogs and notifications, above every view -->
 <div x-include="/views/parts/editor.html"></div>
 <div x-include="/views/parts/history.html"></div>
+<div x-include="/views/parts/restore.html"></div>
 <div x-include="/views/parts/block-dialog.html"></div>
 <div x-include="/views/parts/confirm.html"></div>
 <div x-include="/views/parts/palette.html"></div>

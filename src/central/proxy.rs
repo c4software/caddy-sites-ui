@@ -58,7 +58,7 @@ pub async fn relay(c: &Arc<Central>, s: Arc<Server>, rest: &str, req: Request) -
         return forward(c, s, rest, req).await;
     }
     let user = req.extensions().get::<crate::http::protocol::User>().map(|u| u.name.clone());
-    let message = format!("{} {}", req.method(), rest.trim_start_matches('/'));
+    let message = super::backup::routes::message(req.method(), rest);
     let before = c.backup.before(c, &s).await;
     let res = forward(c, s.clone(), rest, req).await;
     if !res.status().is_success() {

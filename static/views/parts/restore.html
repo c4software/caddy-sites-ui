@@ -1,0 +1,31 @@
+<div x-show="bkRestore" x-transition.opacity class="fixed inset-0 z-[1030] bg-black/70 backdrop-blur-sm overflow-y-auto py-10 px-4" @mousedown.self="closeRestore()" @keydown.escape.window="closeRestore()">
+  <template x-if="bkRestore">
+    <div class="mx-auto w-full max-w-5xl rounded-xl border border-neutral-800 bg-neutral-900 shadow-2xl">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 lg:px-6 py-4 border-b border-neutral-800">
+        <h2 class="text-lg font-semibold truncate" x-text="'Restaurer ' + bkRestore.server"></h2>
+        <span class="text-xs text-neutral-500" x-text="'version ' + short(bkRestore.sha) + ' du ' + dateTime(bkRestore.date) + ' · ' + bkRestore.message"></span>
+        <button @click="closeRestore()" class="ml-auto p-1 text-neutral-500 hover:text-neutral-50" title="Fermer">✕</button>
+      </div>
+      <div class="px-4 lg:px-6 py-3 border-b border-neutral-800 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+        <label class="flex items-center gap-2 text-neutral-300"><input type="checkbox" :checked="bkRestore.deleteAdded" :disabled="bkRestore.busy || bkRestore.loading" @change="bkToggleDelete()"> Supprimer les fichiers ajoutés depuis cette version</label>
+        <template x-if="bkRestore.preview">
+          <span class="text-xs text-neutral-500" x-text="bkRestore.preview.files.write.length + ' à écrire · ' + bkRestore.preview.files.delete.length + ' à supprimer'"></span>
+        </template>
+      </div>
+      <template x-if="bkRestore.preview">
+        <div>
+          <div x-show="bkRestore.preview.files.delete.length" class="px-4 lg:px-6 pt-3 text-xs text-rose-300" x-text="'Supprimés : ' + bkRestore.preview.files.delete.join(', ')"></div>
+          <p x-show="bkRestore.preview.empty" class="px-4 lg:px-6 py-8 text-center text-sm text-neutral-500">Le serveur est déjà dans cet état : rien à changer.</p>
+          <pre x-show="!bkRestore.preview.empty" class="m-4 lg:mx-6 overflow-auto max-h-[30rem] rounded-md border border-neutral-800 bg-neutral-950 p-3 font-mono text-[12px] leading-5"><template x-for="d in diffLines(bkRestore.preview.diff)" :key="d.i"><div class="whitespace-pre px-1 rounded-sm" :class="{ add: 'bg-emerald-950/60 text-emerald-200', del: 'bg-rose-950/60 text-rose-200', hunk: 'text-sky-400 mt-2', head: 'text-neutral-500', same: 'text-neutral-400' }[d.kind]" x-text="d.l"></div></template></pre>
+        </div>
+      </template>
+      <p x-show="bkRestore.loading" class="px-4 lg:px-6 py-8 text-center text-sm text-neutral-500">Comparaison avec l'état actuel…</p>
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 lg:px-6 py-4 border-t border-neutral-800">
+        <span class="flex-1 min-w-64 text-xs text-neutral-500">Tout est vérifié par <code>caddy validate</code> puis rechargé en une fois ; en cas d'erreur, rien ne change. La restauration devient elle-même une version.</span>
+        <span x-show="bkRestore.preview && bkRestore.preview.read_only" class="text-xs text-amber-400">Serveur en lecture seule : aperçu seulement.</span>
+        <button @click="closeRestore()" :disabled="bkRestore.busy" class="btn">Annuler</button>
+        <button @click="bkApplyRestore()" :disabled="bkRestore.busy || bkRestore.loading || !bkRestore.preview || bkRestore.preview.empty || bkRestore.preview.read_only" class="btn-ok px-4 font-medium" x-text="bkRestore.busy ? 'Vérification par Caddy…' : 'Restaurer'"></button>
+      </div>
+    </div>
+  </template>
+</div>

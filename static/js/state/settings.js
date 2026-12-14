@@ -33,7 +33,7 @@ export const SETTINGS_TABS = [
   ['mcp', 'MCP'],
   ['jetons', 'Jetons'],
   ['supervision', 'Supervision'],
-  ['historique', 'Historique'],
+  ['sauvegarde', 'Sauvegarde'],
 ];
 const SET_TAB = 'settings-tab';
 const firstTab = () => {
@@ -57,9 +57,9 @@ export const settings = () => ({
   },
   /** Tabs shown: all servers, only the page's own (a server's settings need it chosen) */
   setTabs() { return this.allMode ? SETTINGS_TABS.filter((x) => !this.serverTabId(x[0])) : SETTINGS_TABS; },
-  serverTabId(id) { return id !== 'mcp' && id !== 'jetons'; },
+  serverTabId(id) { return id !== 'mcp' && id !== 'jetons' && id !== 'sauvegarde'; },
   /** A tab of the server shown (not the page's own tokens and MCP) */
-  serverTab() { return this.setTab !== 'mcp' && this.setTab !== 'jetons'; },
+  serverTab() { return this.serverTabId(this.setTab); },
   /** Arrows, Home and End move between the tabs */
   tabKey(e) {
     const tabs = this.setTabs();
@@ -123,11 +123,11 @@ export const settings = () => ({
       if (this.serverTabId(this.setTab)) this.setTab = 'jetons';
     } else {
       this.loadSettings().catch((e) => this.toast('Réglages illisibles', e));
-      this.loadHistoryFiles();
     }
     this.shownTok = null;
     this.loadTokens().catch((e) => this.toast('Jetons illisibles', e));
     this.loadMcp().catch((e) => this.toast('Serveur MCP illisible', e));
+    this.bkForgeLoad();
   },
 
   roleLine(r, name) {

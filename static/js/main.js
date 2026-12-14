@@ -10,6 +10,7 @@ import { core } from './state/core.js';
 import { editor } from './state/editor.js';
 import { feed } from './state/feed.js';
 import { history } from './state/history.js';
+import { backups } from './state/backups.js';
 import { settings } from './state/settings.js';
 import { sites } from './state/sites.js';
 import { stats } from './state/stats.js';
@@ -22,7 +23,7 @@ import { geomap } from './views/geomap.js';
 import { graph } from './views/graph.js';
 
 // Parts of every page and of list rows: fetched at once, before Alpine starts
-preload(['sidebar', 'editor', 'confirm', 'toasts', 'site-traffic', 'site-actions', 'feed-filters', 'map-legend', 'history', 'traffic-tabs', 'block-dialog', 'palette', 'site-log'].map((p) => `/views/parts/${p}.html`));
+preload(['sidebar', 'editor', 'confirm', 'toasts', 'site-traffic', 'site-actions', 'feed-filters', 'map-legend', 'history', 'restore', 'traffic-tabs', 'block-dialog', 'palette', 'site-log'].map((p) => `/views/parts/${p}.html`));
 
 document.addEventListener('alpine:init', () => {
   const Alpine = window.Alpine;
@@ -30,5 +31,5 @@ document.addEventListener('alpine:init', () => {
   mountDirective(Alpine, { map: geomap, graph });
   // A row's traffic, under its name (the CSP build takes no getter in x-data)
   Alpine.data('siteTraffic', () => ({ get st() { return this.trafficOf(this.s); } }));
-  Alpine.data('ui', () => compose(core(), sites(), feed(), visual(), editor(), history(), certs(), stats(), blocks(), ports(), dashboard(), settings(), palette()));
+  Alpine.data('ui', () => compose(core(), sites(), feed(), visual(), editor(), history(), backups(), certs(), stats(), blocks(), ports(), dashboard(), settings(), palette()));
 });

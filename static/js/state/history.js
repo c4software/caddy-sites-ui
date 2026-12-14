@@ -1,34 +1,29 @@
-// Versions of a configuration file (dialog): list, difference with the
-// current file, restoration.
+// Versions of a configuration file (dialog), from the central's git
+// history: list, difference with the file as it is now, restoration.
 
 import { api } from '../lib/api.js';
 
-export const SOURCES = {
-  initial: ['avant la première modification', 'bg-neutral-800 text-neutral-300 border-neutral-700'],
-  ui: ['depuis cette page', 'bg-emerald-950 text-emerald-300 border-emerald-800'],
-  external: ['modifié à la main', 'bg-violet-950 text-violet-300 border-violet-900'],
-};
+const q = (o) => Object.entries(o).filter((e) => e[1] !== undefined && e[1] !== null).map((e) => `${e[0]}=${encodeURIComponent(e[1])}`).join('&');
 
 export const history = () => ({
-  SOURCES,
-  /** Dialog: file, title, versions, selected version and its difference */
+  /** Dialog: server, file, title, versions, selected version and its difference */
   hist: null,
-  /** Files with a history (settings page) */
-  histFiles: [],
 
-  siteKey(s) { return `${this.info.sites_subdir}/${s.name}.caddy`; },
+  /** A site's file, as its server names it */
+  siteKey(s) { return `${this.infoOf(s).sites_subdir}/${s.name}.caddy`; },
 
-  async openHistory(file, title) {
-    this.hist = { file, title: title || file, versions: [], exists: true, sel: null, diff: '', content: null, loading: true, busy: false };
+  /** `server`: the file's (all servers: the site's own) */
+  async openHistory(file, title, server) {
+    const srv = server || this.server;
+    this.hist = { server: srv, file, title: title || file, versions: [], sel: null, diff: '', gone: false, loading: true, busy: false };
     // The reactive copy: compared with this.hist later, and its changes are shown
     const h = this.hist;
     try {
-      const d = await api('GET', `/api/history?file=${encodeURIComponent(file)}`);
+      const d = await api('GET', `/api/backup/log?${q({ server: srv, path: file })}`);
       if (this.hist !== h) return;
-      h.versions = d.versions;
-      h.exists = d.exists;
-      // The newest version is the current file: show the one before
-      const first = d.versions[d.exists ? 1 : 0] || d.versions[0];
+      h.versions = d.entries;
+      // The newest version is the file as it is: show the one before
+      const first = d.entries[1] || d.entries[0];
       if (first) await this.selectVersion(first);
     } catch (e) {
       this.toast('Historique illisible', e);
@@ -41,22 +36,24 @@ export const history = () => ({
     if (!this.hist?.busy) this.hist = null;
   },
 
+  /** A version: what restoring it would change in the file as it is now */
   async selectVersion(v) {
     const h = this.hist;
-    h.sel = v.id;
+    h.sel = v.sha;
     h.diff = '';
-    h.content = null;
+    // Taken away by that version: nothing to put back
+    h.gone = v.deleted;
+    if (v.deleted) return;
     h.diffLoading = true;
     try {
-      const d = await api('GET', `/api/history/version?file=${encodeURIComponent(h.file)}&id=${v.id}`);
-      if (this.hist !== h || h.sel !== v.id) return;
+      const d = await api('GET', `/api/backup/diff?${q({ server: h.server, sha: v.sha, path: h.file, against: 'current' })}`);
+      if (this.hist !== h || h.sel !== v.sha) return;
       h.diff = d.diff;
-      h.content = d.content;
     } catch (e) {
-      if (this.hist === h && h.sel === v.id) h.sel = null;
+      if (this.hist === h && h.sel === v.sha) h.sel = null;
       this.toast('Version illisible', e);
     } finally {
-      if (this.hist === h && (h.sel === v.id || h.sel === null)) h.diffLoading = false;
+      if (this.hist === h && (h.sel === v.sha || h.sel === null)) h.diffLoading = false;
     }
   },
 
@@ -68,15 +65,23 @@ export const history = () => ({
     });
   },
 
+  /** Short id of a version */
+  short(sha) { return (sha || '').slice(0, 7); },
+
+  histReadOnly() {
+    const s = this.servers.find((x) => x.name === (this.hist && this.hist.server));
+    return !!(s && s.read_only);
+  },
+
   async restoreVersion() {
-    if (this.noWrite) return this.needServer();
     const h = this.hist;
-    const v = h.versions.find((x) => x.id === h.sel);
-    if (!v || h.busy) return;
+    const v = h && h.versions.find((x) => x.sha === h.sel);
+    if (!v || v.deleted || h.busy || this.histReadOnly()) return;
     h.busy = true;
     try {
-      await api('POST', '/api/history/restore', { file: h.file, id: v.id });
-      this.toast(`${h.title} : version du ${this.dateTime(v.id / 1000)} ${v.deleted ? 'appliquée (fichier supprimé)' : 'restaurée'} · Caddy rechargé`);
+      const r = await api('POST', '/api/backup/restore', { server: h.server, sha: v.sha, path: h.file });
+      this.toast(`${h.title} : version ${this.short(v.sha)} restaurée · Caddy rechargé`);
+      if (r.commit_error) this.toast('Restauration faite, sauvegarde en retard', { message: r.commit_error });
       h.busy = false;
       this.hist = null;
       // The editor under it holds the file as it was: closed, to be opened again
@@ -86,14 +91,6 @@ export const history = () => ({
     } catch (e) {
       this.toast(e.message, e);
       h.busy = false;
-    }
-  },
-
-  async loadHistoryFiles() {
-    try {
-      this.histFiles = (await api('GET', '/api/history')).files;
-    } catch {
-      this.histFiles = [];
     }
   },
 });

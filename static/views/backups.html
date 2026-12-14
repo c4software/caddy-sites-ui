@@ -1,0 +1,84 @@
+<section class="flex flex-col flex-1 min-h-0">
+  <header class="min-h-14 shrink-0 px-4 lg:px-6 py-2 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-neutral-800">
+    <h1 class="hidden lg:block text-lg font-semibold">Sauvegardes</h1>
+    <select x-show="multiServer" class="inp py-1.5 text-sm" @change="bkPick($event)" aria-label="Serveur">
+      <template x-for="s in servers" :key="s.name">
+        <option :value="s.name" :selected="s.name === bk.server" x-text="serverLabel(s)"></option>
+      </template>
+    </select>
+    <span class="text-sm text-neutral-500" x-show="bk.log.length" x-text="bk.log.length + (bk.log.length > 1 ? ' versions' : ' version')"></span>
+    <div class="ml-auto flex flex-wrap items-center gap-2">
+      <button x-show="multiServer" @click="bkRun(true)" :disabled="!!bk.busy" class="btn">Sauvegarder tous les serveurs</button>
+      <button @click="bkRun(false)" :disabled="!!bk.busy || !bk.server" class="btn-ok" x-text="bk.busy === 'run' ? 'Sauvegarde…' : 'Sauvegarder maintenant'"></button>
+    </div>
+  </header>
+  <div class="flex-1 min-h-0 overflow-auto px-4 lg:px-6 pb-8">
+    <template x-if="bk.status">
+      <div class="mt-4 max-w-5xl space-y-2">
+        <div x-show="!bk.status.git" role="alert" class="rounded-md border border-rose-800 bg-rose-950/50 px-4 py-3 text-sm text-rose-200">Ni historique ni sauvegarde : git est absent du central ou son dépôt est illisible (voir ses journaux).</div>
+        <div x-show="bk.status.git && !bk.status.forge" role="status" class="rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200">
+          Aucune forge réglée : l'historique n'existe que sur ce central et disparaîtrait avec lui.
+          <a href="/reglages" @click="openSetTab('sauvegarde')" class="underline">Régler une forge</a>
+        </div>
+        <div x-show="bk.status.diverged" role="alert" class="rounded-md border border-rose-800 bg-rose-950/50 px-4 py-3 text-sm text-rose-200 flex flex-wrap items-center gap-3">
+          <span class="flex-1 min-w-0">La forge a des versions que ce central n'a pas : les envois sont arrêtés. « Rattraper » les reprend et place celles d'ici par-dessus (jamais d'envoi forcé).</span>
+          <button @click="bkCatchUp()" :disabled="!!bk.busy" class="btn" x-text="bk.busy === 'catchup' ? 'Rattrapage…' : 'Rattraper'"></button>
+        </div>
+        <div x-show="bk.status.push_error && !bk.status.diverged" role="alert" class="rounded-md border border-rose-800 bg-rose-950/50 px-4 py-3 text-sm text-rose-200">
+          Envoi vers la forge en échec : <span class="font-mono text-xs whitespace-pre-wrap" x-text="bk.status.push_error"></span>
+        </div>
+        <div x-show="bkServerState() && bkServerState().outdated" role="status" class="rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200">L'agent de ce serveur est trop ancien pour les sauvegardes : mettez-le à jour.</div>
+        <div x-show="bkServerState() && bkServerState().error" role="alert" class="rounded-md border border-rose-800 bg-rose-950/50 px-4 py-3 text-sm text-rose-200">
+          Dernière sauvegarde de ce serveur en échec : <span x-text="bkServerState() && bkServerState().error"></span>
+        </div>
+        <p x-show="bk.status.forge" class="text-xs text-neutral-500">
+          Branche <code x-text="bk.status.branch"></code>
+          <span x-show="bk.status.pushed" x-text="' · dernier envoi ' + dateTime(bk.status.pushed)"></span>
+          <span x-show="bk.status.unpushed" x-text="' · ' + bk.status.unpushed + ' version(s) pas encore envoyée(s)'"></span>
+        </p>
+      </div>
+    </template>
+
+    <div class="mt-4 grid gap-6 lg:grid-cols-[1fr_18rem] max-w-6xl">
+      <div class="min-w-0">
+        <h2 class="text-sm font-semibold text-neutral-200">Versions</h2>
+        <p class="text-xs text-neutral-500 mt-1">Une version par modification faite depuis cette page ou par MCP ; ce qui a changé à la main est enregistré à part, au plus tard à la modification suivante.</p>
+        <p x-show="!bk.loading && !bk.log.length" class="mt-4 text-sm text-neutral-500">Aucune version pour l'instant : « Sauvegarder maintenant » enregistre l'état actuel.</p>
+        <p x-show="bk.loading && !bk.log.length" class="mt-4 text-sm text-neutral-500">Lecture…</p>
+        <ol class="mt-3 divide-y divide-neutral-800 border-y border-neutral-800">
+          <template x-for="e in bk.log" :key="e.sha">
+            <li>
+              <button @click="bkSelect(e)" class="w-full flex flex-wrap items-baseline gap-x-3 gap-y-1 px-2 py-2 text-left hover:bg-neutral-900/60" :class="bk.sel === e.sha && 'bg-neutral-900'">
+                <span class="text-sm text-neutral-100 tabular-nums" x-text="dateTime(e.date)"></span>
+                <span class="flex-1 min-w-0 truncate text-sm text-neutral-300" :title="e.message" x-text="e.message"></span>
+                <span class="text-xs text-neutral-500" x-text="e.author"></span>
+                <span class="text-xs text-neutral-600" x-text="e.files.length + (e.files.length > 1 ? ' fichiers' : ' fichier')"></span>
+                <code class="text-[11px] text-neutral-600" x-text="short(e.sha)"></code>
+              </button>
+              <div x-show="bk.sel === e.sha" class="px-2 pb-3">
+                <div class="flex flex-wrap items-center gap-2 py-2">
+                  <span class="text-xs text-neutral-500 mr-auto" x-text="e.files.join(' · ')"></span>
+                  <button @click="bkDownload(e)" class="btn text-xs">Télécharger (.tar.gz)</button>
+                  <button x-show="!bkReadOnly()" @click="bkOpenRestore(e)" class="btn-ok text-xs">Restaurer le serveur…</button>
+                </div>
+                <pre class="overflow-auto max-h-[28rem] rounded-md border border-neutral-800 bg-neutral-950 p-3 font-mono text-[12px] leading-5"><template x-for="d in diffLines(bk.diff)" :key="d.i"><div class="whitespace-pre px-1 rounded-sm" :class="{ add: 'bg-emerald-950/60 text-emerald-200', del: 'bg-rose-950/60 text-rose-200', hunk: 'text-sky-400 mt-2', head: 'text-neutral-500', same: 'text-neutral-400' }[d.kind]" x-text="d.l"></div></template><div x-show="bk.diffLoading" class="text-neutral-500">Lecture…</div><div x-show="!bk.diffLoading && !bk.diff" class="text-neutral-500">Aucune différence.</div></pre>
+              </div>
+            </li>
+          </template>
+        </ol>
+      </div>
+      <aside class="min-w-0">
+        <h2 class="text-sm font-semibold text-neutral-200">Fichiers</h2>
+        <p class="text-xs text-neutral-500 mt-1">Ceux qui ont un historique, sites supprimés compris.</p>
+        <div class="mt-3 divide-y divide-neutral-800 border-y border-neutral-800">
+          <template x-for="f in bk.files" :key="f.file">
+            <button @click="openHistory(f.file, f.file, bk.server)" class="w-full flex items-center gap-2 px-1 py-1.5 text-left text-sm hover:bg-neutral-900/60">
+              <code class="flex-1 min-w-0 truncate" :class="f.deleted ? 'text-neutral-500 line-through' : 'text-neutral-200'" x-text="f.file"></code>
+              <span class="text-xs text-neutral-500 tabular-nums" x-text="f.versions"></span>
+            </button>
+          </template>
+        </div>
+      </aside>
+    </div>
+  </div>
+</section>

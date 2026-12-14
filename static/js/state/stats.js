@@ -157,7 +157,7 @@ export const stats = () => ({
       { id: 'live', label: 'Carte en direct de ce site', icon: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9s1.3-6.3 3.8-9z', run: (s) => this.openLogs(s, '/direct') },
       { id: 'open', label: 'Ouvrir le site', icon: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5', when: (s) => s.hosts.length > 0, run: (s) => window.open(this.hrefOf(s.hosts[0]), '_blank', 'noopener') },
       { id: 'edit', write: true, label: 'Modifier', icon: 'M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4', run: (s) => this.openEditor(s) },
-      { id: 'history', label: 'Historique du fichier', icon: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2', run: (s) => this.openHistory(this.siteKey(s), s.hosts[0] || s.name) },
+      { id: 'history', label: 'Historique du fichier', icon: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2', run: (s) => this.openHistory(this.siteKey(s), s.hosts[0] || s.name, s.server) },
       { id: 'delete', write: true, label: 'Supprimer', danger: true, icon: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3', run: (s) => this.askDelete(s, '/sites') },
     ];
   },

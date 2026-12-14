@@ -235,6 +235,7 @@ pub async fn run(cfg: Arc<Config>) -> anyhow::Result<()> {
     futures_util::future::join_all(central.servers.iter().map(|s| central.check(s))).await;
     central.spawn_checks();
     central.backup.start();
+    central.spawn_backup_looks();
     let router = router::app(central.clone());
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
     let names: Vec<&str> = central.servers.iter().map(|s| s.cfg.name.as_str()).collect();

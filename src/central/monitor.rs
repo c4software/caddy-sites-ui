@@ -10,6 +10,12 @@ use std::time::Duration;
 const CHECK_EVERY: u64 = 15;
 /// An agent seen down is checked again this often
 const RETRY_DOWN: Duration = Duration::from_secs(3);
+/// Every server's configuration read for the backups this often (and soon
+/// after the start): its first state, and what changed by hand, kept even
+/// when nobody opens the page
+const BACKUP_LOOK: Duration = Duration::from_secs(3600);
+/// After the start: time for git to be checked and the repository made
+const BACKUP_FIRST: Duration = Duration::from_secs(10);
 impl Central {
     /// The agents not checked lately (nobody used the central), checked
     /// before a request relies on what is known of them
@@ -73,6 +79,20 @@ impl Central {
         if back {
             s.back.notify_waiters();
         }
+    }
+
+    /// Each server read for the backups, at the start then every hour
+    pub fn spawn_backup_looks(self: &Arc<Self>) {
+        let c = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(BACKUP_FIRST).await;
+            loop {
+                // What is known of the agents may be old: the central unused
+                c.fresh(true, None).await;
+                futures_util::future::join_all(c.servers.iter().map(|s| c.backup.look(&c, s))).await;
+                tokio::time::sleep(BACKUP_LOOK).await;
+            }
+        });
     }
 
     /// The agents' checks, all at once
