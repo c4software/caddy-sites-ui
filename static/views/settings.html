@@ -330,7 +330,7 @@
             <template x-for="f in bkForge.ca" :key="f">
               <div class="text-xs text-neutral-500">Autorité épinglée <code x-text="f"></code></div>
             </template>
-            <div x-show="!bkForm.caTouched">
+            <div x-show="!bkForm.caTouched && bkForge.ca_pinned && bkForge.ca_pinned.length">
               <template x-for="f in (bkForge.ca_pinned || [])" :key="'p' + f">
                 <div class="text-xs text-amber-400">Certificat épinglé pour <code x-text="bkForge.ca_pinned_for"></code>, utilisé une fois enregistré <code x-text="f"></code></div>
               </template>

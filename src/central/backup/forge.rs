@@ -162,9 +162,15 @@ pub fn pem_fingerprints(path: &std::path::Path) -> Vec<String> {
     x509_parser::pem::Pem::iter_from_buffer(&b).filter_map(Result::ok).map(|p| tls::fingerprint(&p.contents)).collect()
 }
 
+/// The authority of an HTTPS forge (none for SSH: a certificate pinned is for HTTPS)
+fn https_authority(url: &str) -> String {
+    git::remote(url).ok().filter(|r| r.mode == git::Mode::Https).map_or_default(|r| r.authority)
+}
+
 /// The settings, never a secret: the public key, the hosts trusted, whether
 /// a token is set, the authorities pinned
 pub async fn get_config(State(c): Shared) -> ApiResult {
+    let pinned_for = super::staged::pinned_for(&c.backup.dir);
     let s = c.backup.settings.reading().clone();
     let env = c.backup.repo().env;
     let known = std::fs::read_to_string(env.known_hosts()).unwrap_or_default();
@@ -187,8 +193,8 @@ pub async fn get_config(State(c): Shared) -> ApiResult {
         "known_hosts": hosts,
         "token_set": env.token().is_file(),
         "ca": pem_fingerprints(&c.backup.dir.join("ca.pem")),
-        "ca_pinned": pem_fingerprints(&c.backup.dir.join(super::staged::PINNED)),
-        "ca_pinned_for": super::staged::pinned_for(&c.backup.dir),
+        "ca_pinned": pinned_for.as_ref().map_or_default(|_| pem_fingerprints(&c.backup.dir.join(super::staged::PINNED))),
+        "ca_pinned_for": pinned_for,
     })))
 }
 
@@ -221,7 +227,7 @@ pub async fn test(State(c): Shared, Json(f): Json<Forge>) -> ApiResult {
     }
     let remote = git::remote(&s.url).map_err(bad)?;
     // Its own files: the backups go on meanwhile, and nothing in use changes
-    let staged = Staged::new(&c.backup.dir, f.token.as_deref(), f.ca.as_deref(), &format!("test{}", c.backup.tests.fetch_add(1, Ordering::Relaxed)), &remote.authority).map_err(not_saved)?;
+    let staged = Staged::new(&c.backup.dir, f.token.as_deref(), f.ca.as_deref(), &format!("test{}", c.backup.tests.fetch_add(1, Ordering::Relaxed)), &https_authority(&s.url)).map_err(not_saved)?;
     test_with(&c, &s, &remote, &staged).await
 }
 
@@ -323,7 +329,7 @@ pub async fn put_config(State(c): Shared, Json(f): Json<Forge>) -> ApiResult {
         let _g = c.backup.lock.lock().await;
         let cur = c.backup.settings.reading().clone();
         let s = wanted(&cur, &f)?;
-        let authority = git::remote(&s.url).map_or_default(|r| r.authority);
+        let authority = https_authority(&s.url);
         let staged = Staged::new(&c.backup.dir, f.token.as_deref(), f.ca.as_deref(), "new", &authority).map_err(not_saved)?;
         save(&c, &cur, &s, &f, staged).await?
     };
