@@ -76,6 +76,10 @@ agent (see [Several servers](#several-servers)). Coming from 0.x: [Migrating to 
     server errors, response time percentiles, volume, most requested paths, clients and countries (enough to
     do without a separate log analyser such as GoAccess);
   - animated graph clients → Caddy → sites.
+- **TCP/UDP ports** (page *Ports TCP/UDP*): Caddy relays a port as is (SSH, a database…) with the
+  [caddy-l4](https://github.com/mholt/caddy-l4) module, optionally only for some addresses and refusing those
+  CrowdSec bans. The entries are written to `layer4.caddy`, imported in the global options; the page says
+  whether Docker publishes each port on Caddy's container, and gives the line to add when it does not.
 - **Login, if you want one**: OpenID Connect (code flow with PKCE, users or groups let in), or one user and
   password from the environment; or none, behind Caddy's own protection as before (see *Login*).
 - **MCP server** for an agent: the state, sites, traffic, logs and certificates, and for a token with that right
@@ -200,6 +204,7 @@ conf/
 ├── Caddyfile              global options (admin socket, ACME e-mail), imports the rest
 ├── snippets.caddy         (base): JSON access log + headers; (local): private networks only
 ├── caddy-sites-ui.json    settings edited from the page
+├── layer4.caddy           TCP/UDP ports relayed by Caddy (page Ports TCP/UDP), imported by the global options
 └── sites/
     └── caddy-ui.caddy     the page itself, when UI_HOST is set
 ```
@@ -227,14 +232,16 @@ Then run the agent and the central as in the compose file above, and for the age
    Blocking addresses needs the block snippet imported by your base snippets and `order abort first` in
    the global options (otherwise Caddy aborts after redirections and `forward_auth`): the **Blocages**
    page does both in one checked change. New installations have them already.
+   Relayed TCP/UDP ports need `import layer4.caddy` in the global options (the **Ports TCP/UDP** page adds
+   it) and a Caddy with caddy-l4 (the published image has it); publish each port on Caddy's container.
    For container suggestions in the form, give read access to the Docker API: preferably a socket proxy
    that only allows listing containers (`DOCKER_HOST=tcp://docker-proxy:2375`, e.g. `CONTAINERS=1` with
    tecnativa/docker-socket-proxy), or the socket itself mounted read-only (`/var/run/docker.sock:ro`,
    which still gives full control of Docker to whoever controls this container).
 5. In **Réglages**, pick which of your snippets the form uses. A site file is shown with the form when it only holds what the form writes: the chosen snippets, `request_body`, and a single `reverse_proxy`, `redir`, or `root` + `file_server`. Other files open in the text editor.
 
-The agent runs `caddy validate` with its own Caddy binary: the published image's has the OVH DNS and
-CrowdSec modules besides the standard ones. A configuration that uses a module your Caddy lacks passes the
+The agent runs `caddy validate` with its own Caddy binary: the published image's has the OVH and Cloudflare DNS,
+CrowdSec, rate limiting and caddy-l4 modules besides the standard ones. A configuration that uses a module your Caddy lacks passes the
 check, then fails the reload, and the agent puts the previous files back. With other plugins (DNS providers,
 rate limiting…), build the image on a Caddy image with the same modules:
 
@@ -533,7 +540,7 @@ access token that opens it (see *Access tokens*). Without a token, or with anoth
 token opens it, `/mcp` does not exist.
 
 Read tools: `status`, `overview`, `list_sites`, `get_site` (with its Caddyfile text), `site_stats`,
-`recent_requests`, `search_logs`, `list_certificates`, `list_blocks`, `history`. With the `write` right, also:
+`recent_requests`, `search_logs`, `list_certificates`, `list_blocks`, `list_ports`, `history`. With the `write` right, also:
 `create_site`, `update_site`, `set_site_enabled`, `delete_site`, `block_ip`, `unblock_ip`; sites are given with the
 form's fields (`spec`), and with `raw` also as Caddyfile text. With several servers, `list_servers` gives them and each other tool takes
 a `server` argument (required when the token opens more than one). Each tool is a request to the API, with
@@ -578,7 +585,8 @@ claude mcp add --transport http caddy https://caddy.example.com/mcp --header "Au
 | `GEO_DIR` | `/geo` | DB-IP City Lite database, refreshed monthly; `off` disables geolocation |
 | `CADDY_DATA_DIR` | `/caddy-data` | Caddy's data directory, read-only: certificates (`.crt` files only) |
 | `HEALTH_INTERVAL` | `30` | Seconds between two TCP checks of the targets (at least 5); `0` turns the checks off |
-| `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker API for container suggestions (`unix://` or `tcp://`, one GET of the containers); off when unreachable |
+| `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker API for container suggestions and the ports Caddy publishes (`unix://` or `tcp://`, one GET of the containers); off when unreachable |
+| `CADDY_CONTAINER` | `caddy` | Caddy's container (name or Compose service), for the ports it publishes |
 | `BASE_DOMAIN` | `example.com` | suggested suffix for new sites |
 | `HOME_NAME`, `HOME_LAT`, `HOME_LON` | `Caddy`, Paris | server position on the map |
 | `LISTEN` | `0.0.0.0:8080` | |

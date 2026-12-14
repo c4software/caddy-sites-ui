@@ -2,6 +2,7 @@
 
 pub mod blocks;
 pub mod certs;
+pub mod ports;
 pub mod traffic;
 
 use crate::agent::app::App;

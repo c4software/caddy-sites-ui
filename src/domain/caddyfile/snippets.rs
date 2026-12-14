@@ -59,7 +59,8 @@ pub fn conf_files(conf_dir: &Path, caddyfile: &Path) -> Vec<PathBuf> {
         .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "caddy"))
         .collect();
     files.sort();
-    files.retain(|p| p != caddyfile);
+    // The relayed ports' file holds no snippet, and must never get one
+    files.retain(|p| p != caddyfile && p.file_name().is_none_or(|n| n != crate::domain::ports::FILE));
     files.insert(0, caddyfile.to_path_buf());
     files
 }

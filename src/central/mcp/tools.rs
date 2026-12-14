@@ -78,6 +78,7 @@ pub(super) fn tools(write: bool, raw: bool) -> Vec<Value> {
         ),
         tool("list_certificates", "Certificates", "Certificates Caddy holds, the sites they serve, and hosts without one.", json!({}), &[], false),
         tool("list_blocks", "Blocked addresses", "Addresses and ranges refused by Caddy, with reason and end.", json!({}), &[], false),
+        tool("list_ports", "Relayed TCP/UDP ports", "Ports Caddy relays as is (caddy-l4), their targets and filters, and whether Docker publishes them.", json!({}), &[], false),
         tool("history", "Change history", "Files with a history, or the versions of one file.", json!({ "file": { "type": "string", "description": "e.g. sites/app.caddy" } }), &[], false),
     ];
     if write {
@@ -257,6 +258,7 @@ async fn on_server(app: &Arc<App>, grant: &Grant, tool: &str, args: &Value, srv:
         }
         "list_certificates" => api(app, grant, &srv, Method::GET, "/api/certs", None).await,
         "list_blocks" => api(app, grant, &srv, Method::GET, "/api/blocks", None).await,
+        "list_ports" => api(app, grant, &srv, Method::GET, "/api/ports", None).await,
         "history" => {
             let file = arg_str(args, "file").map_or_default(|f| format!("?file={}", crate::util::text::url_encode(f)));
             api(app, grant, &srv, Method::GET, &format!("/api/history{file}"), None).await

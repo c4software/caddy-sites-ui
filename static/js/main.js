@@ -15,6 +15,7 @@ import { sites } from './state/sites.js';
 import { stats } from './state/stats.js';
 import { palette } from './state/palette.js';
 import { blocks } from './state/blocks.js';
+import { ports } from './state/ports.js';
 import { dashboard } from './state/dashboard.js';
 import { visual } from './state/visual.js';
 import { geomap } from './views/geomap.js';
@@ -29,5 +30,5 @@ document.addEventListener('alpine:init', () => {
   mountDirective(Alpine, { map: geomap, graph });
   // A row's traffic, under its name (the CSP build takes no getter in x-data)
   Alpine.data('siteTraffic', () => ({ get st() { return this.trafficOf(this.s); } }));
-  Alpine.data('ui', () => compose(core(), sites(), feed(), visual(), editor(), history(), certs(), stats(), blocks(), dashboard(), settings(), palette()));
+  Alpine.data('ui', () => compose(core(), sites(), feed(), visual(), editor(), history(), certs(), stats(), blocks(), ports(), dashboard(), settings(), palette()));
 });

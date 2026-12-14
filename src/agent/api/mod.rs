@@ -5,6 +5,7 @@ mod certs;
 mod containers;
 mod history;
 mod overview;
+mod ports;
 mod settings;
 mod sites;
 mod stats;
@@ -102,6 +103,9 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
         .route("/api/blocks", get(blocks::list).post(blocks::add))
         .route("/api/blocks/remove", post(blocks::remove))
         .route("/api/blocks/setup", post(blocks::setup))
+        .route("/api/ports", get(ports::list).post(ports::create))
+        .route("/api/ports/setup", post(ports::setup))
+        .route("/api/ports/{name}", put(ports::update).delete(ports::delete))
         .route("/api/status", get(status::get))
         .route("/api/ips", get(traffic::ips))
         .route("/api/recent", get(traffic::recent))

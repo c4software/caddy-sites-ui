@@ -1,4 +1,5 @@
-//! Running containers, to suggest a target when creating a site. Read-only:
+//! Running containers, to suggest a target when creating a site, and the
+//! ports Caddy's container publishes (page Ports). Read-only:
 //! one GET /containers/json on the Docker API, through its socket
 //! (<unix:///var/run/docker.sock>) or a socket proxy (<tcp://docker-proxy:2375>)
 //! that only allows reading containers. Off when neither is reachable.
@@ -35,6 +36,8 @@ pub fn endpoint(host: &str) -> Option<Endpoint> {
 struct RawPort {
     #[serde(rename = "PrivatePort")]
     private: u16,
+    #[serde(rename = "PublicPort", default)]
+    public: Option<u16>,
     #[serde(rename = "Type", default)]
     kind: Option<String>,
 }
@@ -73,6 +76,8 @@ pub struct Container {
     pub image: String,
     /// TCP ports it listens on (exposed or published), smallest first
     pub ports: Vec<u16>,
+    /// Ports published on the host: (container port, udp)
+    pub published: Vec<(u16, bool)>,
     pub networks: Vec<String>,
 }
 
@@ -85,7 +90,11 @@ pub fn parse(body: &[u8]) -> Result<Vec<Container>, String> {
         .filter_map(|r| {
             let name = r.names.as_ref()?.first()?.trim_start_matches('/').to_string();
             let labels = r.labels.unwrap_or_default();
-            let mut ports: Vec<u16> = r.ports.unwrap_or_default().iter().filter(|p| p.kind.as_deref().is_none_or(|k| k.is_empty() || k == "tcp")).map(|p| p.private).collect();
+            let raw_ports = r.ports.unwrap_or_default();
+            let mut published: Vec<(u16, bool)> = raw_ports.iter().filter(|p| p.public.is_some()).map(|p| (p.private, p.kind.as_deref() == Some("udp"))).collect();
+            published.sort_unstable();
+            published.dedup();
+            let mut ports: Vec<u16> = raw_ports.iter().filter(|p| p.kind.as_deref().is_none_or(|k| k.is_empty() || k == "tcp")).map(|p| p.private).collect();
             ports.sort_unstable();
             ports.dedup();
             let mut networks: Vec<String> = r.net.and_then(|n| n.networks).map_or_default(|n| n.into_keys().collect());
@@ -96,6 +105,7 @@ pub fn parse(body: &[u8]) -> Result<Vec<Container>, String> {
                 project: labels.get("com.docker.compose.project").cloned().unwrap_or_default(),
                 image: r.image.unwrap_or_default(),
                 ports,
+                published,
                 networks,
             })
         })
@@ -180,6 +190,7 @@ mod tests {
         assert_eq!(c.len(), 2);
         assert_eq!(c[0].name, "bare");
         assert_eq!(c[1].ports, vec![3000]);
+        assert_eq!(c[1].published, vec![(3000, false)]);
         assert_eq!((c[1].service.as_str(), c[1].project.as_str()), ("app", "wiki"));
         assert_eq!(c[1].networks, vec!["web", "wiki_default"]);
     }

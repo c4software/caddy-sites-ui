@@ -1,0 +1,86 @@
+<section class="flex flex-col flex-1 min-h-0">
+  <header class="min-h-14 shrink-0 px-4 lg:px-6 py-2 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-neutral-800">
+    <h1 class="hidden lg:block text-lg font-semibold">Ports TCP/UDP</h1>
+    <span class="text-sm text-neutral-500" x-show="pt" x-text="((pt && pt.entries.length) || 0) + ' port' + ((pt && pt.entries.length) > 1 ? 's' : '') + ' relayé' + ((pt && pt.entries.length) > 1 ? 's' : '')"></span>
+    <button x-show="!noWrite && pt && pt.imported" @click="newPort()" class="ml-auto btn-ok px-3">Nouveau port…</button>
+  </header>
+  <div class="flex-1 min-h-0 overflow-auto px-4 lg:px-6 py-5 space-y-5">
+    <div x-show="pt && !pt.imported" class="max-w-3xl rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200">
+      <div class="font-medium">Les ports relayés ne sont pas encore activés</div>
+      <p class="mt-1 text-amber-200/90">Le Caddyfile doit importer <code x-text="pt && pt.file"></code> dans ses options globales (option <code>layer4</code> du module caddy-l4, présent dans l'image).</p>
+      <button x-show="!noWrite" @click="askPortsSetup()" class="mt-3 btn-ok px-3">Activer…</button>
+    </div>
+    <p x-show="pt && pt.imported" class="max-w-4xl text-sm text-neutral-500">Caddy relaie ces ports tels quels (SSH, bases de données, jeux…), sans HTTP ni certificat. Une connexion refusée par un filtre est fermée sans réponse. Chaque port doit aussi être publié par le conteneur de Caddy dans Docker.</p>
+
+    <div x-show="unpublished().length" class="max-w-3xl rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200">
+      <div class="font-medium">Ports non publiés par Docker</div>
+      <p class="mt-1 text-amber-200/90">Caddy les écoute, mais rien n'y arrive de l'extérieur du conteneur. À ajouter aux <code>ports:</code> du service de Caddy, puis <code>docker compose up -d</code> :</p>
+      <pre class="mt-2 rounded bg-neutral-950 px-3 py-2 font-mono text-xs text-neutral-200"><template x-for="p in unpublished()" :key="p.name"><div x-text="composeLine(p)"></div></template></pre>
+    </div>
+
+    <table x-show="pt && pt.entries.length" class="w-full max-w-6xl text-sm">
+      <thead><tr class="text-left text-[11px] uppercase tracking-wider text-neutral-500"><th class="py-2 pr-3 font-medium">Nom</th><th class="py-2 pr-3 font-medium">Port</th><th class="py-2 pr-3 font-medium">Cible</th><th class="py-2 pr-3 font-medium">Accès</th><th class="py-2 pr-3 font-medium">Docker</th><th></th></tr></thead>
+      <tbody>
+        <template x-for="p in (pt && pt.entries) || []" :key="p.name">
+          <tr class="border-t border-neutral-900" :class="p.disabled ? 'opacity-50' : ''">
+            <td class="py-2 pr-3"><div class="font-medium text-neutral-200" x-text="p.name"></div><div class="text-xs text-neutral-500" x-show="p.description" x-text="p.description"></div></td>
+            <td class="py-2 pr-3 font-mono text-neutral-300" x-text="p.port + '/' + portProto(p)"></td>
+            <td class="py-2 pr-3 font-mono text-neutral-300" x-text="p.target"></td>
+            <td class="py-2 pr-3 text-neutral-400" x-text="portFilters(p)"></td>
+            <td class="py-2 pr-3">
+              <span x-show="p.disabled" class="text-neutral-500">désactivé</span>
+              <span x-show="!p.disabled && portPublished(p) === true" class="text-emerald-400">publié</span>
+              <span x-show="!p.disabled && portPublished(p) === false" class="text-amber-400" :title="composeLine(p)">non publié</span>
+              <span x-show="!p.disabled && portPublished(p) === null" class="text-neutral-500">inconnu</span>
+            </td>
+            <td class="py-2 text-right whitespace-nowrap" x-show="!noWrite">
+              <button @click="togglePort(p)" class="btn text-xs text-neutral-300" x-text="p.disabled ? 'Activer' : 'Désactiver'"></button>
+              <button @click="editPort(p)" class="btn text-xs text-neutral-300">Modifier</button>
+              <button @click="askDeletePort(p)" class="btn text-xs text-rose-300">Supprimer</button>
+            </td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+    <p x-show="pt && pt.imported && !pt.entries.length" class="text-sm text-neutral-500">Aucun port relayé.</p>
+    <p x-show="pt" class="text-xs text-neutral-600" x-text="publishedNote()"></p>
+  </div>
+
+  <!-- Add or change one port -->
+  <div x-show="ptEd" x-transition.opacity class="fixed inset-0 z-[1040] bg-black/70 backdrop-blur-sm py-12 px-4 overflow-auto" @mousedown.self="closePort()" @keydown.escape.window="closePort()">
+    <template x-if="ptEd">
+      <form class="mx-auto max-w-lg rounded-xl border border-neutral-800 bg-neutral-900 shadow-2xl p-6 space-y-4" @submit.prevent="savePort()">
+        <h2 class="text-lg font-semibold" x-text="ptEd.old ? 'Modifier ' + ptEd.old : 'Nouveau port relayé'"></h2>
+        <label class="block"><span class="text-xs text-neutral-400">Nom</span>
+          <input x-model="ptEd.form.name" class="mt-1 w-full inp py-2" placeholder="git-ssh" autocomplete="off" required></label>
+        <div class="flex gap-3">
+          <label class="block flex-1"><span class="text-xs text-neutral-400">Port écouté par Caddy</span>
+            <input x-model="ptEd.form.port" inputmode="numeric" class="mt-1 w-full inp py-2 font-mono" placeholder="2222" autocomplete="off" required></label>
+          <div><span class="text-xs text-neutral-400">Protocole</span>
+            <div class="mt-1 flex gap-1.5">
+              <button type="button" @click="ptEd.form.udp = false" class="px-3 py-2 rounded-md border text-sm" :class="!ptEd.form.udp ? 'border-emerald-600 bg-emerald-950/30 text-neutral-100' : 'border-neutral-700 text-neutral-400'">TCP</button>
+              <button type="button" @click="ptEd.form.udp = true" class="px-3 py-2 rounded-md border text-sm" :class="ptEd.form.udp ? 'border-emerald-600 bg-emerald-950/30 text-neutral-100' : 'border-neutral-700 text-neutral-400'">UDP</button>
+            </div>
+          </div>
+        </div>
+        <label class="block"><span class="text-xs text-neutral-400">Cible (hôte:port)</span>
+          <input x-model="ptEd.form.target" list="port-targets" class="mt-1 w-full inp py-2 font-mono" placeholder="forge:22" autocomplete="off" required>
+          <datalist id="port-targets"><template x-for="t in portTargets()" :key="t"><option :value="t"></option></template></datalist></label>
+        <label class="flex items-start gap-2 text-sm" :class="(pt && pt.crowdsec) ? '' : 'opacity-50'">
+          <input type="checkbox" x-model="ptEd.form.crowdsec" :disabled="!(pt && pt.crowdsec) && !ptEd.form.crowdsec" class="mt-0.5">
+          <span>Refuser les adresses bannies par CrowdSec <span x-show="!(pt && pt.crowdsec)" class="text-neutral-500">(CrowdSec absent des options globales)</span></span>
+        </label>
+        <label class="block"><span class="text-xs text-neutral-400">Seulement ces adresses <span class="text-neutral-600">(facultatif, séparées par des espaces ; vide : toutes)</span></span>
+          <input x-model="ptEd.form.allow" class="mt-1 w-full inp py-2 font-mono" placeholder="203.0.113.0/24 198.51.100.7" autocomplete="off"></label>
+        <label class="block"><span class="text-xs text-neutral-400">Description <span class="text-neutral-600">(facultatif)</span></span>
+          <input x-model="ptEd.form.description" maxlength="200" class="mt-1 w-full inp py-2" placeholder="SSH de la forge" autocomplete="off"></label>
+        <p x-show="ptEd.form.port" class="text-xs text-neutral-500">À publier aussi dans Docker (service de Caddy) : <code class="text-neutral-300" x-text="composeDraft()"></code></p>
+        <div x-show="ptEd.error" class="rounded-md border border-rose-800 bg-rose-950/60 px-3 py-2 text-sm text-rose-200" x-text="ptEd.error"></div>
+        <div class="flex justify-end gap-2">
+          <button type="button" @click="closePort()" :disabled="!!ptEd.busy" class="btn disabled:opacity-50">Annuler</button>
+          <button :disabled="!!ptEd.busy" class="btn-ok px-4 disabled:opacity-50" x-text="ptEd.busy ? 'Vérification par Caddy…' : 'Enregistrer'"></button>
+        </div>
+      </form>
+    </template>
+  </div>
+</section>

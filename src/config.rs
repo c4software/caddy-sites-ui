@@ -110,6 +110,8 @@ pub struct Config {
     pub caddy_data_dir: PathBuf,
     /// Docker API for container suggestions: unix:// socket or tcp:// socket proxy
     pub docker: Option<crate::infra::docker::Endpoint>,
+    /// Caddy's container (name or Compose service), for the ports it publishes
+    pub caddy_container: String,
     /// Seconds between two checks of the targets; none: not checked
     pub health_interval: Option<i64>,
     pub base_domain: String,
@@ -312,6 +314,7 @@ impl Config {
             geo_dir: (geo != "off").then(|| PathBuf::from(geo)),
             caddy_data_dir: PathBuf::from(env("CADDY_DATA_DIR", "/caddy-data")),
             docker: crate::infra::docker::endpoint(&env("DOCKER_HOST", "unix:///var/run/docker.sock")),
+            caddy_container: env("CADDY_CONTAINER", "caddy"),
             health_interval: match env("HEALTH_INTERVAL", "30").parse::<u64>() {
                 Ok(0) => None,
                 Ok(s) => Some(i64::try_from(s.max(5)).unwrap_or(i64::MAX)),

@@ -155,7 +155,7 @@ fn accepted(event: &str, data: &str) -> bool {
 }
 
 /// The events an agent sends (`req`: a request, sent without a name)
-const KNOWN: [&str; 6] = ["hello", "req", "sites", "stats", "health", "blocks"];
+const KNOWN: [&str; 7] = ["hello", "req", "sites", "stats", "health", "blocks", "ports"];
 
 /// Server-Sent Events, read as they come in pieces
 #[derive(Default)]

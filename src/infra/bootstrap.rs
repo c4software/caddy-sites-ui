@@ -13,6 +13,8 @@ use crate::config::AccessProfile;
 pub struct Bootstrap {
     pub caddyfile: String,
     pub snippets: String,
+    /// Relayed ports (none yet), imported by the global options
+    pub layer4: String,
     pub saved: Saved,
 }
 
@@ -21,9 +23,10 @@ pub fn bootstrap(admin: &str, email: &str, log_path: &str, sites_subdir: &str) -
     let caddyfile = format!(
         "# Options globales de Caddy. Créé par caddy-sites-ui ; les sites sont dans {sites_subdir}/,\n\
          # les briques communes dans snippets.caddy.\n\
-         {{\n\torder abort first\n\tadmin {admin}\n{email}}}\n\n\
+         {{\n\torder abort first\n\tadmin {admin}\n{email}\t# Ports TCP/UDP (page Ports)\n\timport {l4}\n}}\n\n\
          import snippets.caddy\n\
-         import {sites_subdir}/*.caddy\n"
+         import {sites_subdir}/*.caddy\n",
+        l4 = crate::domain::ports::FILE,
     );
     let snippets = format!(
         "# Briques importées par les sites (import <nom>). Créées par caddy-sites-ui,\n\
@@ -48,7 +51,7 @@ pub fn bootstrap(admin: &str, email: &str, log_path: &str, sites_subdir: &str) -
         },
         ..Default::default()
     };
-    Bootstrap { caddyfile, snippets, saved }
+    Bootstrap { caddyfile, snippets, layer4: crate::domain::ports::render(&[]), saved }
 }
 
 pub fn init_conf(cfg: &Config) -> anyhow::Result<()> {
@@ -69,6 +72,10 @@ pub fn init_conf(cfg: &Config) -> anyhow::Result<()> {
     let snippets = cfg.conf_dir.join("snippets.caddy");
     if !snippets.exists() {
         write_owned(&snippets, b.snippets.as_bytes(), &cfg.conf_dir)?;
+    }
+    let layer4 = cfg.conf_dir.join(crate::domain::ports::FILE);
+    if !layer4.exists() {
+        write_owned(&layer4, b.layer4.as_bytes(), &cfg.conf_dir)?;
     }
     let saved = cfg.conf_dir.join(settings::FILE);
     if !saved.exists() {
@@ -120,6 +127,7 @@ mod tests {
         assert_eq!(nodes[0].children.as_ref().unwrap()[1].tokens, ["admin", "unix//config/admin.sock"]);
         assert!(crate::domain::blocks::abort_first(&b.caddyfile));
         assert!(b.caddyfile.contains("import sites/*.caddy") && !b.caddyfile.contains("email"));
+        assert!(crate::domain::ports::imported(&b.caddyfile) && !b.layer4.contains("layer4 {"));
         let dir = std::env::temp_dir().join(format!("csu-boot-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("Caddyfile"), &b.caddyfile).unwrap();

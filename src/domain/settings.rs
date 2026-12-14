@@ -25,6 +25,9 @@ pub struct Saved {
     pub block_snippet: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<crate::domain::blocks::Block>,
+    /// TCP/UDP ports relayed by Caddy (layer4.caddy)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<crate::domain::ports::Port>,
 }
 
 fn block_snippet() -> String {
@@ -33,7 +36,7 @@ fn block_snippet() -> String {
 
 impl Default for Saved {
     fn default() -> Saved {
-        Saved { roles: Snippets::default(), block_snippet: block_snippet(), blocks: vec![] }
+        Saved { roles: Snippets::default(), block_snippet: block_snippet(), blocks: vec![], ports: vec![] }
     }
 }
 
@@ -86,6 +89,7 @@ pub fn check(saved: &Saved) -> Result<(), String> {
     if let Some(b) = saved.blocks.iter().find(|b| crate::domain::blocks::normalize(&b.ip).as_deref() != Ok(b.ip.as_str())) {
         return Err(format!("adresse bloquée invalide : {}", b.ip));
     }
+    crate::domain::ports::check(&saved.ports)?;
     let s = &saved.roles;
     for n in [&s.tls, &s.tls_no_hsts, &s.sso, &s.public] {
         if !n.is_empty() && !ok_snippet_name(n) {
