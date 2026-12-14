@@ -96,7 +96,7 @@ export const settings = () => ({
   newTok: { name: '', scope: 'read', server: '' },
   shownTok: null,
   /** Being edited */
-  set: { roles: {}, access: [], snippets: [], newAccess: { name: '', label: '', ranges: '' }, newSnip: { name: '', text: '', auto: true } },
+  set: { roles: {}, access: [], snippets: [], newAccess: { name: '', label: '', ranges: '' }, unlimited: '', newSnip: { name: '', text: '', auto: true } },
 
   async loadSettings() {
     const st = await api('GET', '/api/settings');
@@ -110,6 +110,7 @@ export const settings = () => ({
       return { snippet: a.snippet, label: a.label, editable: !exists || !!r, ranges: (r || []).join('\n') };
     });
     this.set.snippets = st.snippets.map((x) => ({ ...x }));
+    this.set.unlimited = (st.unlimited?.entries || []).join('\n');
   },
 
   async settingsEnter() {
@@ -196,6 +197,15 @@ export const settings = () => ({
       ? api('PUT', `/api/access/${encodeURIComponent(a.snippet)}`, { label, ranges: lines(a.ranges) })
       : api('PUT', '/api/settings', this.rolesPayload(this.settings.roles.access.map((x) => (x.snippet === a.snippet ? { ...x, label } : x))))),
     `${a.snippet} enregistré`);
+  },
+
+  /** Addresses the rate limit of the protection snippets leaves alone */
+  saveUnlimited() {
+    return this.settingsRun(() => api('PUT', '/api/unlimited', { ips: lines(this.set.unlimited) }), 'Adresses sans limite enregistrées');
+  },
+
+  get unlimitedProtections() {
+    return (this.settings?.unlimited?.protections || []).filter((p) => p.zones > 0);
   },
 
   removeAccess(a) {

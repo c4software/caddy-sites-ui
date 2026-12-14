@@ -90,6 +90,7 @@ pub fn check(saved: &Saved) -> Result<(), String> {
         return Err(format!("adresse bloquée invalide : {}", b.ip));
     }
     crate::domain::ports::check(&saved.ports)?;
+
     let s = &saved.roles;
     for n in [&s.tls, &s.tls_no_hsts, &s.sso, &s.public, &s.public_skip] {
         if !n.is_empty() && !ok_snippet_name(n) {

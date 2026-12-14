@@ -84,6 +84,19 @@
         <p class="text-[11px] text-neutral-500">Si le snippet existe déjà et ne contient pas que des adresses, il est seulement ajouté à la liste.</p>
         <div class="flex justify-end"><button x-show="!noWrite" @click="addAccess()" class="btn-ok" :disabled="!set.newAccess.name.trim()">Ajouter</button></div>
       </div>
+
+      <h2 class="mt-8 text-sm font-semibold text-neutral-200">Sans limite de débit</h2>
+      <p class="text-xs text-neutral-500 mt-1 max-w-3xl">Adresses que la limite de débit de la protection Internet ne compte pas, par exemple l'adresse d'une box derrière laquelle tout un bureau arrive. CrowdSec et AppSec continuent de les contrôler.</p>
+      <div class="mt-3 rounded-lg border border-neutral-800 p-4 space-y-3">
+        <div x-show="settings && settings.unlimited && !settings.unlimited.managed" class="text-xs text-amber-400">Le snippet sans_limite n'a pas été écrit par cette page : renommez-le ou retirez-le dans l'onglet Snippets.</div>
+        <div x-show="settings && !unlimitedProtections.length" class="text-xs text-neutral-500">Aucun snippet de protection avec une limite de débit n'est choisi dans l'onglet Formulaire : ces adresses ne changeraient rien.</div>
+        <template x-for="p in unlimitedProtections" :key="p.name">
+          <div class="text-xs" :class="p.ready === p.zones ? 'text-neutral-500' : 'text-amber-400'" x-text="p.ready === p.zones ? p.name + ' : limite appliquée sauf à ces adresses' : p.name + ' : sa limite sera modifiée à l’enregistrement (match { import sans_limite })'"></div>
+        </template>
+        <label class="block"><span class="text-xs text-neutral-400">Adresses, une par ligne <span class="text-neutral-600">(IP ou plage CIDR)</span></span>
+          <textarea x-model="set.unlimited" class="mt-1 w-full h-20 inp font-mono text-[12px]" placeholder="192.0.2.254"></textarea></label>
+        <div class="flex justify-end"><button x-show="!noWrite" @click="saveUnlimited()" class="btn-ok" :disabled="settings && settings.unlimited && !settings.unlimited.managed">Enregistrer</button></div>
+      </div>
     </section>
 
     <section role="tabpanel" id="panel-snippets" aria-labelledby="tab-snippets" x-show="settings && setTab === 'snippets'">

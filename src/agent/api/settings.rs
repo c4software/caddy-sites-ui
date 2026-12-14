@@ -24,7 +24,18 @@ pub async fn get(State(app): Shared) -> ApiResult {
         "snippets_file": app.snippets_file(&found),
         "used": app.usage(),
         "file": settings::FILE,
+        "unlimited": crate::agent::service::unlimited::state(&app),
     })))
+}
+
+#[derive(Deserialize)]
+pub struct UnlimitedBody {
+    ips: Vec<String>,
+}
+
+pub async fn put_unlimited(State(app): Shared, Json(body): Json<UnlimitedBody>) -> ApiResult {
+    crate::agent::service::unlimited::write(&app, &body.ips).await?;
+    ok()
 }
 
 pub async fn put_roles(State(app): Shared, Json(roles): Json<Snippets>) -> ApiResult {

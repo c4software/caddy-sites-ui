@@ -99,6 +99,7 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
         .route("/api/render", post(sites::render))
         .route("/api/reload", post(sites::reload))
         .route("/api/settings", get(settings::get).put(settings::put_roles))
+        .route("/api/unlimited", put(settings::put_unlimited))
         .route("/api/access/{name}", put(settings::put_access).delete(settings::delete_access))
         .route("/api/snippets/{name}", put(settings::put_snippet).delete(settings::delete_snippet))
         .route("/api/certs", get(certs::list))

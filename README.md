@@ -403,6 +403,12 @@ Every brick is optional: an empty one hides its option in the form. Access restr
 an IP list are edited as ranges (`private_ranges`, CIDR, single addresses); other snippets are
 edited as text. A snippet still used by a site cannot be removed.
 
+Addresses without rate limit (Access tab): addresses the `rate_limit` of the Internet protection
+bricks does not count, such as the address of a box a whole office comes out of. caddy-sites-ui
+writes them in a `sans_limite` snippet (`not client_ip <addresses>`, or `path *` when there are
+none) and adds `match { import sans_limite }` to each zone of those bricks; CrowdSec and AppSec
+still check them. A zone with a `match` of its own is left to be changed by hand.
+
 The roles are saved in `caddy-sites-ui.json` next to the Caddyfile. The `SNIPPET_*` and
 `ACCESS_SNIPPETS` variables only give the initial values when that file does not exist.
 
