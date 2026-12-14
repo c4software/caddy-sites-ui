@@ -371,10 +371,11 @@ export const backups = () => ({
       const r = await api('PUT', '/api/backup/config', body);
       // A host trusted by itself on its first connection: shown, with its keys
       const h = r.trusted;
-      this.bkTest = h && h.host ? { ok: true, auto: true, host: h.host, fingerprints: h.fingerprints, url: body.url } : null;
       this.toast(r.adopted ? 'Historique de la forge repris, serveurs sauvegardés' : 'Sauvegardes enregistrées');
       if (r.push_error) this.toast('Envoi vers la forge en échec', { message: r.push_error });
+      // (after the reload, which clears it)
       await this.bkForgeLoad();
+      if (h && h.host) this.bkTest = { ok: true, auto: true, host: h.host, fingerprints: h.fingerprints, url: body.url };
     } catch (e) {
       if (e.code === 'remote_not_empty') {
         const n = (e.data && e.data.unpushed) || 0;

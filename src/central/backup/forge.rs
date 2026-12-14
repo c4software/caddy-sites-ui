@@ -225,31 +225,26 @@ pub async fn trust(State(c): Shared, Json(t): Json<Trust>) -> ApiResult {
 /// top). Refused or failed, nothing changes
 pub async fn put_config(State(c): Shared, Json(f): Json<Forge>) -> ApiResult {
     ready(&c)?;
-    // Before the lock: a scan takes seconds
+    // The form first; then, before the lock, the host (a scan takes seconds)
+    wanted(&c.backup.settings.reading().clone(), &f)?;
     let scan = host_scan(&c, &f).await?;
     let mut trusted = Value::Null;
     let (saved, pinned) = {
         let _g = c.backup.lock.lock().await;
         let cur = c.backup.settings.reading().clone();
         let s = wanted(&cur, &f)?;
-        let before = match &scan {
-            Some(sc) => admit(&c, sc)?,
-            None => None,
-        };
         let authority = https_authority(&s.url);
         let staged = Staged::new(&c.backup.dir, f.token.as_deref(), f.ca.as_deref(), "new", &authority).map_err(not_saved)?;
         let pinned = staged.ca.as_deref().map_or_default(pem_fingerprints);
+        // Dropped before the lock: put back under it
+        let mut restore = Restore { path: c.backup.dir.join("known_hosts"), before: None };
+        if let Some(sc) = &scan {
+            restore.before = admit(&c, sc)?;
+        }
         let saved = save(&c, &cur, &s, &f, staged).await;
-        if let (Some(before), Some(sc)) = (before, &scan) {
-            if saved.is_err() {
-                // A host trusted by itself stays only with the forge saved
-                if let Err(e) = crate::util::fs::write_private(&c.backup.dir.join("known_hosts"), &before) {
-                    eprintln!("backup: known_hosts not restored: {e}");
-                }
-            } else {
-                eprintln!("backup: {} trusted on its first connection", crate::util::text::loggable(&sc.token));
-                trusted = json!({ "host": sc.token, "fingerprints": git::fingerprints(&sc.lines) });
-            }
+        if let (true, Some(_), Some(sc)) = (saved.is_ok(), restore.before.take(), &scan) {
+            eprintln!("backup: {} trusted on its first connection", crate::util::text::loggable(&sc.token));
+            trusted = json!({ "host": sc.token, "fingerprints": git::fingerprints(&sc.lines) });
         }
         (saved, pinned)
     };
@@ -290,6 +285,23 @@ async fn host_scan(c: &Central, f: &Forge) -> Result<Option<Scan>, ApiError> {
     }
 }
 
+/// `known_hosts` as it was, put back unless the forge was saved (a request
+/// dropped on the way included): a host trusted by itself stays only with it
+struct Restore {
+    path: std::path::PathBuf,
+    before: Option<String>,
+}
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        if let Some(before) = self.before.take() {
+            if let Err(e) = crate::util::fs::write_private(&self.path, &before) {
+                eprintln!("backup: known_hosts not restored: {e}");
+            }
+        }
+    }
+}
+
 /// Under the backups' lock: the keys of a host never seen added, what
 /// `known_hosts` was before; none if it was trusted meanwhile
 fn admit(c: &Central, sc: &Scan) -> Result<Option<String>, ApiError> {
@@ -298,7 +310,12 @@ fn admit(c: &Central, sc: &Scan) -> Result<Option<String>, ApiError> {
     let known = lines_of(&all, &sc.token);
     if !known.is_empty() {
         let lines: Vec<&str> = sc.lines.lines().collect();
-        return if host_keys(&lines, &known) == HostKeys::Trusted { Ok(None) } else { Err(untrusted(sc.answer(c))) };
+        if host_keys(&lines, &known) == HostKeys::Trusted {
+            return Ok(None);
+        }
+        // Other keys trusted meanwhile: a key changed, shown as such
+        let changed = Scan { token: sc.token.clone(), lines: sc.lines.clone(), state: HostKeys::Changed, known: git::fingerprints(&known.join("\n")) };
+        return Err(untrusted(changed.answer(c)));
     }
     let mut next = all.clone();
     if !next.is_empty() && !next.ends_with('\n') {
