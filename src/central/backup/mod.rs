@@ -8,9 +8,11 @@
 //! change is a « Modification hors de la page », the change itself is its
 //! author's. A backup never fails nor holds up a change.
 
+pub mod api;
 pub mod credential;
 pub mod git;
-mod repo;
+pub mod history;
+pub mod repo;
 pub mod routes;
 pub mod tree;
 #[cfg(test)]
@@ -115,6 +117,16 @@ pub struct Before {
     snap: Option<Snapshot>,
 }
 
+/// A restore of a server running: its count back to even when dropped,
+/// the restore failed or its request given up
+pub struct Restoring<'a>(&'a AtomicU64);
+
+impl Drop for Restoring<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 /// A server's configuration read from its agent at most this often for a look
 const LOOK_EVERY: Duration = Duration::from_secs(30);
 /// Reads around a change wait no longer than this
@@ -198,6 +210,56 @@ impl Backup {
             tokio::spawn(async move { pusher.push_loop().await });
             me.commit_loop(rx).await;
         });
+    }
+
+    /// A restore of this server begins (none if one is running)
+    pub fn restoring(&self, server: &str) -> Option<Restoring<'_>> {
+        let c = self.restoring.get(server)?;
+        let v = c.load(Ordering::SeqCst);
+        if v % 2 == 1 {
+            return None;
+        }
+        c.compare_exchange(v, v + 1, Ordering::SeqCst, Ordering::SeqCst).ok().map(|_| Restoring(c))
+    }
+
+    /// Commits a restore, while it holds its server (the count odd): what was
+    /// there before, then what it wrote. Waits for the commit
+    pub async fn commit_restore(&self, server: &str, before: Option<Snapshot>, after: Option<Snapshot>, author: &str, message: String) -> Result<(), String> {
+        let (tx, rx) = oneshot::channel();
+        let ev = Event { server: server.to_string(), before, after, author: author.to_string(), message, counter: self.counter(server), restore: true, done: Some(tx) };
+        self.tx.send(ev).map_err(|_| "sauvegardes arrêtées".to_string())?;
+        match tokio::time::timeout(Duration::from_secs(60), rx).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(_)) => Err("sauvegardes arrêtées".into()),
+            Err(_) => Err("commit trop lent : il se fera ensuite".into()),
+        }
+    }
+
+    /// « Sauvegarder maintenant »: a server's configuration read and queued
+    pub async fn snapshot_now(&self, c: &super::Central, s: &super::Server) -> Result<(), String> {
+        if !self.covers(s) {
+            return Err(format!("{} : agent hors ligne ou trop ancien", s.cfg.name));
+        }
+        let counter = self.counter(&s.cfg.name);
+        if counter % 2 == 1 {
+            return Err(format!("{} : restauration en cours", s.cfg.name));
+        }
+        let snap = Self::read(c, s, Duration::from_secs(20)).await.map_err(|e| {
+            self.failed(&s.cfg.name, &e);
+            format!("{} : {e}", s.cfg.name)
+        })?;
+        let ev = Event { server: s.cfg.name.clone(), before: Some(snap), after: None, author: String::new(), message: String::new(), counter, restore: false, done: None };
+        self.tx.send(ev).map_err(|_| "sauvegardes arrêtées".to_string())
+    }
+
+    /// Before showing a history: what changed by hand committed first, if
+    /// the agent answers soon (the history is shown either way)
+    pub async fn freshen(&self, c: &super::Central, s: &super::Server) {
+        let _ = tokio::time::timeout(Duration::from_secs(6), async {
+            self.look(c, s).await;
+            self.sync().await;
+        })
+        .await;
     }
 
     fn counter(&self, server: &str) -> u64 {

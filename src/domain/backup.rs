@@ -17,7 +17,7 @@ pub struct Layout {
 }
 
 /// A plain name: one segment, not hidden, nothing a path or a shell would read
-fn plain(name: &str) -> bool {
+pub fn plain(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\']) && !name.chars().any(char::is_control)
 }
 
@@ -46,15 +46,41 @@ impl Layout {
 
     /// The other file of the same site: `sites/a.caddy` ⇄ `sites/a.caddy.off`
     pub fn twin(&self, rel: &str) -> Option<String> {
-        let (dir, file) = rel.split_once('/')?;
-        if dir != self.sites_dir || !plain(file) {
+        let (dir, _) = rel.split_once('/')?;
+        if dir != self.sites_dir {
             return None;
         }
-        let other = match file.strip_suffix(super::sites::DISABLED_EXT) {
-            Some(name) => format!("{name}{}", super::sites::ENABLED_EXT),
-            None => format!("{file}.off"),
-        };
-        site_name(file).map(|_| format!("{dir}/{other}"))
+        site_twin(rel)
+    }
+}
+
+/// A path a backup may hold, whatever the layout: one or two plain names
+pub fn rel_ok(rel: &str) -> bool {
+    match rel.split_once('/') {
+        None => plain(rel),
+        Some((dir, file)) => plain(dir) && plain(file),
+    }
+}
+
+/// The other file of a site in any folder (the history does not know the
+/// layout a commit was made with): `d/a.caddy` ⇄ `d/a.caddy.off`
+pub fn site_twin(rel: &str) -> Option<String> {
+    let (dir, file) = rel.split_once('/')?;
+    if !plain(dir) || !plain(file) {
+        return None;
+    }
+    let other = match file.strip_suffix(super::sites::DISABLED_EXT) {
+        Some(name) => format!("{name}{}", super::sites::ENABLED_EXT),
+        None => format!("{file}.off"),
+    };
+    site_name(file).map(|_| format!("{dir}/{other}"))
+}
+
+/// The enabled name of a site file (`d/a.caddy.off` → `d/a.caddy`), any other path as is
+pub fn site_base(rel: &str) -> String {
+    match rel.strip_suffix(".off") {
+        Some(b) if site_twin(rel).is_some() => b.to_string(),
+        _ => rel.to_string(),
     }
 }
 

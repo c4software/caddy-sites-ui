@@ -89,18 +89,49 @@ fn base(program: &str, env: &Env) -> Command {
     cmd
 }
 
-/// `git -C <repo> args…`, its standard output given with the error too
-/// (`--porcelain` answers there)
-pub async fn git_both(env: &Env, repo: &Path, args: &[&str], limit: Duration) -> Result<String, (String, String)> {
+fn git_cmd(env: &Env, repo: &Path, args: &[&str]) -> Command {
     let mut cmd = base("git", env);
     let safe = format!("safe.directory={}", repo.display());
     // No link ever checked out: a forge's commit could point one outside the repository
-    cmd.args(["-c", "core.hooksPath=/dev/null", "-c", "core.symlinks=false", "-c", &safe, "-c", "credential.helper=", "-c", "http.followRedirects=false"]);
+    cmd.args(["-c", "core.hooksPath=/dev/null", "-c", "core.symlinks=false", "-c", "core.quotePath=false", "-c", &safe, "-c", "credential.helper=", "-c", "http.followRedirects=false"]);
     if env.mode == Mode::Https {
         cmd.args(["-c", "credential.helper=!\"$CSU_BIN\" credential"]);
     }
     cmd.arg("-C").arg(repo).args(args);
-    run_both(cmd, limit).await
+    cmd
+}
+
+/// `git -C <repo> args…`, its standard output given with the error too
+/// (`--porcelain` answers there)
+pub async fn git_both(env: &Env, repo: &Path, args: &[&str], limit: Duration) -> Result<String, (String, String)> {
+    run_both(git_cmd(env, repo, args), limit).await
+}
+
+/// `git -C <repo> args…` given `input`, its output as bytes (archives,
+/// `cat-file --batch`)
+pub async fn git_raw(env: &Env, repo: &Path, args: &[&str], input: Option<Vec<u8>>, limit: Duration) -> Result<Vec<u8>, String> {
+    use tokio::io::AsyncWriteExt as _;
+    let mut cmd = git_cmd(env, repo, args);
+    cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    if input.is_some() {
+        cmd.stdin(std::process::Stdio::piped());
+    }
+    let work = async move {
+        let mut child = cmd.spawn().map_err(|e| format!("lancement impossible : {e}"))?;
+        if let (Some(data), Some(mut stdin)) = (input, child.stdin.take()) {
+            // Written while the output is read: a large answer would fill the pipe otherwise
+            tokio::spawn(async move {
+                let _ = stdin.write_all(&data).await;
+            });
+        }
+        child.wait_with_output().await.map_err(|e| e.to_string())
+    };
+    let out = tokio::time::timeout(limit, work).await.map_err(|_| format!("délai dépassé ({} s)", limit.as_secs()))??;
+    if out.status.success() {
+        Ok(out.stdout)
+    } else {
+        Err(clean(&String::from_utf8_lossy(&out.stderr)))
+    }
 }
 
 async fn run(cmd: Command, limit: Duration) -> Out {

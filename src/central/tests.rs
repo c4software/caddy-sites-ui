@@ -551,3 +551,103 @@ async fn changes_backed_up() {
     let _ = stop.send(());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The history of a server through the central's API: versions, contents,
+/// diffs, an archive, a file restored then the whole server; and MCP's tool
+#[tokio::test]
+#[allow(clippy::many_single_char_names)] // answers read one after the other
+async fn history_and_restore() {
+    use serde_json::json;
+    let (dir, r, c, stop) = central_state("restore").await;
+    c.backup.start();
+    for _ in 0..100 {
+        if c.backup.git_ok.load(std::sync::atomic::Ordering::Relaxed) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let call = |method: &str, path: &str, body: Value| {
+        let mut req = HttpRequest::builder().method(method).uri(path).header("x-requested-by", "caddy-sites-ui").header("content-type", "application/json").body(Body::from(body.to_string())).unwrap();
+        req.extensions_mut().insert(crate::http::protocol::User::named("élise"));
+        let r = r.clone();
+        async move {
+            let res = r.oneshot(req).await.unwrap();
+            let s = res.status();
+            let b = axum::body::to_bytes(res.into_body(), 1 << 24).await.unwrap();
+            (s, serde_json::from_slice::<Value>(&b).unwrap_or_else(|_| json!({ "raw": b.to_vec() })))
+        }
+    };
+    let site = |text: &str| json!({ "name": "one", "raw": format!("one.example {{\n\trespond {text}\n}}\n") });
+    assert_eq!(call("POST", "/api/s/local/sites", site("first")).await.0, StatusCode::OK);
+    assert_eq!(call("PUT", "/api/s/local/sites/one", site("second")).await.0, StatusCode::OK);
+    c.backup.sync().await;
+
+    let (s, v) = call("GET", "/api/backup/log?server=local", json!(null)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let messages: Vec<&str> = v["entries"].as_array().unwrap().iter().map(|e| e["message"].as_str().unwrap()).collect();
+    assert_eq!(messages, ["PUT sites/one", "POST sites", "État initial"]);
+    let sha = |i: usize| v["entries"][i]["sha"].as_str().unwrap().to_string();
+    let (first, initial) = (sha(1), sha(2));
+    let (_, f) = call("GET", "/api/backup/files?server=local", json!(null)).await;
+    assert!(f["files"].as_array().unwrap().iter().any(|x| x["file"] == "sites/one.caddy" && x["versions"] == 2 && x["deleted"] == false), "{f}");
+    let (_, l) = call("GET", "/api/backup/log?server=local&path=sites/one.caddy", json!(null)).await;
+    assert_eq!(l["entries"].as_array().unwrap().len(), 2);
+    let (s, t) = call("GET", &format!("/api/backup/file?server=local&sha={first}&path=sites/one.caddy"), json!(null)).await;
+    assert!(s == StatusCode::OK && t["text"].as_str().unwrap().contains("respond first"), "{t}");
+    let (_, d) = call("GET", &format!("/api/backup/diff?server=local&sha={first}&path=sites/one.caddy&against=current"), json!(null)).await;
+    assert!(d["diff"].as_str().unwrap().contains("-\trespond second\n+\trespond first"), "{d}");
+    let (_, d) = call("GET", &format!("/api/backup/diff?server=local&sha={first}"), json!(null)).await;
+    assert!(d["diff"].as_str().unwrap().contains("+++ b/sites/one.caddy"), "{d}");
+    // Refused: unknown version, a path out of the folder, layer4 alone
+    assert_eq!(call("GET", &format!("/api/backup/file?server=local&sha={}&path=Caddyfile", "0".repeat(40)), json!(null)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(call("GET", &format!("/api/backup/file?server=local&sha={first}&path=../x"), json!(null)).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(call("POST", "/api/backup/restore", json!({ "server": "local", "sha": first, "path": "layer4.caddy" })).await.0, StatusCode::BAD_REQUEST);
+
+    // One file back
+    let ask = json!({ "server": "local", "sha": first, "path": "sites/one.caddy" });
+    let (_, p) = call("POST", "/api/backup/restore/preview", ask.clone()).await;
+    assert_eq!(p["files"]["write"], json!(["sites/one.caddy"]), "{p}");
+    let (s, v) = call("POST", "/api/backup/restore", ask).await;
+    assert!(s == StatusCode::OK && v["commit_error"].is_null(), "{v}");
+    assert!(std::fs::read_to_string(dir.join("sites/one.caddy")).unwrap().contains("respond first"));
+    let (_, v) = call("GET", "/api/backup/log?server=local", json!(null)).await;
+    assert_eq!(v["entries"][0]["message"], format!("Restauration de {} (sites/one.caddy)", &first[..7]));
+    assert_eq!(v["entries"][0]["author"], "élise");
+
+    // Disabled, then the whole server as it first was: the site goes
+    assert_eq!(call("POST", "/api/s/local/sites/one/toggle", json!({ "enabled": false })).await.0, StatusCode::OK);
+    c.backup.sync().await;
+    let (_, l) = call("GET", "/api/backup/log?server=local&path=sites/one.caddy", json!(null)).await;
+    assert_eq!((&l["entries"][0]["off"], &l["entries"][1]["off"]), (&json!(true), &json!(false)), "{l}");
+    let (s, v) = call("POST", "/api/backup/restore", json!({ "server": "local", "sha": initial, "delete_added": false })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(dir.join("sites/one.caddy.off").exists(), "kept without delete_added");
+    let (s, v) = call("POST", "/api/backup/restore", json!({ "server": "local", "sha": initial, "delete_added": true })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(!dir.join("sites/one.caddy.off").exists() && !dir.join("sites/one.caddy").exists());
+    let (_, f) = call("GET", "/api/backup/files?server=local", json!(null)).await;
+    assert!(f["files"].as_array().unwrap().iter().any(|x| x["file"] == "sites/one.caddy" && x["deleted"] == true), "{f}");
+
+    // The archive of a version
+    let req = HttpRequest::builder().uri(format!("/api/backup/archive?server=local&sha={initial}")).body(Body::empty()).unwrap();
+    let res = r.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.headers()["content-type"], "application/gzip");
+    let b = axum::body::to_bytes(res.into_body(), 1 << 24).await.unwrap();
+    assert_eq!(&b[..2], &[0x1f, 0x8b]);
+
+    // MCP: the files with a history, the versions of one
+    let (_, v) = call("POST", "/api/tokens", json!({ "name": "Claude", "scope": "read" })).await;
+    let token = v["token"].as_str().unwrap().to_string();
+    let mcp = |args: Value| {
+        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "history", "arguments": args } }).to_string();
+        let req = HttpRequest::builder().method("POST").uri("/mcp").header("content-type", "application/json").header("accept", "application/json, text/event-stream").header("authorization", format!("Bearer {token}")).body(Body::from(body)).unwrap();
+        let r = r.clone();
+        async move { String::from_utf8(axum::body::to_bytes(r.oneshot(req).await.unwrap().into_body(), 1 << 20).await.unwrap().to_vec()).unwrap() }
+    };
+    let out = mcp(json!({})).await;
+    assert!(out.contains("sites/one.caddy") && out.contains("versions"), "{out}");
+    let out = mcp(json!({ "file": "sites/one.caddy" })).await;
+    assert!(out.contains("Restauration de") && out.contains("POST sites"), "{out}");
+    let _ = stop.send(());
+    let _ = std::fs::remove_dir_all(&dir);
+}

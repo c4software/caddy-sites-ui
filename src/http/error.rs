@@ -13,11 +13,22 @@ pub struct ApiError {
     pub message: String,
     pub detail: String,
     pub section: Option<&'static str>,
+    /// What the page acts on (`restoring`, `agent_outdated`…), with its data
+    pub code: Option<&'static str>,
+    pub data: Option<Value>,
 }
 
 impl ApiError {
     pub fn new(status: StatusCode, message: impl Into<String>, detail: impl Into<String>) -> ApiError {
-        ApiError { status, message: message.into(), detail: detail.into(), section: None }
+        ApiError { status, message: message.into(), detail: detail.into(), section: None, code: None, data: None }
+    }
+
+    /// The same, with a code the page acts on
+    #[must_use]
+    pub fn coded(mut self, code: &'static str, data: Option<Value>) -> ApiError {
+        self.code = Some(code);
+        self.data = data;
+        self
     }
 }
 
@@ -28,6 +39,12 @@ impl IntoResponse for ApiError {
         let mut body = json!({ "error": self.message, "detail": self.detail });
         if let Some(s) = self.section {
             body["section"] = json!(s);
+        }
+        if let Some(c) = self.code {
+            body["code"] = json!(c);
+        }
+        if let Some(d) = self.data {
+            body["data"] = d;
         }
         (self.status, Json(body)).into_response()
     }
@@ -71,6 +88,7 @@ mod tests {
     #[tokio::test]
     async fn section_only_when_known() {
         assert_eq!(body(bad("non")).await, json!({ "error": "non", "detail": "" }));
+        assert_eq!(body(bad("non").coded("restoring", Some(json!({ "n": 1 })))).await, json!({ "error": "non", "detail": "", "code": "restoring", "data": { "n": 1 } }));
         assert_eq!(body(Invalid::access("accès inconnu : x").into()).await, json!({ "error": "accès inconnu : x", "detail": "", "section": "access" }));
     }
 }

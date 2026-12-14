@@ -1,6 +1,7 @@
 //! The central's routes: its own API, the agents' behind it, the login,
 //! MCP and the page
 
+use super::backup::api as backup;
 use super::{auth, mcp, mux, proxy, tokens, web, Central, Server};
 use crate::util::sync::ReadWrite;
 use axum::response::{IntoResponse, Response};
@@ -77,6 +78,16 @@ pub fn api_router(c: Arc<Central>) -> Router<Arc<Central>> {
         .route("/api/tokens/{id}", put(tokens::api::edit).delete(tokens::api::revoke))
         .route("/api/tokens/env/{var}", put(tokens::api::env))
         .route("/api/all/events", get(mux::events))
+        .route("/api/backup/status", get(backup::status))
+        .route("/api/backup/run", axum::routing::post(backup::run))
+        .route("/api/backup/catch-up", axum::routing::post(backup::catch_up))
+        .route("/api/backup/files", get(backup::files))
+        .route("/api/backup/log", get(backup::log))
+        .route("/api/backup/file", get(backup::file))
+        .route("/api/backup/diff", get(backup::diff))
+        .route("/api/backup/archive", get(backup::archive))
+        .route("/api/backup/restore/preview", axum::routing::post(backup::preview))
+        .route("/api/backup/restore", axum::routing::post(backup::restore))
         .route("/api/s/{server}/{*rest}", any(proxy::handle))
         .layer(axum::middleware::from_fn_with_state(c, guard))
         // Configuration and logs are not kept by a cache (the browser's, a proxy's)

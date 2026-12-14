@@ -196,6 +196,37 @@ fn reason(e: &hyper_util::client::legacy::Error) -> String {
     }
 }
 
+/// A POST of JSON to the agent's API, for the central itself, in the name
+/// of `user`: Err(status, the agent's message)
+pub async fn post_json_max(c: &Central, s: &Server, path: &str, body: &Value, user: &str, wait: Duration, max: usize) -> Result<Value, (StatusCode, String)> {
+    let gateway = |e: String| (StatusCode::BAD_GATEWAY, e);
+    let req = axum::http::Request::post(format!("{}{path}", s.cfg.url))
+        .header(header::AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {}", s.cfg.token.0)).map_err(|_| gateway("jeton illisible".into()))?)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-requested-by", "caddy-sites-ui")
+        .header(crate::http::protocol::USER_HEADER, crate::util::text::url_encode(user))
+        .body(Body::from(serde_json::to_vec(body).map_err(|e| gateway(e.to_string()))?))
+        .map_err(|e| gateway(e.to_string()))?;
+    let res = match tokio::time::timeout(wait, c.client.request(req)).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => return Err(gateway(reason(&e))),
+        Err(_) => return Err((StatusCode::GATEWAY_TIMEOUT, format!("pas de réponse en {} s", wait.as_secs()))),
+    };
+    let status = res.status();
+    if status == StatusCode::UNAUTHORIZED {
+        return Err(gateway("jeton d'agent refusé".into()));
+    }
+    let bytes = tokio::time::timeout(wait, axum::body::to_bytes(Body::new(res.into_body()), max)).await.map_err(|_| gateway("réponse trop lente".into()))?.map_err(|e| gateway(e.to_string()))?;
+    let v: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    if status.is_success() {
+        Ok(v)
+    } else {
+        // The agent's own refusal (read only, refused by Caddy…), as it said it
+        let msg = v["error"].as_str().map_or_else(|| format!("réponse {status}"), |e| crate::util::text::cut(e.to_string(), 2000));
+        Err((if status.is_client_error() { status } else { StatusCode::BAD_GATEWAY }, msg))
+    }
+}
+
 /// A GET to the agent's API, for the central itself
 pub async fn get_json(c: &Central, s: &Server, path: &str, wait: Duration) -> Result<Value, String> {
     get_json_max(c, s, path, wait, 1 << 20).await
