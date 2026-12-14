@@ -46,14 +46,11 @@ async fn case(tag: &str, forge: bool) -> Case {
 impl Case {
     fn send(&self, server: &str, before: Option<Snapshot>, after: Option<Snapshot>, author: &str, message: &str) {
         let counter = self.b.counter(server);
-        self.b.tx.send(Event { server: server.into(), before, after, author: author.into(), message: message.into(), counter, done: None }).unwrap();
+        self.b.tx.send(Event { server: server.into(), before, after, author: author.into(), message: message.into(), counter, restore: false, done: None }).unwrap();
     }
 
-    /// Waits for every event sent so far to be committed
     async fn sync(&self) {
-        let (tx, rx) = oneshot::channel();
-        self.b.tx.send(Event { server: "a".into(), before: None, after: None, author: String::new(), message: String::new(), counter: 0, done: Some(tx) }).unwrap();
-        rx.await.unwrap().unwrap();
+        self.b.sync().await;
     }
 
     /// `author: message` of the commits, newest first
@@ -94,7 +91,7 @@ async fn restore_in_between_drops_older_reads() {
     // Read before a restore ended: dropped (the restore's commit holds the state)
     let stale = c.b.counter("a");
     c.b.restoring["a"].fetch_add(2, Ordering::SeqCst);
-    c.b.tx.send(Event { server: "a".into(), before: None, after: Some(snap(&[("Caddyfile", "old")])), author: "x".into(), message: "stale".into(), counter: stale, done: None }).unwrap();
+    c.b.tx.send(Event { server: "a".into(), before: None, after: Some(snap(&[("Caddyfile", "old")])), author: "x".into(), message: "stale".into(), counter: stale, restore: false, done: None }).unwrap();
     c.sync().await;
     assert_eq!(c.log().await, ["élise: État initial"]);
 }
@@ -142,8 +139,94 @@ async fn pushed_diverged_caught_up_adopted() {
     let repo = fresh.b.repo();
     repo.ready().await.unwrap();
     repo.set_remote(&url).await.unwrap();
-    assert!(repo.remote_has_branch().await.unwrap());
+    assert!(repo.remote_has_branch(&url).await.unwrap());
     repo.adopt(&url).await.unwrap();
     assert_eq!(fresh.log().await.len(), 4);
     assert!(!fresh.dir.join("state/backup/repo.tmp").exists() && !fresh.dir.join("state/backup/repo.old").exists());
+}
+
+/// The same file changed here and on the forge: no catching up, all left as it was
+#[tokio::test]
+async fn conflict_leaves_all() {
+    let c = case("conflict", true).await;
+    c.send("a", None, Some(snap(&[("Caddyfile", "1")])), "élise", "one");
+    c.sync().await;
+    c.b.push_now().await;
+    let url = c.b.settings.reading().url.clone();
+    let other = c.dir.join("other");
+    let g = |args: &[&str]| {
+        let out = std::process::Command::new("git").args(["-c", "protocol.file.allow=always", "-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    g(&["clone", "-q", &url, other.to_str().unwrap()]);
+    std::fs::write(other.join("a/Caddyfile"), "theirs").unwrap();
+    g(&["-C", other.to_str().unwrap(), "commit", "-q", "-am", "theirs"]);
+    g(&["-C", other.to_str().unwrap(), "push", "-q", "origin", "HEAD:main"]);
+    c.send("a", None, Some(snap(&[("Caddyfile", "ours")])), "élise", "ours");
+    c.sync().await;
+    let before = c.log().await;
+    let repo = c.b.repo();
+    let held = c.b.lock.lock().await;
+    assert!(repo.catch_up().await.unwrap_err().contains("conflit"));
+    drop(held);
+    assert_eq!(c.log().await, before);
+    assert!(!repo.path.join(".git/rebase-merge").exists() && !repo.path.join(".git/rebase-apply").exists());
+    assert_eq!(std::fs::read_to_string(repo.path.join("a/Caddyfile")).unwrap(), "ours");
+}
+
+/// A forge that cannot be reached is an error, not a divergence
+#[tokio::test]
+async fn push_error_is_not_divergence() {
+    let c = case("unreachable", true).await;
+    c.b.settings.writing().url = format!("file://{}", c.dir.join("nowhere.git").display());
+    let url = c.b.settings.reading().url.clone();
+    c.b.repo().set_remote(&url).await.unwrap();
+    c.send("a", None, Some(snap(&[("Caddyfile", "1")])), "élise", "one");
+    c.sync().await;
+    c.b.push_now().await;
+    let st = c.b.state.reading().clone();
+    assert!(!st.diverged && !st.push_error.is_empty(), "{st:?}");
+}
+
+/// What a stop at a bad time leaves is cleared at start
+#[tokio::test]
+async fn ready_after_a_stop() {
+    use std::os::unix::fs::PermissionsExt;
+    let c = case("ready", false).await;
+    c.send("a", None, Some(snap(&[("Caddyfile", "1")])), "élise", "one");
+    c.sync().await;
+    let repo = c.b.repo();
+    let _held = c.b.lock.lock().await;
+    // Cut while swapping a clone in: only repo.old is left
+    let old = repo.path.with_file_name("repo.old");
+    std::fs::rename(&repo.path, &old).unwrap();
+    std::fs::create_dir_all(repo.path.with_file_name("repo.tmp")).unwrap();
+    repo.ready().await.unwrap();
+    assert!(!old.exists() && !repo.path.with_file_name("repo.tmp").exists());
+    // Cut between writing and committing, with git's lock left
+    std::fs::write(repo.path.join("a/Caddyfile"), "half").unwrap();
+    std::fs::write(repo.path.join("a/stray.caddy"), "x").unwrap();
+    std::fs::write(repo.path.join(".git/index.lock"), "").unwrap();
+    repo.ready().await.unwrap();
+    assert_eq!(std::fs::read_to_string(repo.path.join("a/Caddyfile")).unwrap(), "1");
+    assert!(!repo.path.join("a/stray.caddy").exists() && !repo.path.join(".git/index.lock").exists());
+    assert_eq!(std::fs::metadata(&c.b.dir).unwrap().permissions().mode() & 0o777, 0o700);
+}
+
+/// Links in a server's folder (a forge's commit) are never written through
+#[tokio::test]
+async fn never_through_links() {
+    let c = case("links", false).await;
+    let elsewhere = c.dir.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let a = c.b.repo().path.join("a");
+    std::fs::create_dir_all(&a).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, a.join("sites")).unwrap();
+    std::os::unix::fs::symlink(elsewhere.join("f"), a.join("Caddyfile")).unwrap();
+    snap(&[("Caddyfile", "1"), ("sites/x.caddy", "x")]).write(&a).unwrap();
+    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+    assert!(a.join("sites").is_dir() && !std::fs::symlink_metadata(a.join("sites")).unwrap().file_type().is_symlink());
+    // A file where a folder was, and the other way round
+    snap(&[("Caddyfile", "1"), ("sites", "now a file")]).write(&a).unwrap();
+    assert!(a.join("sites").is_file());
 }

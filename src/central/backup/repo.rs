@@ -33,6 +33,12 @@ impl Repo {
     /// The repository, made if missing; what an interrupted command left cleared
     pub async fn ready(&self) -> Result<(), String> {
         let parent = self.path.parent().ok_or("dossier des sauvegardes invalide")?;
+        // Key, token and configurations: for this user only
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+        }
         // An exchange with a clone that was cut: `repo.old` is the repository
         let old = parent.join("repo.old");
         if old.exists() && !self.path.exists() {
@@ -48,6 +54,12 @@ impl Repo {
         if self.path.join(".git/rebase-merge").exists() || self.path.join(".git/rebase-apply").exists() {
             let _ = self.git(&["rebase", "--abort"]).await;
         }
+        // Files written but not committed (stopped in between): the next read
+        // of each server writes them again, and commits them where they belong
+        if self.git(&["rev-parse", "--verify", "-q", "HEAD"]).await.is_ok() {
+            self.git(&["reset", "-q", "--hard", "HEAD"]).await?;
+        }
+        self.git(&["clean", "-q", "-fd"]).await?;
         Ok(())
     }
 
@@ -87,10 +99,10 @@ impl Repo {
         }
     }
 
-    /// Whether the branch exists on the forge
-    pub async fn remote_has_branch(&self) -> Result<bool, String> {
+    /// Whether the branch exists on a forge (not set as the remote yet)
+    pub async fn remote_has_branch(&self, url: &str) -> Result<bool, String> {
         let r = format!("refs/heads/{}", self.branch);
-        let out = git::git(&self.env, &self.path, &["ls-remote", "--heads", "origin", &r], git::NETWORK).await?;
+        let out = git::git(&self.env, &self.path, &["ls-remote", "--heads", "--", url, &r], git::NETWORK).await?;
         Ok(!out.trim().is_empty())
     }
 
@@ -103,17 +115,17 @@ impl Repo {
 
     /// The local branch named as set (a repository made before the forge was)
     pub async fn name_branch(&self) -> Result<(), String> {
-        self.git(&["branch", "-M", &self.branch]).await.map(|_| ())
+        self.git(&["branch", "-M", "--", &self.branch]).await.map(|_| ())
     }
 
     /// Pushes, never forced. Err(true, why): refused, the forge has commits
-    /// this repository has not
+    /// this repository has not (a hook or a protected branch is another error)
     pub async fn push(&self) -> Result<(), (bool, String)> {
         if self.git(&["rev-parse", "--verify", "-q", "HEAD"]).await.is_err() {
             return Ok(());
         }
         let to = format!("HEAD:refs/heads/{}", self.branch);
-        let out = git::git(&self.env, &self.path, &["push", "-q", "--porcelain", "origin", &to], git::NETWORK).await;
+        let out = git::git_both(&self.env, &self.path, &["push", "--porcelain", "origin", &to], git::NETWORK).await;
         match out {
             Ok(_) => {
                 // The forge's state as known here
@@ -121,8 +133,10 @@ impl Repo {
                 let _ = self.git(&["update-ref", &tracked, "HEAD"]).await;
                 Ok(())
             }
-            Err(e) => {
-                let refused = ["rejected", "non-fast-forward", "fetch first"].iter().any(|w| e.contains(w));
+            Err((porcelain, e)) => {
+                // « !<tab>HEAD:refs/heads/main<tab>[rejected] (fetch first | non-fast-forward) »;
+                // « [remote rejected] » is the forge's refusal, not a divergence
+                let refused = porcelain.lines().any(|l| l.starts_with('!') && l.contains("\t[rejected] (") && (l.ends_with("(fetch first)") || l.ends_with("(non-fast-forward)")));
                 Err((refused, e))
             }
         }
@@ -133,7 +147,8 @@ impl Repo {
         let from = format!("+refs/heads/{0}:refs/remotes/origin/{0}", self.branch);
         git::git(&self.env, &self.path, &["fetch", "-q", "origin", &from], git::NETWORK).await?;
         let onto = format!("refs/remotes/origin/{}", self.branch);
-        if let Err(e) = self.git(&["-c", "user.name=caddy-sites-ui", "-c", &format!("user.email={}", self.email), "rebase", "-q", &onto]).await {
+        let me = (format!("user.name={}", author_name(&self.name)), format!("user.email={}", self.email));
+        if let Err(e) = self.git(&["-c", &me.0, "-c", &me.1, "rebase", "-q", &onto]).await {
             let _ = self.git(&["rebase", "--abort"]).await;
             return Err(format!("conflit avec la forge, rien n'a changé : {e}"));
         }

@@ -41,6 +41,32 @@ pub struct Settings {
     pub email: String,
 }
 
+impl Settings {
+    /// What a stored file may hold that git would refuse, put back to the defaults
+    #[must_use]
+    pub fn cleaned(mut self) -> Settings {
+        let d = Settings::default();
+        if !git::branch_ok(&self.branch) {
+            self.branch = d.branch;
+        }
+        if !email_ok(&self.email) {
+            self.email = d.email;
+        }
+        if repo::author_name(&self.name) == "inconnu" {
+            self.name = d.name;
+        }
+        if self.https_user.is_empty() || !self.https_user.chars().all(|c| c.is_ascii_graphic() && c != ':' && c != '@') {
+            self.https_user = d.https_user;
+        }
+        self
+    }
+}
+
+/// An address git takes as a committer's
+pub fn email_ok(e: &str) -> bool {
+    !e.is_empty() && e.len() <= 200 && !e.chars().any(|c| "<>\n\r\0".contains(c) || c.is_whitespace())
+}
+
 impl Default for Settings {
     fn default() -> Settings {
         Settings { url: String::new(), branch: "main".into(), https_user: "git".into(), name: "caddy-sites-ui".into(), email: "caddy-sites-ui@localhost".into() }
@@ -77,7 +103,9 @@ pub struct Event {
     pub message: String,
     /// Restore count of the server when read
     pub counter: u64,
-    /// A restore: never dropped for the count, and told when committed
+    /// A restore: never dropped for the count
+    pub restore: bool,
+    /// Told when committed
     pub done: Option<oneshot::Sender<Result<(), String>>>,
 }
 
@@ -114,7 +142,7 @@ pub struct Backup {
 impl Backup {
     pub fn new(state_dir: &std::path::Path, servers: &[String]) -> Backup {
         let dir = state_dir.join("backup");
-        let settings = std::fs::read_to_string(dir.join("config.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let settings = std::fs::read_to_string(dir.join("config.json")).ok().and_then(|t| serde_json::from_str::<Settings>(&t).ok()).unwrap_or_default().cleaned();
         let (tx, rx) = mpsc::unbounded_channel();
         Backup {
             dir,
@@ -151,6 +179,8 @@ impl Backup {
         tokio::spawn(async move {
             if !git::available().await {
                 eprintln!("backup: git not found: no history nor backup");
+                // Nothing will be committed: what is sent fails at once
+                drop(me.rx.locked().take());
                 return;
             }
             {
@@ -158,6 +188,7 @@ impl Backup {
                 if let Err(e) = me.repo().ready().await {
                     eprintln!("backup: repository not ready: {e}");
                     me.state.writing().push_error = e;
+                    drop(me.rx.locked().take());
                     return;
                 }
             }
@@ -181,7 +212,8 @@ impl Backup {
 
     /// Whether the changes of this server are backed up
     pub fn covers(&self, s: &super::Server) -> bool {
-        self.git_ok.load(Ordering::Relaxed) && s.seen.reading().backup
+        let seen = s.seen.reading();
+        self.git_ok.load(Ordering::Relaxed) && seen.online && !seen.incompatible && seen.backup
     }
 
     /// Before a change: the configuration as it is (none while a restore runs)
@@ -205,12 +237,15 @@ impl Backup {
         if before.is_none() && after.is_none() {
             return;
         }
-        let _ = self.tx.send(Event { server: name.clone(), before, after, author: author.to_string(), message, counter, done: None });
+        let _ = self.tx.send(Event { server: name.clone(), before, after, author: author.to_string(), message, counter, restore: false, done: None });
     }
 
     /// A look at a server (its history opened): what changed by hand since
     /// the last commit, at most every 30 s
     pub async fn look(&self, c: &super::Central, s: &super::Server) {
+        if !self.covers(s) {
+            return;
+        }
         let name = &s.cfg.name;
         {
             let mut looked = self.looked.locked();
@@ -221,7 +256,7 @@ impl Backup {
         }
         let b = self.before(c, s).await;
         if let Some(snap) = b.snap {
-            let _ = self.tx.send(Event { server: name.clone(), before: Some(snap), after: None, author: String::new(), message: String::new(), counter: b.counter, done: None });
+            let _ = self.tx.send(Event { server: name.clone(), before: Some(snap), after: None, author: String::new(), message: String::new(), counter: b.counter, restore: false, done: None });
         }
     }
 
@@ -234,20 +269,21 @@ impl Backup {
             let _g = self.lock.lock().await;
             let repo = self.repo();
             let mut ev = Some(ev);
+            let mut made = false;
             // All that came in meanwhile, under one hold of the lock
             while let Some(e) = ev.take().or_else(|| rx.try_recv().ok()) {
-                let _ = self.commit(&repo, e).await;
+                made |= self.commit(&repo, e).await.unwrap_or(false);
             }
-            if !self.settings.reading().url.is_empty() {
+            if made && !self.settings.reading().url.is_empty() {
                 self.push.notify_one();
             }
         }
     }
 
-    /// Commits one event (under the lock)
-    async fn commit(&self, repo: &Repo, mut ev: Event) -> Result<(), String> {
+    /// Commits one event (under the lock): whether a commit was made
+    async fn commit(&self, repo: &Repo, mut ev: Event) -> Result<bool, String> {
         let done = ev.done.take();
-        let res = self.commit_event(repo, &ev, done.is_some()).await;
+        let res = self.commit_event(repo, &ev).await;
         let name = &ev.server;
         match &res {
             Ok(true) => {
@@ -262,16 +298,15 @@ impl Backup {
                 self.failed(name, e);
             }
         }
-        let res = res.map(|_| ());
         if let Some(d) = done {
-            let _ = d.send(res.clone());
+            let _ = d.send(res.clone().map(|_| ()));
         }
         res
     }
 
-    async fn commit_event(&self, repo: &Repo, ev: &Event, restore: bool) -> Result<bool, String> {
+    async fn commit_event(&self, repo: &Repo, ev: &Event) -> Result<bool, String> {
         // A restore came in between: its own commit holds the state
-        if !restore && self.counter(&ev.server) != ev.counter {
+        if !ev.restore && self.counter(&ev.server) != ev.counter {
             return Ok(false);
         }
         let mut made = false;
@@ -298,10 +333,11 @@ impl Backup {
 
     /// Pushes to the forge, if one is set and the forge has not diverged
     pub async fn push_now(&self) {
+        let _g = self.lock.lock().await;
+        // Read under the lock: the forge may have changed while waiting for it
         if self.settings.reading().url.is_empty() || self.state.reading().diverged {
             return;
         }
-        let _g = self.lock.lock().await;
         let res = self.repo().push().await;
         let mut st = self.state.writing();
         match res {
@@ -316,16 +352,19 @@ impl Backup {
         }
     }
 
-    /// Waits for every event queued so far to be committed
-    #[cfg(test)]
+    /// Waits for every event queued so far to be committed (at once when
+    /// nothing commits)
     pub async fn sync(&self) {
         let (tx, rx) = oneshot::channel();
-        let _ = self.tx.send(Event { server: String::new(), before: None, after: None, author: String::new(), message: String::new(), counter: 0, done: Some(tx) });
+        let _ = self.tx.send(Event { server: String::new(), before: None, after: None, author: String::new(), message: String::new(), counter: 0, restore: false, done: Some(tx) });
         let _ = rx.await;
     }
 
-    /// Waits for the commit or push running (the central stops)
+    /// The central stops: what is queued is committed, a push running ends
     pub async fn settled(&self) {
+        if self.git_ok.load(Ordering::Relaxed) {
+            let _ = tokio::time::timeout(Duration::from_secs(20), self.sync()).await;
+        }
         drop(self.lock.lock().await);
     }
 }

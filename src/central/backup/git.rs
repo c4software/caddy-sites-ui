@@ -58,14 +58,7 @@ pub type Out = Result<String, String>;
 
 /// `git -C <repo> args…`
 pub async fn git(env: &Env, repo: &Path, args: &[&str], limit: Duration) -> Out {
-    let mut cmd = base("git", env);
-    let safe = format!("safe.directory={}", repo.display());
-    cmd.args(["-c", "core.hooksPath=/dev/null", "-c", &safe, "-c", "credential.helper=", "-c", "http.followRedirects=false"]);
-    if env.mode == Mode::Https {
-        cmd.args(["-c", "credential.helper=!\"$CSU_BIN\" credential"]);
-    }
-    cmd.arg("-C").arg(repo).args(args);
-    run(cmd, limit).await
+    git_both(env, repo, args, limit).await.map_err(|(_, e)| e)
 }
 
 /// A program with the environment of the backups
@@ -96,14 +89,36 @@ fn base(program: &str, env: &Env) -> Command {
     cmd
 }
 
-async fn run(mut cmd: Command, limit: Duration) -> Out {
-    let out = tokio::time::timeout(limit, cmd.output()).await.map_err(|_| format!("délai dépassé ({} s)", limit.as_secs()))?.map_err(|e| format!("lancement impossible : {e}"))?;
+/// `git -C <repo> args…`, its standard output given with the error too
+/// (`--porcelain` answers there)
+pub async fn git_both(env: &Env, repo: &Path, args: &[&str], limit: Duration) -> Result<String, (String, String)> {
+    let mut cmd = base("git", env);
+    let safe = format!("safe.directory={}", repo.display());
+    // No link ever checked out: a forge's commit could point one outside the repository
+    cmd.args(["-c", "core.hooksPath=/dev/null", "-c", "core.symlinks=false", "-c", &safe, "-c", "credential.helper=", "-c", "http.followRedirects=false"]);
+    if env.mode == Mode::Https {
+        cmd.args(["-c", "credential.helper=!\"$CSU_BIN\" credential"]);
+    }
+    cmd.arg("-C").arg(repo).args(args);
+    run_both(cmd, limit).await
+}
+
+async fn run(cmd: Command, limit: Duration) -> Out {
+    run_both(cmd, limit).await.map_err(|(_, e)| e)
+}
+
+async fn run_both(mut cmd: Command, limit: Duration) -> Result<String, (String, String)> {
+    let out = tokio::time::timeout(limit, cmd.output())
+        .await
+        .map_err(|_| (String::new(), format!("délai dépassé ({} s)", limit.as_secs())))?
+        .map_err(|e| (String::new(), format!("lancement impossible : {e}")))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        Ok(stdout)
     } else {
         let err = String::from_utf8_lossy(&out.stderr);
-        let err = if err.trim().is_empty() { String::from_utf8_lossy(&out.stdout) } else { err };
-        Err(clean(&err))
+        let err = if err.trim().is_empty() { clean(&stdout) } else { clean(&err) };
+        Err((stdout, err))
     }
 }
 
@@ -202,7 +217,9 @@ pub struct Remote {
 /// or `https://…`; never another transport, an option, nor credentials
 pub fn remote(url: &str) -> Result<Remote, String> {
     let bad = |why: &str| Err(format!("adresse du dépôt refusée : {why}"));
-    if url.starts_with('-') || url.chars().any(|c| c.is_control() || c.is_whitespace()) || url.contains("::") {
+    // « transport::address » runs a helper; an IPv6 address has « :: » only after a scheme
+    let schemed = url.starts_with("https://") || url.starts_with("ssh://");
+    if url.starts_with('-') || url.chars().any(|c| c.is_control() || c.is_whitespace()) || (!schemed && url.contains("::")) {
         return bad("caractère ou forme interdits");
     }
     let host_ok = |h: &str| !h.is_empty() && !h.starts_with('-') && h.chars().all(|c| c.is_ascii_alphanumeric() || ".-[]:".contains(c));
@@ -240,6 +257,10 @@ pub fn remote(url: &str) -> Result<Remote, String> {
     // [v6]:port, or name:port
     let (host, port) = if let Some(end) = hostport.strip_prefix('[').and_then(|r| r.find(']')) {
         let (h, after) = hostport.split_at(end + 2);
+        let inner = &h[1..h.len() - 1];
+        if inner.is_empty() || !inner.contains(':') || !(after.is_empty() || after.starts_with(':')) {
+            return bad("hôte invalide");
+        }
         (h, after.strip_prefix(':'))
     } else {
         match hostport.split_once(':') {
@@ -254,6 +275,8 @@ pub fn remote(url: &str) -> Result<Remote, String> {
     if !host_ok(host) {
         return bad("hôte invalide");
     }
+    // The host as ssh-keyscan takes it: without the brackets of an IPv6 address
+    let host = host.trim_start_matches('[').trim_end_matches(']');
     Ok(Remote { mode, authority: hostport.to_ascii_lowercase(), host: host.to_ascii_lowercase(), port })
 }
 
@@ -287,6 +310,8 @@ mod tests {
         assert_eq!((r.mode, r.authority.as_str(), r.port), (Mode::Ssh, "forge.example:2222", Some(2222)));
         let r = remote("https://forge.example:8443/team/conf.git").unwrap();
         assert_eq!((r.mode, r.authority.as_str(), r.host.as_str(), r.port), (Mode::Https, "forge.example:8443", "forge.example", Some(8443)));
+        let r = remote("ssh://git@[2001:db8::1]:2222/a.git").unwrap();
+        assert_eq!((r.authority.as_str(), r.host.as_str(), r.port), ("[2001:db8::1]:2222", "2001:db8::1", Some(2222)));
         // (file:// is refused too, but allowed in tests for a local forge)
         for no in [
             "",
@@ -297,6 +322,9 @@ mod tests {
             "https://forge.example",
             "https://forge.example/",
             "git@-oProxyCommand=x:a.git",
+            "https://[::1]junk/a.git",
+            "https://[]/a.git",
+            "ssh://git@[forge]/a.git",
             "-oProxyCommand=x@host:a",
             "git@forge.example:",
             "git@forge.example:-a",

@@ -50,12 +50,34 @@ impl Snapshot {
         Snapshot { files }
     }
 
-    /// Makes a server's folder hold exactly these files
+    /// Makes a server's folder hold exactly these files. Nothing is written
+    /// through a link: any found here (none is ever written) is taken away
     pub fn write(&self, dir: &Path) -> std::io::Result<()> {
+        if is_link(dir) {
+            std::fs::remove_file(dir)?;
+        }
         std::fs::create_dir_all(dir)?;
+        for e in std::fs::read_dir(dir)?.flatten() {
+            if is_link(&e.path()) {
+                std::fs::remove_file(e.path())?;
+            } else if e.file_type().is_ok_and(|t| t.is_dir()) {
+                for f in std::fs::read_dir(e.path())?.flatten() {
+                    if is_link(&f.path()) {
+                        std::fs::remove_file(f.path())?;
+                    }
+                }
+            }
+        }
         for (rel, p) in walk(dir) {
             if !self.files.contains_key(&rel) {
                 std::fs::remove_file(p)?;
+            }
+        }
+        // Folders left empty go (git does not keep them), before writing: one
+        // may bear the name of a file now
+        for e in std::fs::read_dir(dir)?.flatten() {
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                let _ = std::fs::remove_dir(e.path());
             }
         }
         for (rel, text) in &self.files {
@@ -63,20 +85,14 @@ impl Snapshot {
             if let Some(parent) = p.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            // Never through a link (none is ever written here)
-            if std::fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink()) {
-                std::fs::remove_file(&p)?;
-            }
             std::fs::write(&p, text)?;
-        }
-        // Folders left empty go (git does not keep them)
-        for e in std::fs::read_dir(dir)?.flatten() {
-            if e.file_type().is_ok_and(|t| t.is_dir()) {
-                let _ = std::fs::remove_dir(e.path());
-            }
         }
         Ok(())
     }
+}
+
+fn is_link(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
 }
 
 /// Regular files of a folder and of its folders, by relative path
