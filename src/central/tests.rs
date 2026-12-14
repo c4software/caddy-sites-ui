@@ -32,7 +32,9 @@ async fn agent_read_only() {
         async move { r.oneshot(req).await.unwrap() }
     };
     let ping = body_of(send("GET", "/api/ping").await).await;
-    assert_eq!(ping["read_only"], true);
+    assert_eq!((&ping["read_only"], &ping["backup"]), (&serde_json::json!(true), &serde_json::json!(true)));
+    assert_eq!(send("GET", "/api/backup").await.status(), StatusCode::OK);
+    assert_eq!(send("POST", "/api/backup/restore").await.status(), StatusCode::FORBIDDEN);
     assert_eq!(send("POST", "/api/reload").await.status(), StatusCode::FORBIDDEN);
     assert_eq!(send("DELETE", "/api/sites/x").await.status(), StatusCode::FORBIDDEN);
     assert_ne!(send("POST", "/api/render").await.status(), StatusCode::FORBIDDEN);

@@ -48,7 +48,7 @@ pub async fn gate(State(app): State<Arc<App>>, mut req: Request, next: Next) -> 
 /// What the central asks every few seconds: out of `guard`, never waits
 /// for a change being checked by Caddy
 async fn ping(State(app): State<Arc<App>>) -> Json<serde_json::Value> {
-    Json(json!({ "api": API, "version": env!("CARGO_PKG_VERSION"), "server": app.cfg.agent_name, "read_only": app.cfg.agent_read_only }))
+    Json(json!({ "api": API, "version": env!("CARGO_PKG_VERSION"), "server": app.cfg.agent_name, "read_only": app.cfg.agent_read_only, "backup": true }))
 }
 
 pub fn router(app: Arc<App>) -> Router {

@@ -1,9 +1,9 @@
 //! HTTP API, under /api. Reads are GET; every change goes through `guard`.
 
+mod backup;
 mod blocks;
 mod certs;
 mod containers;
-mod history;
 mod overview;
 mod ports;
 mod settings;
@@ -38,6 +38,9 @@ pub(super) type Shared = State<Arc<App>>;
 /// stream is not one: its first message holds the sites)
 const TRAFFIC: [&str; 3] = ["/api/ips", "/api/recent", "/api/search"];
 
+/// The one change whose body may be a whole configuration
+const RESTORE: &str = "/api/backup/restore";
+
 
 /// Changes need the `x-requested-by` header: a cross-site form cannot send
 /// it without a CORS preflight, which this server never accepts. They run
@@ -63,7 +66,9 @@ async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Respons
         return next.run(req).await;
     }
     let (parts, body) = req.into_parts();
-    let bytes = match tokio::time::timeout(crate::http::security::BODY_TIMEOUT, axum::body::to_bytes(body, crate::http::security::MAX_BODY)).await {
+    // A restore carries a whole configuration
+    let max = if parts.method == Method::POST && parts.uri.path() == RESTORE { backup::MAX_BODY } else { crate::http::security::MAX_BODY };
+    let bytes = match tokio::time::timeout(crate::http::security::BODY_TIMEOUT, axum::body::to_bytes(body, max)).await {
         Ok(Ok(b)) => b,
         Ok(Err(_)) => return crate::http::error::refuse(StatusCode::PAYLOAD_TOO_LARGE, "Requête trop grande ou interrompue"),
         Err(_) => return crate::http::error::refuse(StatusCode::REQUEST_TIMEOUT, "Requête trop lente"),
@@ -100,9 +105,8 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
         .route("/api/access/{name}", put(settings::put_access).delete(settings::delete_access))
         .route("/api/snippets/{name}", put(settings::put_snippet).delete(settings::delete_snippet))
         .route("/api/certs", get(certs::list))
-        .route("/api/history", get(history::list))
-        .route("/api/history/version", get(history::version))
-        .route("/api/history/restore", post(history::restore))
+        .route("/api/backup", get(backup::get))
+        .route(RESTORE, post(backup::restore).layer(axum::extract::DefaultBodyLimit::max(backup::MAX_BODY)))
         .route("/api/stats/{name}", get(stats::site))
         .route("/api/overview", get(overview::get))
         .route("/api/containers", get(containers::list))
@@ -156,4 +160,120 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A request with a JSON body: status and answer
+    async fn call(r: &Router, method: &str, path: &str, body: &serde_json::Value) -> (StatusCode, serde_json::Value) {
+        use tower::ServiceExt;
+        let req = axum::http::Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-type", "application/json")
+            .header(crate::http::security::REQUESTED_BY, crate::http::security::REQUESTED_BY_VALUE)
+            .body(if method == "GET" { Body::empty() } else { Body::from(body.to_string()) })
+            .unwrap();
+        let res = r.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+
+    #[tokio::test]
+    async fn backup_and_restore() {
+        use serde_json::json;
+        let (dir, r, app) = app_state("backup");
+        std::fs::write(dir.join("snippets.caddy"), "(base) {\n}\n").unwrap();
+        std::fs::write(dir.join("sites/a.caddy"), "a.example {\n}\n").unwrap();
+        std::fs::write(dir.join("sites/b.caddy.off"), "b.example {\n}\n").unwrap();
+        std::fs::write(dir.join("notes.txt"), "not a backup").unwrap();
+        std::os::unix::fs::symlink("/etc/hostname", dir.join("sites/link.caddy")).unwrap();
+        let (st, v) = call(&r, "GET", "/api/backup", &json!({})).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        let files: Vec<&str> = v["files"].as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(files, ["Caddyfile", "sites/a.caddy", "sites/b.caddy.off", "snippets.caddy"]);
+        assert_eq!((v["caddyfile"].as_str(), v["sites_dir"].as_str()), (Some("Caddyfile"), Some("sites")));
+
+        // A site restored disabled: its enabled file goes; another taken away
+        let body = json!({ "files": { "sites/a.caddy.off": "a.example {\n\trespond 1\n}\n" }, "delete": ["sites/b.caddy.off", "sites/gone.caddy"] });
+        let (st, v) = call(&r, "POST", "/api/backup/restore", &body).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!((v["written"].as_u64(), v["deleted"].as_u64()), (Some(1), Some(2)));
+        assert!(!dir.join("sites/a.caddy").exists() && dir.join("sites/a.caddy.off").exists() && !dir.join("sites/b.caddy.off").exists());
+
+        // The settings follow their file
+        let mut saved = app.saved();
+        saved.blocks.push(serde_json::from_value(json!({ "ip": "192.0.2.1", "added": 1 })).unwrap());
+        let text = serde_json::to_string(&saved).unwrap();
+        let (st, v) = call(&r, "POST", "/api/backup/restore", &json!({ "files": { "caddy-sites-ui.json": text } })).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(app.blocks().len(), 1);
+        let (st, _) = call(&r, "POST", "/api/backup/restore", &json!({ "delete": ["caddy-sites-ui.json"] })).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(app.blocks().is_empty() && !dir.join("caddy-sites-ui.json").exists());
+
+        // Refused: outside the backup, through a link, both written and taken away
+        for body in [
+            json!({ "files": { "../x.caddy": "" } }),
+            json!({ "files": { ".git/config": "" } }),
+            json!({ "files": { "notes.txt": "" } }),
+            json!({ "files": { "sites/link.caddy": "" } }),
+            json!({ "files": { "sites/c.caddy": "" }, "delete": ["sites/c.caddy"] }),
+            json!({ "files": { "caddy-sites-ui.json": "{" } }),
+        ] {
+            let (st, v) = call(&r, "POST", "/api/backup/restore", &body).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{body} {v}");
+        }
+        assert_eq!(std::fs::read_to_string("/etc/hostname").ok(), std::fs::read_to_string(dir.join("sites/link.caddy")).ok());
+
+        // A twin that is a link is never followed nor taken away
+        std::os::unix::fs::symlink("/etc/hostname", dir.join("sites/t.caddy.off")).unwrap();
+        let (st, _) = call(&r, "POST", "/api/backup/restore", &json!({ "files": { "sites/t.caddy": "t {\n}\n" } })).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert!(std::fs::symlink_metadata(dir.join("sites/t.caddy.off")).unwrap().file_type().is_symlink() && !dir.join("sites/t.caddy").exists());
+        // Settings that parse but are refused: nothing written
+        let mut bad = app.saved();
+        bad.blocks.push(serde_json::from_value(json!({ "ip": "not an address", "added": 1 })).unwrap());
+        let (st, _) = call(&r, "POST", "/api/backup/restore", &json!({ "files": { "caddy-sites-ui.json": serde_json::to_string(&bad).unwrap() } })).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        // Too big for any route but the restore; the restore takes more than 2 MiB
+        let big = "x".repeat(3 << 20);
+        let (st, _) = call(&r, "PUT", "/api/settings", &json!({ "pad": big })).await;
+        assert_eq!(st, StatusCode::PAYLOAD_TOO_LARGE);
+        let (st, v) = call(&r, "POST", "/api/backup/restore", &json!({ "files": { "sites/big.caddy": format!("# {big}\nbig {{\n}}\n") } })).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+
+        // Refused by Caddy: nothing changed
+        std::fs::write(dir.join("fail-validate"), "").unwrap();
+        let (st, _) = call(&r, "POST", "/api/backup/restore", &json!({ "files": { "sites/a.caddy": "x" } })).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(!dir.join("sites/a.caddy").exists() && dir.join("sites/a.caddy.off").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn backup_sites_directory() {
+        use serde_json::json;
+        // Missing: made by a restore
+        let (dir, r, _) = app_state("backup-mkdir");
+        std::fs::remove_dir_all(dir.join("sites")).unwrap();
+        let (st, v) = call(&r, "POST", "/api/backup/restore", &json!({ "files": { "sites/a.caddy": "a {\n}\n" } })).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert!(dir.join("sites/a.caddy").is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
+        // A link: neither read nor written through
+        let (dir, r, _) = app_state("backup-link");
+        let elsewhere = dir.with_extension("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("x.caddy"), "secret").unwrap();
+        std::fs::remove_dir_all(dir.join("sites")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, dir.join("sites")).unwrap();
+        let (st, v) = call(&r, "GET", "/api/backup", &json!({})).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(v["files"].get("sites/x.caddy").is_none(), "{v}");
+        for body in [json!({ "files": { "sites/a.caddy": "a {\n}\n" } }), json!({ "delete": ["sites/x.caddy"] })] {
+            let (st, _) = call(&r, "POST", "/api/backup/restore", &body).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+        }
+        assert!(!elsewhere.join("a.caddy").exists() && elsewhere.join("x.caddy").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&elsewhere).unwrap();
+    }
 }

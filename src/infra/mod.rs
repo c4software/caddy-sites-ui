@@ -7,5 +7,4 @@ pub mod crowdsec;
 pub mod docker;
 pub mod geo;
 pub mod health;
-pub mod history;
 pub mod logs;

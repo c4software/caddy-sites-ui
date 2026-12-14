@@ -2,7 +2,6 @@
 //! Any failure puts the files back as they were (and reloads them).
 
 use crate::config::Config;
-use crate::infra::history::{self, History};
 use crate::util::fs::write_owned;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -24,8 +23,6 @@ pub struct Failure {
 pub struct Caddy {
     cfg: Arc<Config>,
     lock: Mutex<()>,
-    /// Versions of the files changed through `apply`
-    pub history: History,
 }
 
 /// Keeps the useful part of caddy's output: its error lines, without colors
@@ -78,7 +75,7 @@ const NOBODY: u32 = 65534;
 
 impl Caddy {
     pub fn new(cfg: Arc<Config>) -> Caddy {
-        Caddy { history: History::new(&cfg.conf_dir, &cfg.caddyfile, &cfg.sites_dir), cfg, lock: Mutex::new(()) }
+        Caddy { cfg, lock: Mutex::new(()) }
     }
 
     /// The Caddyfile turned into JSON (imports, snippets, globs, {$VAR}) by
@@ -220,7 +217,6 @@ impl Caddy {
                 },
             });
         }
-        self.record(&saved);
         Ok(())
     }
 
@@ -228,32 +224,6 @@ impl Caddy {
     fn refused(&self, detail: String, saved: &[(PathBuf, Option<Vec<u8>>)]) -> Failure {
         let more = self.restore(saved);
         Failure { message: "Caddy refuse la configuration : rien n'a été modifié".into(), detail: detail + &more }
-    }
-
-    /// Keeps a version of each file changed. A site enabled or disabled
-    /// changes path, not content: before and after are read under both paths.
-    fn record(&self, saved: &[(PathBuf, Option<Vec<u8>>)]) {
-        let mut keys: Vec<String> = Vec::new();
-        for (path, _) in saved {
-            if let Some(k) = self.history.key(path) {
-                if !keys.contains(&k) {
-                    keys.push(k);
-                }
-            }
-        }
-        for key in keys {
-            let before = saved
-                .iter()
-                .filter(|(p, _)| self.history.key(p).as_deref() == Some(&*key))
-                .find_map(|(p, old)| old.as_deref().map(|b| (String::from_utf8_lossy(b), history::is_off(p))));
-            let after = self.history.current(&key);
-            let state = |content, off| history::State { content, off };
-            let before = before.as_ref().map(|(c, off)| state(c, *off));
-            let after = after.as_ref().map(|(p, c)| state(c, history::is_off(p)));
-            if let Err(e) = self.history.record_key(&key, before, after) {
-                eprintln!("history: {key} not recorded: {e}");
-            }
-        }
     }
 
     /// Waits for the change running, if any: its files may still be put back

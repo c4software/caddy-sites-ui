@@ -21,8 +21,3 @@ pub fn slot(ts: f64, unit: i64) -> i64 {
 pub fn now_secs() -> i64 {
     i64::try_from(since_epoch().as_secs()).unwrap_or(i64::MAX)
 }
-
-/// Unix time, milliseconds
-pub fn now_ms() -> u64 {
-    u64::try_from(since_epoch().as_millis()).unwrap_or(u64::MAX)
-}
