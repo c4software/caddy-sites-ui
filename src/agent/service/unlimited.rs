@@ -12,10 +12,10 @@ use serde::Serialize;
 #[derive(Serialize)]
 pub struct Protection {
     pub name: String,
-    /// Zones of its `rate_limit` blocks
-    pub zones: usize,
-    /// Those that leave the addresses alone
-    pub ready: usize,
+    /// Zones of its `rate_limit` blocks: leaving the addresses alone (ready),
+    /// with a `match` of their own (custom, left to change by hand)
+    #[serde(flatten)]
+    pub zones: unlimited::Zones,
 }
 
 #[derive(Serialize)]
@@ -59,8 +59,7 @@ pub fn state(app: &App) -> State {
         .into_iter()
         .filter_map(|n| found.iter().find(|s| s.name == n))
         .map(|s| {
-            let (zones, ready) = unlimited::zones(&s.body);
-            Protection { name: s.name.clone(), zones, ready }
+            Protection { name: s.name.clone(), zones: unlimited::zones(&s.body) }
         })
         .collect();
     let entries = current(&found);
@@ -103,8 +102,7 @@ pub async fn write(app: &App, entries: &[String]) -> Result<(), ApiError> {
     };
     for name in protection_names(app, &found) {
         let Some(s) = found.iter().find(|s| s.name == name) else { continue };
-        let (zones, ready) = unlimited::zones(&s.body);
-        if zones == ready {
+        if !unlimited::zones(&s.body).to_change() {
             continue;
         }
         let i = index(app.cfg.conf_dir.join(&s.file), &mut files)?;

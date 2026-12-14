@@ -204,6 +204,14 @@ export const settings = () => ({
     return this.settingsRun(() => api('PUT', '/api/unlimited', { ips: lines(this.set.unlimited) }), 'Adresses sans limite enregistrées');
   },
 
+  /** What saving does to a protection snippet's zones */
+  unlimitedText(p) {
+    const custom = p.custom ? ` ; ${p.custom} zone${p.custom > 1 ? 's' : ''} avec un match propre, à adapter à la main (import sans_limite)` : '';
+    if (p.zones > p.ready + p.custom) return `${p.name} : sa limite sera modifiée à l’enregistrement (match { import sans_limite })${custom}`;
+    return `${p.name} : ${p.ready ? 'limite appliquée sauf à ces adresses' : 'non modifié à l’enregistrement'}${custom}`;
+  },
+  unlimitedWarn(p) { return p.zones !== p.ready; },
+
   get unlimitedProtections() {
     return (this.settings?.unlimited?.protections || []).filter((p) => p.zones > 0);
   },
