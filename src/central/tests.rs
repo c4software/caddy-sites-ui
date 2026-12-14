@@ -395,6 +395,13 @@ async fn status_token_gate() {
     assert_eq!(go("GET", "/api/s/a/sites", true).await.unwrap().status(), StatusCode::UNAUTHORIZED);
     assert_eq!(go("GET", "/api/s/zz/status", true).await.unwrap().status(), StatusCode::UNAUTHORIZED);
     assert_eq!(go("GET", "/api/s/a/status/x", true).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    // The history and the backups: the page's session only, whatever the token
+    let (_, reader) = c.tokens.create("Claude".into(), crate::central::tokens::Scope::Raw, None).unwrap();
+    for (m, path) in [("GET", "/api/backup/log?server=a"), ("GET", "/api/backup/archive?server=a"), ("POST", "/api/backup/restore"), ("GET", "/api/backup/status")] {
+        assert_eq!(go(m, path, true).await.unwrap().status(), StatusCode::UNAUTHORIZED, "{path}");
+        let req = HttpRequest::builder().method(m).uri(path).header("host", "localhost").header("authorization", format!("Bearer {reader}"));
+        assert_eq!(r.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap().status(), StatusCode::UNAUTHORIZED, "{path}");
+    }
     // Several servers: each one's, and the totals
     let res = go("GET", "/api/status", true).await.unwrap();
     assert_eq!(res.status(), StatusCode::OK);

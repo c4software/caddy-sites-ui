@@ -269,6 +269,9 @@ async fn history(app: &Arc<App>, srv: &str, file: Option<&str>) -> Result<Value,
         }
         Some(f) => {
             let entries = repo.log(srv, Some(f)).await.map_err(Fail::Tool)?;
+            if entries.is_empty() && outdated {
+                return Err(Fail::Tool("agent trop ancien pour l'historique : mettez-le à jour".into()));
+            }
             Ok(json!(entries.iter().map(|e| json!({ "sha": e.sha, "date": e.date, "author": e.author, "message": e.message, "deleted": e.deleted, "off": e.off })).collect::<Vec<_>>()))
         }
     }
