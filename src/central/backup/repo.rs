@@ -111,7 +111,8 @@ impl Repo {
     /// Whether the branch exists on a forge (not set as the remote yet)
     pub async fn remote_has_branch(&self, url: &str) -> Result<bool, String> {
         let r = format!("refs/heads/{}", self.branch);
-        let out = git::git(&self.env, &self.path, &["ls-remote", "--heads", "--", url, &r], git::NETWORK).await?;
+        // Outside the repository: it may be being swapped for a clone
+        let out = git::git(&self.env, &self.env.dir, &["ls-remote", "--heads", "--", url, &r], git::NETWORK).await?;
         Ok(!out.trim().is_empty())
     }
 

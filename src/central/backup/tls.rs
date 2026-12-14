@@ -75,10 +75,12 @@ fn presented_within(host: &str, port: u16, limit: Duration) -> Result<Vec<Vec<u8
     let mut last = format!("{host} : adresse introuvable");
     let mut tcp = None;
     for addr in (host, port).to_socket_addrs().map_err(|e| format!("{host} : {e}"))? {
-        if left().is_zero() {
+        let rem = left();
+        if rem.is_zero() {
+            last = "délai dépassé".into();
             break;
         }
-        match std::net::TcpStream::connect_timeout(&addr, left().min(Duration::from_secs(5))) {
+        match std::net::TcpStream::connect_timeout(&addr, rem.min(Duration::from_secs(5))) {
             Ok(t) => {
                 tcp = Some(t);
                 break;

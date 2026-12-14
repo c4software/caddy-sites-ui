@@ -55,8 +55,10 @@ impl Staged {
 
     /// In place of those in use
     pub fn keep(&mut self) -> std::io::Result<()> {
-        for (new, to) in std::mem::take(&mut self.made) {
-            std::fs::rename(&new, &to)?;
+        // Each one forgotten once in place: those left are taken away by Drop
+        while let Some((new, to)) = self.made.last() {
+            std::fs::rename(new, to)?;
+            self.made.pop();
         }
         for p in std::mem::take(&mut self.cleared) {
             if let Err(e) = std::fs::remove_file(&p) {
