@@ -52,6 +52,10 @@ pub struct Candidate {
 
 /// The certificates presented by `host:port` (blocking: run apart)
 pub fn presented(host: &str, port: u16) -> Result<Vec<Vec<u8>>, String> {
+    presented_within(host, port, Duration::from_secs(15))
+}
+
+fn presented_within(host: &str, port: u16, limit: Duration) -> Result<Vec<Vec<u8>>, String> {
     use std::net::ToSocketAddrs as _;
     // Only read, never trusted: post-quantum key exchange (aws-lc) is not needed here
     #[allow(deprecated)]
@@ -64,12 +68,29 @@ pub fn presented(host: &str, port: u16) -> Result<Vec<Vec<u8>>, String> {
         .with_custom_certificate_verifier(recorder.clone())
         .with_no_client_auth();
     let name = ServerName::try_from(host.to_string()).map_err(|_| "nom d'hôte invalide".to_string())?;
-    let addr = (host, port).to_socket_addrs().map_err(|e| format!("{host} : {e}"))?.next().ok_or_else(|| format!("{host} : adresse introuvable"))?;
-    let mut tcp = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(10)).map_err(|e| format!("connexion impossible : {e}"))?;
-    tcp.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
-    tcp.set_write_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
+    // Each address in turn (an IPv6 one may not be reachable from here)
+    let mut last = format!("{host} : adresse introuvable");
+    let mut tcp = None;
+    for addr in (host, port).to_socket_addrs().map_err(|e| format!("{host} : {e}"))? {
+        match std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(10)) {
+            Ok(t) => {
+                tcp = Some(t);
+                break;
+            }
+            Err(e) => last = format!("connexion impossible : {e}"),
+        }
+    }
+    let mut tcp = tcp.ok_or(last)?;
+    // The whole exchange within the limit, however slowly the server answers
+    let end = std::time::Instant::now() + limit;
     let mut conn = rustls::ClientConnection::new(Arc::new(cfg), name).map_err(|e| e.to_string())?;
     while conn.is_handshaking() {
+        let left = end.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err("échange TLS trop lent".into());
+        }
+        tcp.set_read_timeout(Some(left)).map_err(|e| e.to_string())?;
+        tcp.set_write_timeout(Some(left)).map_err(|e| e.to_string())?;
         conn.complete_io(&mut tcp).map_err(|e| format!("échange TLS interrompu : {e}"))?;
     }
     let seen = recorder.seen.lock().map_err(|_| "certificats illisibles".to_string())?;
@@ -143,15 +164,23 @@ mod tests {
         assert!(pem_ok(CA) && pem_ok(&format!("{LEAF}{CA}")));
     }
 
-    /// A forge whose certificate no system trusts: read all the same
+    /// A forge whose certificate no system trusts: read all the same (over
+    /// IPv6 too, where this machine has it)
     #[test]
     fn read_from_a_server() {
+        serve_and_read("127.0.0.1");
+        if std::net::TcpListener::bind("[::1]:0").is_ok() {
+            serve_and_read("::1");
+        }
+    }
+
+    fn serve_and_read(host: &str) {
         #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         // A key made for this test only
         let key = rustls::pki_types::PrivateKeyDer::Pkcs8(include_bytes!("testdata/leaf-test-only.key.der").to_vec().into());
         let cfg = rustls::ServerConfig::builder_with_provider(provider).with_safe_default_protocol_versions().unwrap().with_no_client_auth().with_single_cert(vec![der(LEAF).into(), der(CA).into()], key).unwrap();
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = std::net::TcpListener::bind((host, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
             let (mut tcp, _) = listener.accept().unwrap();
@@ -162,8 +191,14 @@ mod tests {
                 }
             }
         });
-        let chain = presented("127.0.0.1", port).unwrap();
+        let chain = presented(host, port).unwrap();
         assert_eq!(chain, [der(LEAF), der(CA)]);
+        // A server that never answers: given up
+        let mute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = mute.local_addr().unwrap().port();
+        let started = std::time::Instant::now();
+        assert!(presented_within("127.0.0.1", port, Duration::from_millis(300)).is_err() && started.elapsed() < Duration::from_secs(5));
+        drop(mute);
         assert!(authority(&chain).is_some());
         assert!(presented("127.0.0.1", 1).is_err());
     }

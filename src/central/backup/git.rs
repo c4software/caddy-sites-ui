@@ -21,7 +21,7 @@ pub const LOCAL: Duration = Duration::from_secs(30);
 pub const NETWORK: Duration = Duration::from_secs(60);
 
 /// How the forge is reached
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     Ssh,
@@ -39,6 +39,8 @@ pub struct Env {
     pub https_user: String,
     /// CA of an HTTPS forge, when not one of the system's
     pub ca: Option<PathBuf>,
+    /// File of the HTTPS token
+    pub token: PathBuf,
 }
 
 impl Env {
@@ -49,7 +51,7 @@ impl Env {
         self.dir.join("known_hosts")
     }
     pub fn token(&self) -> PathBuf {
-        self.dir.join("token")
+        self.token.clone()
     }
 }
 

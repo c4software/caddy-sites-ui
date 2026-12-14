@@ -397,7 +397,7 @@ async fn status_token_gate() {
     assert_eq!(go("GET", "/api/s/a/status/x", true).await.unwrap().status(), StatusCode::UNAUTHORIZED);
     // The history and the backups: the page's session only, whatever the token
     let (_, reader) = c.tokens.create("Claude".into(), crate::central::tokens::Scope::Raw, None).unwrap();
-    for (m, path) in [("GET", "/api/backup/log?server=a"), ("GET", "/api/backup/archive?server=a"), ("POST", "/api/backup/restore"), ("GET", "/api/backup/status")] {
+    for (m, path) in [("GET", "/api/backup/log?server=a"), ("GET", "/api/backup/archive?server=a"), ("POST", "/api/backup/restore"), ("GET", "/api/backup/status"), ("GET", "/api/backup/config"), ("PUT", "/api/backup/config"), ("POST", "/api/backup/key"), ("POST", "/api/backup/test"), ("POST", "/api/backup/trust")] {
         assert_eq!(go(m, path, true).await.unwrap().status(), StatusCode::UNAUTHORIZED, "{path}");
         let req = HttpRequest::builder().method(m).uri(path).header("host", "localhost").header("authorization", format!("Bearer {reader}"));
         assert_eq!(r.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap().status(), StatusCode::UNAUTHORIZED, "{path}");
@@ -696,7 +696,10 @@ async fn backups_started(c: &Central) {
 /// one only when asked; secrets never given back
 #[tokio::test]
 async fn forge_settings() {
+    use crate::central::backup::{git::Mode, Pending};
+    use crate::util::sync::Locked;
     use serde_json::json;
+    use std::os::unix::fs::PermissionsExt;
     let call = |r: &Router, method: &str, path: &str, body: Value| {
         let req = HttpRequest::builder().method(method).uri(path).header("x-requested-by", "caddy-sites-ui").header("content-type", "application/json").body(Body::from(body.to_string())).unwrap();
         let r = r.clone();
@@ -740,9 +743,10 @@ async fn forge_settings() {
     backups_started(&c2).await;
     assert_eq!(call(&r2, "POST", "/api/s/local/sites", site("two")).await.0, StatusCode::OK);
     c2.backup.sync().await;
-    let (s, v) = call(&r2, "PUT", "/api/backup/config", json!({ "url": url })).await;
+    let (s, v) = call(&r2, "PUT", "/api/backup/config", json!({ "url": url, "token": "not-kept" })).await;
     assert_eq!((s, &v["code"], &v["data"]["unpushed"]), (StatusCode::CONFLICT, &json!("remote_not_empty"), &json!(2)), "{v}");
     assert_eq!(c2.backup.settings.reading().url, "", "nothing kept when refused");
+    assert!(!c2.backup.dir.join("token").exists() && !c2.backup.dir.join("token.new").exists());
     let (s, v) = call(&r2, "PUT", "/api/backup/config", json!({ "url": url, "adopt_remote": true })).await;
     assert!(s == StatusCode::OK && v["adopted"] == true, "{v}");
     let repo = c2.backup.repo();
@@ -752,8 +756,67 @@ async fn forge_settings() {
     let (s, _) = call(&r2, "PUT", "/api/backup/config", json!({ "url": "" })).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(c2.backup.repo().commits().await, 3);
+    // Another branch, no forge: the local one renamed
+    assert_eq!(call(&r2, "PUT", "/api/backup/config", json!({ "url": "", "branch": "conf" })).await.0, StatusCode::OK);
+    let head = crate::central::backup::git::git(&repo.env, &repo.path, &["symbolic-ref", "--short", "HEAD"], crate::central::backup::git::LOCAL).await.unwrap();
+    assert_eq!(head.trim(), "conf");
+    // A second, empty forge: the history pushed there, on its branch
+    let bare2 = dir2.with_extension("forge2.git");
+    let _ = std::fs::remove_dir_all(&bare2);
+    assert!(std::process::Command::new("git").args(["init", "-q", "--bare"]).arg(&bare2).status().unwrap().success());
+    let (s, v) = call(&r2, "PUT", "/api/backup/config", json!({ "url": format!("file://{}", bare2.display()) })).await;
+    assert!(s == StatusCode::OK && v["push_error"] == "", "{v}");
+    let pushed = std::process::Command::new("git").args(["--git-dir", bare2.to_str().unwrap(), "rev-list", "--count", "conf"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&pushed.stdout).trim(), "3");
+
+    // Refused or failed: the secrets in use stay as they were
+    let token = c.backup.dir.join("token");
+    let (s, _) = call(&r, "PUT", "/api/backup/config", json!({ "url": format!("file://{}", dir.join("nowhere.git").display()), "token": "other" })).await;
+    assert_eq!(s, StatusCode::BAD_GATEWAY);
+    assert_eq!(std::fs::read_to_string(&token).unwrap(), "secret-for-test");
+    assert!(!c.backup.dir.join("token.new").exists() && c.backup.settings.reading().url == url);
+    for bad in [json!({ "url": url, "email": "a b" }), json!({ "url": url, "name": " " }), json!({ "url": url, "https_user": "a:b" }), json!({ "url": url, "ca": "nope" }), json!({ "url": url, "token": "ok", "ca": "nope" })] {
+        assert_eq!(call(&r, "PUT", "/api/backup/config", bad.clone()).await.0, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    assert_eq!(std::fs::read_to_string(&token).unwrap(), "secret-for-test");
+    // An authority pasted, then taken away; the token too
+    let ca = include_str!("backup/testdata/ca.pem");
+    let fp = "50:9E:50:7B:79:62:B3:9B:E9:E8:C2:E0:6E:2D:54:3B:BA:0B:DF:FD:40:9A:A4:9E:51:E2:AF:6F:A7:BD:27:48";
+    assert_eq!(call(&r, "PUT", "/api/backup/config", json!({ "url": url, "ca": ca })).await.0, StatusCode::OK);
+    assert_eq!(call(&r, "GET", "/api/backup/config", json!(null)).await.1["ca"], json!([fp]));
+    assert_eq!(call(&r, "PUT", "/api/backup/config", json!({ "url": url, "ca": "", "token": "" })).await.0, StatusCode::OK);
+    let (_, v) = call(&r, "GET", "/api/backup/config", json!(null)).await;
+    assert_eq!((&v["ca"], &v["token_set"]), (&json!([]), &json!(false)));
+
+    // Trusting what a test showed, and that only
+    let cand = || {
+        let der = x509_parser::pem::parse_x509_pem(ca.as_bytes()).unwrap().1.contents;
+        crate::central::backup::tls::authority(&[der]).unwrap()
+    };
+    let shown = |mode, host: &str, p| {
+        c.backup.pending.locked().insert((mode, host.to_string()), (std::time::Instant::now(), p));
+    };
+    let https = "https://forge.example/a.git";
+    shown(Mode::Https, "forge.example", Pending::Https(cand()));
+    assert_eq!(call(&r, "POST", "/api/backup/trust", json!({ "url": https, "fingerprints": ["AA"] })).await.0, StatusCode::BAD_REQUEST);
+    // Used once: test again
+    assert_eq!(call(&r, "POST", "/api/backup/trust", json!({ "url": https, "fingerprints": [fp] })).await.0, StatusCode::BAD_REQUEST);
+    shown(Mode::Https, "forge.example", Pending::Https(cand()));
+    // Not what was shown for SSH
+    assert_eq!(call(&r, "POST", "/api/backup/trust", json!({ "url": "git@forge.example:a.git", "fingerprints": [fp] })).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(call(&r, "POST", "/api/backup/trust", json!({ "url": https, "fingerprints": [] })).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(call(&r, "POST", "/api/backup/trust", json!({ "url": https, "fingerprints": [fp] })).await.0, StatusCode::OK);
+    assert_eq!(std::fs::metadata(c.backup.dir.join("ca.pem")).unwrap().permissions().mode() & 0o777, 0o600);
+    let line = "forge.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICl7K4/aw6fzfMzGLZc8aMppMvtK2A2qaiQKexYLZW6Q\n";
+    shown(Mode::Ssh, "forge.example", Pending::Ssh(line.into()));
+    let (s, v) = call(&r, "POST", "/api/backup/trust", json!({ "url": "git@forge.example:a.git", "fingerprints": ["ssh-ed25519 SHA256:0/cdbPZ5zQsbnpR0aB9iKCFJTRVflQGNlEpsOeYl0fI"] })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (_, v) = call(&r, "GET", "/api/backup/config", json!(null)).await;
+    assert_eq!(v["known_hosts"], json!([{ "host": "forge.example", "fingerprint": "ssh-ed25519 SHA256:0/cdbPZ5zQsbnpR0aB9iKCFJTRVflQGNlEpsOeYl0fI" }]));
+    assert_eq!(std::fs::metadata(c.backup.dir.join("known_hosts")).unwrap().permissions().mode() & 0o777, 0o600);
+
     let _ = (stop.send(()), stop2.send(()));
-    for d in [dir, dir2, bare] {
+    for d in [dir, dir2, bare, bare2] {
         let _ = std::fs::remove_dir_all(d);
     }
 }

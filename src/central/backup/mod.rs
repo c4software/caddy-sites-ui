@@ -15,6 +15,7 @@ pub mod git;
 pub mod history;
 pub mod repo;
 pub mod routes;
+pub mod settings;
 pub mod tls;
 pub mod tree;
 #[cfg(test)]
@@ -22,60 +23,15 @@ mod tests;
 
 use crate::util::sync::{Locked, ReadWrite};
 use repo::Repo;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot, Notify};
+pub use settings::{email_ok, Settings};
 use tree::Snapshot;
-
-/// What the settings page sets
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct Settings {
-    /// The forge's repository; empty: kept here only
-    pub url: String,
-    pub branch: String,
-    /// User name given with an HTTPS token
-    pub https_user: String,
-    /// Committer of the backups
-    pub name: String,
-    pub email: String,
-}
-
-impl Settings {
-    /// What a stored file may hold that git would refuse, put back to the defaults
-    #[must_use]
-    pub fn cleaned(mut self) -> Settings {
-        let d = Settings::default();
-        if !git::branch_ok(&self.branch) {
-            self.branch = d.branch;
-        }
-        if !email_ok(&self.email) {
-            self.email = d.email;
-        }
-        if repo::author_name(&self.name) == "inconnu" {
-            self.name = d.name;
-        }
-        if self.https_user.is_empty() || !self.https_user.chars().all(|c| c.is_ascii_graphic() && c != ':' && c != '@') {
-            self.https_user = d.https_user;
-        }
-        self
-    }
-}
-
-/// An address git takes as a committer's
-pub fn email_ok(e: &str) -> bool {
-    !e.is_empty() && e.len() <= 200 && !e.chars().any(|c| "<>\n\r\0".contains(c) || c.is_whitespace())
-}
-
-impl Default for Settings {
-    fn default() -> Settings {
-        Settings { url: String::new(), branch: "main".into(), https_user: "git".into(), name: "caddy-sites-ui".into(), email: "caddy-sites-ui@localhost".into() }
-    }
-}
 
 /// How the backups of a server went
 #[derive(Clone, Debug, Default, Serialize)]
@@ -160,7 +116,7 @@ pub struct Backup {
     push: Notify,
     looked: Mutex<HashMap<String, Instant>>,
     /// Host keys and certificates shown by a test, by host
-    pub pending: Mutex<HashMap<String, Pending>>,
+    pub pending: Mutex<HashMap<(git::Mode, String), (Instant, Pending)>>,
 }
 
 impl Backup {
@@ -189,14 +145,6 @@ impl Backup {
         self.repo_for(&s)
     }
 
-    /// Settings kept and in use from now on
-    pub fn save_settings(&self, s: &Settings) -> std::io::Result<()> {
-        let text = serde_json::to_string_pretty(s).map_err(std::io::Error::other)?;
-        crate::util::fs::write_private(&self.dir.join("config.json"), &text)?;
-        *self.settings.writing() = s.clone();
-        Ok(())
-    }
-
     /// The repository with these settings
     pub fn repo_for(&self, s: &Settings) -> Repo {
         let s = s.clone();
@@ -208,6 +156,7 @@ impl Backup {
             host: remote.map_or_default(|r| r.authority),
             https_user: s.https_user.clone(),
             ca: ca.is_file().then_some(ca),
+            token: self.dir.join("token"),
         };
         Repo { path: self.dir.join("repo"), env, branch: s.branch, name: s.name, email: s.email }
     }
