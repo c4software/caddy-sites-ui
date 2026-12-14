@@ -222,7 +222,7 @@ pub fn remote(url: &str) -> Result<Remote, String> {
     if url.starts_with('-') || url.chars().any(|c| c.is_control() || c.is_whitespace()) || (!schemed && url.contains("::")) {
         return bad("caractère ou forme interdits");
     }
-    let host_ok = |h: &str| !h.is_empty() && !h.starts_with('-') && h.chars().all(|c| c.is_ascii_alphanumeric() || ".-[]:".contains(c));
+    let host_ok = |h: &str| !h.is_empty() && !h.starts_with('-') && h.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c));
     let (mode, rest) = if let Some(r) = url.strip_prefix("https://") {
         (Mode::Https, r)
     } else if let Some(r) = url.strip_prefix("ssh://") {
@@ -235,7 +235,7 @@ pub fn remote(url: &str) -> Result<Remote, String> {
         // scp form: user@host:path
         let (user_host, path) = url.split_once(':').ok_or_else(|| "adresse du dépôt refusée : forme utilisateur@hôte:chemin attendue".to_string())?;
         let (user, host) = user_host.split_once('@').unwrap_or(("", user_host));
-        if user.starts_with('-') || !host_ok(host) || host.contains(':') || path.is_empty() || path.starts_with('-') {
+        if user.starts_with('-') || !host_ok(host) || path.is_empty() || path.starts_with('-') {
             return bad("utilisateur, hôte ou chemin invalide");
         }
         return Ok(Remote { mode: Mode::Ssh, authority: host.to_ascii_lowercase(), host: host.to_ascii_lowercase(), port: None });
@@ -255,28 +255,28 @@ pub fn remote(url: &str) -> Result<Remote, String> {
         return bad("utilisateur invalide");
     }
     // [v6]:port, or name:port
+    // (the host as ssh-keyscan takes it: an IPv6 address without its brackets)
     let (host, port) = if let Some(end) = hostport.strip_prefix('[').and_then(|r| r.find(']')) {
         let (h, after) = hostport.split_at(end + 2);
         let inner = &h[1..h.len() - 1];
-        if inner.is_empty() || !inner.contains(':') || !(after.is_empty() || after.starts_with(':')) {
+        if inner.parse::<std::net::Ipv6Addr>().is_err() || !(after.is_empty() || after.starts_with(':')) {
             return bad("hôte invalide");
         }
-        (h, after.strip_prefix(':'))
+        (inner, after.strip_prefix(':'))
     } else {
-        match hostport.split_once(':') {
+        let (h, p) = match hostport.split_once(':') {
             Some((h, p)) => (h, Some(p)),
             None => (hostport, None),
+        };
+        if !host_ok(h) {
+            return bad("hôte invalide");
         }
+        (h, p)
     };
     let port = match port {
         Some(p) => Some(p.parse::<u16>().ok().filter(|p| *p > 0).ok_or_else(|| "adresse du dépôt refusée : port invalide".to_string())?),
         None => None,
     };
-    if !host_ok(host) {
-        return bad("hôte invalide");
-    }
-    // The host as ssh-keyscan takes it: without the brackets of an IPv6 address
-    let host = host.trim_start_matches('[').trim_end_matches(']');
     Ok(Remote { mode, authority: hostport.to_ascii_lowercase(), host: host.to_ascii_lowercase(), port })
 }
 
@@ -325,6 +325,10 @@ mod tests {
             "https://[::1]junk/a.git",
             "https://[]/a.git",
             "ssh://git@[forge]/a.git",
+            "ssh://[-::1]/a.git",
+            "https://[foo/a.git",
+            "https://foo]/a.git",
+            "git@a[b]:x.git",
             "-oProxyCommand=x@host:a",
             "git@forge.example:",
             "git@forge.example:-a",

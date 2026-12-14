@@ -58,6 +58,9 @@ impl Repo {
         // of each server writes them again, and commits them where they belong
         if self.git(&["rev-parse", "--verify", "-q", "HEAD"]).await.is_ok() {
             self.git(&["reset", "-q", "--hard", "HEAD"]).await?;
+        } else {
+            // No commit yet: what was added goes with the index
+            let _ = std::fs::remove_file(self.path.join(".git/index"));
         }
         self.git(&["clean", "-q", "-fd"]).await?;
         Ok(())
