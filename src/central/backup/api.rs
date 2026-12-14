@@ -82,8 +82,8 @@ fn reachable(c: &Central, s: &Server) -> Result<(), ApiError> {
     Err(ApiError::new(StatusCode::BAD_GATEWAY, format!("{} injoignable : {}", s.cfg.name, seen.error), ""))
 }
 
-fn author(c: &Central, user: Option<&Extension<User>>) -> String {
-    user.map_or_else(|| c.backup.settings.reading().name.clone(), |u| u.name.clone())
+fn author(c: &Central, user: Option<&Extension<User>>) -> super::repo::Author {
+    user.map_or_else(|| super::repo::Author::named(&c.backup.settings.reading().name), |u| super::repo::Author::of(u))
 }
 
 #[derive(Deserialize)]
@@ -349,8 +349,10 @@ pub async fn restore(State(c): Shared, user: Option<Extension<User>>, Json(ask):
         return Ok(Json(json!({ "ok": true, "written": 0, "deleted": 0, "unchanged": true })));
     }
     let who = author(&c, user.as_ref());
+    // The agent logs the login, as for any change relayed
+    let login = user.as_ref().map_or_else(|| who.name.clone(), |u| u.name.clone());
     let body = json!({ "files": plan.write, "delete": plan.delete });
-    let done = crate::central::proxy::post_json_max(&c, srv, "/api/backup/restore", &body, &who, RESTORE_WAIT, 1 << 20).await.map_err(|(st, e, detail)| ApiError::new(st, format!("{} : {e}", ask.server), detail))?;
+    let done = crate::central::proxy::post_json_max(&c, srv, "/api/backup/restore", &body, &login, RESTORE_WAIT, 1 << 20).await.map_err(|(st, e, detail)| ApiError::new(st, format!("{} : {e}", ask.server), detail))?;
     // What is there now, committed while the server is still held
     let after = super::Backup::read(&c, srv, READ_WAIT).await;
     let message = match &one {

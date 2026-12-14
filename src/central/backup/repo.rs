@@ -6,6 +6,27 @@ use super::git::{self, Env};
 use super::tree::Snapshot;
 use std::path::{Path, PathBuf};
 
+/// Who made a change, as its commit names them
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Author {
+    pub name: String,
+    /// Empty: the address of the settings
+    pub email: String,
+}
+
+impl Author {
+    pub fn named(name: &str) -> Author {
+        Author { name: name.to_string(), email: String::new() }
+    }
+
+    /// The user of a request: their full name if the login provider gave one,
+    /// else their login; their verified e-mail
+    pub fn of(u: &crate::http::protocol::User) -> Author {
+        let name = if u.full.trim().is_empty() { &u.name } else { &u.full };
+        Author { name: name.clone(), email: u.email.clone() }
+    }
+}
+
 pub struct Repo {
     pub path: PathBuf,
     pub env: Env,
@@ -78,13 +99,14 @@ impl Repo {
 
     /// Writes a server's files and commits them, if anything changed; whether
     /// a commit was made
-    pub async fn commit(&self, server: &str, s: &Snapshot, author: &str, message: &str) -> Result<bool, String> {
+    pub async fn commit(&self, server: &str, s: &Snapshot, author: &Author, message: &str) -> Result<bool, String> {
         s.write(&self.path.join(server)).map_err(|e| format!("écriture de {server} : {e}"))?;
         self.git(&["add", "-A", "--", server]).await?;
         if self.git(&["status", "--porcelain", "--", server]).await?.trim().is_empty() {
             return Ok(false);
         }
-        let who = format!("{} <{}>", author_name(author), self.email);
+        let email = if super::settings::email_ok(&author.email) { &author.email } else { &self.email };
+        let who = format!("{} <{email}>", author_name(&author.name));
         let me = (format!("user.name={}", author_name(&self.name)), format!("user.email={}", self.email));
         let message = message.replace('\0', "");
         self.git(&["-c", &me.0, "-c", &me.1, "commit", "-q", "--no-verify", "--author", &who, "-m", &message, "--", server]).await?;

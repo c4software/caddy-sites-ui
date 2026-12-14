@@ -60,7 +60,7 @@ pub struct Event {
     pub before: Option<Snapshot>,
     /// Read after the change: commits the change
     pub after: Option<Snapshot>,
-    pub author: String,
+    pub author: repo::Author,
     pub message: String,
     /// Restore count of the server when read
     pub counter: u64,
@@ -204,9 +204,9 @@ impl Backup {
 
     /// Commits a restore, while it holds its server (the count odd): what was
     /// there before, then what it wrote. Waits for the commit
-    pub async fn commit_restore(&self, server: &str, before: Option<Snapshot>, after: Option<Snapshot>, author: &str, message: String) -> Result<(), String> {
+    pub async fn commit_restore(&self, server: &str, before: Option<Snapshot>, after: Option<Snapshot>, author: &repo::Author, message: String) -> Result<(), String> {
         let (tx, rx) = oneshot::channel();
-        let ev = Event { server: server.to_string(), before, after, author: author.to_string(), message, counter: self.counter(server), restore: true, done: Some(tx) };
+        let ev = Event { server: server.to_string(), before, after, author: author.clone(), message, counter: self.counter(server), restore: true, done: Some(tx) };
         self.tx.send(ev).map_err(|_| "sauvegardes arrêtées".to_string())?;
         match tokio::time::timeout(Duration::from_secs(60), rx).await {
             Ok(Ok(r)) => r,
@@ -228,7 +228,7 @@ impl Backup {
             self.failed(&s.cfg.name, &e);
             format!("{} : {e}", s.cfg.name)
         })?;
-        let ev = Event { server: s.cfg.name.clone(), before: Some(snap), after: None, author: String::new(), message: String::new(), counter, restore: false, done: None };
+        let ev = Event { server: s.cfg.name.clone(), before: Some(snap), after: None, author: repo::Author::default(), message: String::new(), counter, restore: false, done: None };
         self.tx.send(ev).map_err(|_| "sauvegardes arrêtées".to_string())
     }
 
@@ -267,7 +267,7 @@ impl Backup {
 
     /// After a change that went through: the configuration as it is now,
     /// queued with what was read before
-    pub async fn after(&self, c: &super::Central, s: &super::Server, before: Before, author: &str, message: String) {
+    pub async fn after(&self, c: &super::Central, s: &super::Server, before: Before, author: &repo::Author, message: String) {
         let name = &s.cfg.name;
         let counter = self.counter(name);
         if counter % 2 == 1 {
@@ -279,7 +279,7 @@ impl Backup {
         if before.is_none() && after.is_none() {
             return;
         }
-        let _ = self.tx.send(Event { server: name.clone(), before, after, author: author.to_string(), message, counter, restore: false, done: None });
+        let _ = self.tx.send(Event { server: name.clone(), before, after, author: author.clone(), message, counter, restore: false, done: None });
     }
 
     /// A look at a server (its history opened): what changed by hand since
@@ -298,7 +298,7 @@ impl Backup {
         }
         let b = self.before(c, s).await;
         if let Some(snap) = b.snap {
-            let _ = self.tx.send(Event { server: name.clone(), before: Some(snap), after: None, author: String::new(), message: String::new(), counter: b.counter, restore: false, done: None });
+            let _ = self.tx.send(Event { server: name.clone(), before: Some(snap), after: None, author: repo::Author::default(), message: String::new(), counter: b.counter, restore: false, done: None });
         }
     }
 
@@ -355,7 +355,7 @@ impl Backup {
         if let Some(b) = &ev.before {
             if !repo.same(&ev.server, b) {
                 let message = if repo.known(&ev.server).await { "Modification hors de la page" } else { "État initial" };
-                made |= repo.commit(&ev.server, b, &repo.name, message).await?;
+                made |= repo.commit(&ev.server, b, &repo::Author::named(&repo.name), message).await?;
             }
         }
         if let Some(a) = &ev.after {
@@ -398,7 +398,7 @@ impl Backup {
     /// nothing commits)
     pub async fn sync(&self) {
         let (tx, rx) = oneshot::channel();
-        let _ = self.tx.send(Event { server: String::new(), before: None, after: None, author: String::new(), message: String::new(), counter: 0, restore: false, done: Some(tx) });
+        let _ = self.tx.send(Event { server: String::new(), before: None, after: None, author: repo::Author::default(), message: String::new(), counter: 0, restore: false, done: Some(tx) });
         let _ = rx.await;
     }
 

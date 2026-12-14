@@ -1,7 +1,7 @@
 <section class="flex flex-col flex-1 min-h-0">
   <header class="min-h-14 shrink-0 px-4 lg:px-6 py-2 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-neutral-800">
     <h1 class="hidden lg:block text-lg font-semibold">Sauvegardes</h1>
-    <select x-show="multiServer" class="inp py-1.5 text-sm" @change="bkPick($event)" aria-label="Serveur">
+    <select x-show="multiServer" class="inp py-1.5 text-sm" @change="bkPick($event)" x-effect="syncBkServer($el)" aria-label="Serveur">
       <template x-for="s in servers" :key="s.name">
         <option :value="s.name" :selected="s.name === bk.server" x-text="serverLabel(s)"></option>
       </template>
@@ -34,7 +34,7 @@
         <p x-show="bk.status.forge" class="text-xs text-neutral-500">
           Branche <code x-text="bk.status.branch"></code>
           <span x-show="bk.status.pushed" x-text="' · dernier envoi ' + dateTime(bk.status.pushed)"></span>
-          <span x-show="bk.status.unpushed" x-text="' · ' + bk.status.unpushed + ' version(s) pas encore envoyée(s)'"></span>
+          <span x-show="bk.status.unpushed" x-text="' · ' + (bk.status.unpushed > 1 ? bk.status.unpushed + ' versions pas encore envoyées' : '1 version pas encore envoyée')"></span>
         </p>
       </div>
     </template>
@@ -48,7 +48,7 @@
         <ol class="mt-3 divide-y divide-neutral-800 border-y border-neutral-800">
           <template x-for="e in bk.log" :key="e.sha">
             <li>
-              <button @click="bkSelect(e)" class="w-full flex flex-wrap items-baseline gap-x-3 gap-y-1 px-2 py-2 text-left hover:bg-neutral-900/60" :class="bk.sel === e.sha && 'bg-neutral-900'">
+              <button @click="bkSelect(e)" :aria-expanded="bk.sel === e.sha ? 'true' : 'false'" class="w-full flex flex-wrap items-baseline gap-x-3 gap-y-1 px-2 py-2 text-left hover:bg-neutral-900/60" :class="bk.sel === e.sha && 'bg-neutral-900'">
                 <span class="text-sm text-neutral-100 tabular-nums" x-text="dateTime(e.date)"></span>
                 <span class="flex-1 min-w-0 truncate text-sm text-neutral-300" :title="e.message" x-text="e.message"></span>
                 <span class="text-xs text-neutral-500" x-text="e.author"></span>

@@ -57,7 +57,7 @@ pub async fn relay(c: &Arc<Central>, s: Arc<Server>, rest: &str, req: Request) -
     if !(ok_rest(rest) && super::backup::routes::changes(req.method(), rest) && c.backup.covers(&s)) {
         return forward(c, s, rest, req).await;
     }
-    let user = req.extensions().get::<crate::http::protocol::User>().map(|u| u.name.clone());
+    let user = req.extensions().get::<crate::http::protocol::User>().map(super::backup::repo::Author::of);
     let message = super::backup::routes::message(req.method(), rest);
     let before = c.backup.before(c, &s).await;
     let res = forward(c, s.clone(), rest, req).await;
@@ -70,7 +70,7 @@ pub async fn relay(c: &Arc<Central>, s: Arc<Server>, rest: &str, req: Request) -
         Ok(Err(_)) => return fail(StatusCode::BAD_GATEWAY, format!("{} : réponse illisible (la modification peut s'être appliquée : rechargez)", s.cfg.name)),
         Err(_) => return fail(StatusCode::GATEWAY_TIMEOUT, format!("{} : réponse trop lente (la modification peut s'être appliquée : rechargez)", s.cfg.name)),
     };
-    let author = user.unwrap_or_else(|| crate::util::sync::ReadWrite::reading(&c.backup.settings).name.clone());
+    let author = user.unwrap_or_else(|| super::backup::repo::Author::named(&crate::util::sync::ReadWrite::reading(&c.backup.settings).name));
     c.backup.after(c, &s, before, &author, message).await;
     Response::from_parts(parts, Body::from(bytes))
 }

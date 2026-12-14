@@ -149,8 +149,8 @@ impl Oidc {
         Ok((url.to_string(), keys.seal(PENDING_KIND, &p)))
     }
 
-    /// The provider sent the user back: the name of the user let in, and where to go
-    pub async fn finish(&self, keys: &Keys, pending: Option<&str>, code: &str, state: &str) -> Result<(String, String), Fail> {
+    /// The provider sent the user back: the user let in, and where to go
+    pub async fn finish(&self, keys: &Keys, pending: Option<&str>, code: &str, state: &str) -> Result<(super::Login, String), Fail> {
         let p: Pending = pending.and_then(|c| keys.open(PENDING_KIND, c)).ok_or_else(|| fail("expired", "no login under way in this browser"))?;
         if p.exp < now() {
             return Err(fail("expired", "login took too long"));
@@ -186,10 +186,12 @@ impl Oidc {
         let lacks_email = !self.cfg.users.is_empty() && (missing(&claims, "email") || missing(&claims, "email_verified"));
         let by_username = self.cfg.users.iter().any(|u| matches!(Allowed::parse(u), Some(Allowed::Username(_))));
         let lacks_name = missing(&claims, "preferred_username") && (by_username || missing(&claims, "email"));
-        if let (true, Some(url), Some(access)) = (lacks_groups || lacks_email || lacks_name, m.userinfo_endpoint.clone(), tokens["access_token"].as_str()) {
+        // The full name: the author of the changes backed up
+        let lacks_full = missing(&claims, "name") && missing(&claims, "given_name");
+        if let (true, Some(url), Some(access)) = (lacks_groups || lacks_email || lacks_name || lacks_full, m.userinfo_endpoint.clone(), tokens["access_token"].as_str()) {
             match self.get_json(url, Some(access.to_string())).await {
                 Ok(info) if info["sub"].as_str().is_some_and(|s| Some(s) == claims["sub"].as_str()) => {
-                    for k in ["preferred_username", self.cfg.groups_claim.as_str()] {
+                    for k in ["preferred_username", "name", "given_name", "family_name", self.cfg.groups_claim.as_str()] {
                         if missing(&claims, k) && !missing(&info, k) {
                             claims[k] = info[k].clone();
                         }
@@ -219,7 +221,7 @@ impl Oidc {
         if !self.allowed(&who, &groups) {
             return Err(fail("denied", format!("{name} not allowed")));
         }
-        Ok((name, p.next))
+        Ok((super::Login { name, full: full_name(&claims), email: who.email.map_or_default(str::to_string) }, p.next))
     }
 
     fn check_id_token(&self, jwt: &str, issuer: &str, nonce: &str) -> Result<Value, String> {
@@ -259,6 +261,14 @@ impl Oidc {
 }
 
 const GOOGLE: &str = "https://accounts.google.com";
+
+/// The full name the provider gives: `name`, else given and family names
+fn full_name(claims: &Value) -> String {
+    let get = |k: &str| claims[k].as_str().map_or_default(str::trim).to_string();
+    let name = get("name");
+    let full = if name.is_empty() { format!("{} {}", get("given_name"), get("family_name")).trim().to_string() } else { name };
+    full.chars().filter(|c| !c.is_control()).take(100).collect()
+}
 
 /// The user as the provider names it; `email` only when verified
 struct Who<'a> {
@@ -350,6 +360,14 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Sen
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_names() {
+        assert_eq!(full_name(&serde_json::json!({ "name": " Élise Martin " })), "Élise Martin");
+        assert_eq!(full_name(&serde_json::json!({ "given_name": "Élise", "family_name": "Martin" })), "Élise Martin");
+        assert_eq!(full_name(&serde_json::json!({ "family_name": "Martin" })), "Martin");
+        assert_eq!(full_name(&serde_json::json!({ "preferred_username": "elise" })), "");
+    }
 
     fn oidc(users: &[&str], groups: &[&str]) -> Oidc {
         let cfg = OidcConfig {

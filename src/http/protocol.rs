@@ -13,11 +13,15 @@ pub struct User {
     pub name: String,
     pub end: i64,
     pub id: String,
+    /// Full name the login provider gave (OIDC `name`), if any
+    pub full: String,
+    /// E-mail the login provider verified, if any
+    pub email: String,
 }
 
 impl User {
     /// A user of no session (the MCP token, the central as an agent sees it)
     pub fn named(name: &str) -> User {
-        User { name: name.to_string(), end: i64::MAX, id: String::new() }
+        User { name: name.to_string(), end: i64::MAX, id: String::new(), full: String::new(), email: String::new() }
     }
 }

@@ -1,10 +1,10 @@
 <div x-show="bkRestore" x-transition.opacity class="fixed inset-0 z-[1030] bg-black/70 backdrop-blur-sm overflow-y-auto py-10 px-4" @mousedown.self="closeRestore()" @keydown.escape.window="closeRestore()">
   <template x-if="bkRestore">
-    <div class="mx-auto w-full max-w-5xl rounded-xl border border-neutral-800 bg-neutral-900 shadow-2xl">
+    <div role="dialog" aria-modal="true" :aria-label="'Restaurer ' + bkRestore.server" class="mx-auto w-full max-w-5xl rounded-xl border border-neutral-800 bg-neutral-900 shadow-2xl">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 lg:px-6 py-4 border-b border-neutral-800">
         <h2 class="text-lg font-semibold truncate" x-text="'Restaurer ' + bkRestore.server"></h2>
         <span class="text-xs text-neutral-500" x-text="'version ' + short(bkRestore.sha) + ' du ' + dateTime(bkRestore.date) + ' · ' + bkRestore.message"></span>
-        <button @click="closeRestore()" class="ml-auto p-1 text-neutral-500 hover:text-neutral-50" title="Fermer">✕</button>
+        <button @click="closeRestore()" :disabled="bkRestore.busy" class="ml-auto p-1 text-neutral-500 hover:text-neutral-50" title="Fermer" aria-label="Fermer">✕</button>
       </div>
       <div class="px-4 lg:px-6 py-3 border-b border-neutral-800 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
         <label class="flex items-center gap-2 text-neutral-300"><input type="checkbox" :checked="bkRestore.deleteAdded" :disabled="bkRestore.busy || bkRestore.loading" @change="bkToggleDelete()"> Supprimer les fichiers ajoutés depuis cette version</label>

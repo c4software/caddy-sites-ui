@@ -15,7 +15,7 @@ export const history = () => ({
   /** `server`: the file's (all servers: the site's own) */
   async openHistory(file, title, server) {
     const srv = server || this.server;
-    this.hist = { server: srv, file, title: title || file, versions: [], sel: null, diff: '', gone: false, loading: true, busy: false };
+    this.hist = { server: srv, file, title: title || file, versions: [], sel: null, diff: '', gone: false, diffLoading: false, loading: true, busy: false };
     // The reactive copy: compared with this.hist later, and its changes are shown
     const h = this.hist;
     try {
@@ -43,6 +43,7 @@ export const history = () => ({
     h.diff = '';
     // Taken away by that version: nothing to put back
     h.gone = v.deleted;
+    h.diffLoading = false;
     if (v.deleted) return;
     h.diffLoading = true;
     try {
@@ -86,8 +87,9 @@ export const history = () => ({
       this.hist = null;
       // The editor under it holds the file as it was: closed, to be opened again
       this.closeEditor();
-      await this.refreshSites();
+      if (h.server === this.server) await this.refreshSites();
       if (this.view === 'reglages') this.settingsEnter();
+      if (this.view === 'sauvegardes') await Promise.all([this.loadBackupStatus(), this.bkLoad()]);
     } catch (e) {
       this.toast(e.message, e);
       h.busy = false;

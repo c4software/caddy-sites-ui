@@ -44,10 +44,10 @@ agent (see [Several servers](#several-servers)). Coming from 0.x: [Migrating to 
 - **Certificates**: the certificates Caddy obtained (read from its data directory, mounted read-only),
   with the sites each one serves and the time left. A certificate whose renewal is late (less than a third of
   its validity left, when Caddy renews) shows amber, then red; domains without a certificate are listed.
-- **History**: each file changed through the page keeps its last 50 versions (in
-  `.caddy-sites-ui/history/` next to the Caddyfile), including changes found made by hand in between and
-  deletions. Any version can be compared with the current file and restored, with the same checks; a site
-  deleted while disabled comes back disabled.
+- **History and backups**: the central keeps every server's configuration in a git repository, one version
+  per change made from the page or by MCP (with its author), plus what was changed by hand. Any version of
+  a file, or of a whole server, can be compared with the current state and restored, with the same checks;
+  the repository can be pushed to a forge (Forgejo, GitLab, GitHub…) over SSH or HTTPS. See *Backups*.
 - **Settings page**: everything specific to an installation is managed from the page:
   - which snippet the form imports for each option;
   - the access restrictions (allowed IP ranges);
@@ -376,7 +376,7 @@ Where it cannot (rootless container with a single user, `cap_drop: ALL`, NFS), r
 
 Outside the published image (which sets `STATE_DIR=/state`), the central requires `STATE_DIR`: an installation
 that kept its state under `CONF_DIR/.caddy-sites-ui` moves `tokens.json`, `session.key`, `logouts.json` and
-`mcp-log.jsonl` there (`history/` stays with the agent).
+`mcp-log.jsonl` there.
 
 Without a login of the page's own (no `AUTH_USER`, no OIDC), MCP tokens now read only: give the central a login
 to keep the `write` and `raw` rights (see *Login*).
@@ -388,7 +388,7 @@ optional `server` argument.
 ## Settings page
 
 In tabs: the form's bricks (below), access restrictions, snippets, MCP server, access tokens,
-monitoring and history.
+monitoring and backup (see *Backups*).
 
 | Brick | Imported | Typical content |
 |---|---|---|
@@ -411,6 +411,66 @@ still check them. A zone with a `match` of its own is left as it is: add `import
 
 The roles are saved in `caddy-sites-ui.json` next to the Caddyfile. The `SNIPPET_*` and
 `ACCESS_SNIPPETS` variables only give the initial values when that file does not exist.
+
+## Backups
+
+The central keeps a git repository of every server's configuration in `STATE_DIR/backup/repo`, one
+folder per server: its Caddyfile, `sites/`, the snippets file and `caddy-sites-ui.json` (the form's
+settings), as the agent reads them (`GET /api/backup`). It needs nothing to be set up: it starts with the
+central, reads each server soon after the start and then every hour, and makes a version:
+
+- for each change made from the page or by MCP, with what it did (« Site app modifié ») and its author: with
+  an OpenID Connect login, the name and verified e-mail the provider gives (`name`, else `given_name` and
+  `family_name`; else the login), with `AUTH_USER` the login, by MCP `mcp:<token name>`;
+- for what was changed by hand (« Modification hors de la page »), found before the next change, when a
+  history is opened, or at the hourly read;
+- for each restoration (« Restauration de <version> »), itself a version.
+
+The **Sauvegardes** page lists a server's versions with what each changed, downloads any of them as a
+`.tar.gz`, and restores a whole server as it was at a version: a preview shows every file written or
+deleted (files added since are kept unless « Supprimer les fichiers ajoutés depuis » is checked), then it
+is checked by `caddy validate` and reloaded at once, or nothing changes. The **Historique** button of a
+site, and of each snippets file, shows the versions of that file alone. **Sauvegarder maintenant** reads the
+servers at once. A menu dot says when something needs a look (push failed, forge ahead, agent too old).
+
+The history replaces the agent's `.caddy-sites-ui/history/` of earlier versions, which is no longer read
+(it can be deleted): the git history starts with the first start of the central. Agents older than this
+version give no configuration: the page says so, and their servers have no history until they are
+upgraded (upgrade the central and the agents together).
+
+### Forge
+
+Without a forge, the history lives only on the central and is lost with it. In **Réglages › Sauvegarde**,
+give the URL of an empty **private** repository (the configuration may hold password hashes and internal
+addresses) and a branch:
+
+- **SSH** (`git@forge.example:team/caddy-conf.git` or `ssh://…`): **Créer la clé** makes the central's key,
+  to add to the repository as a deploy key with write access. **Tester la connexion** shows the forge's
+  host key fingerprints on the first connection: check them against the forge's before **Faire confiance**.
+  A host key that changed is shown as such and never trusted silently.
+- **HTTPS** (`https://forge.example/team/caddy-conf.git`), when SSH is not possible: a user and an access
+  token with write access to the repository (kept in `STATE_DIR/backup`, never shown again). A forge with
+  a certificate from a private authority: paste the authority (PEM), or, when the forge presents a
+  self-signed authority, pin it after checking its fingerprint.
+
+Versions are pushed a few seconds after they are made, never forced. If the branch already exists on the
+forge when saving, the page offers to take its history (this central's versions not yet pushed are then
+lost, the servers' current state is saved on top) or to choose another branch. If someone else pushes to
+the branch, pushes stop and the page shows **Rattraper**: the forge's versions are taken and this central's
+put on top.
+
+### Recovering
+
+The forge holds everything a server needs. On a new machine:
+
+```sh
+git clone git@forge.example:team/caddy-conf.git
+cp -r caddy-conf/<server>/. ./conf/     # the agent's CONF_DIR
+docker compose up -d
+```
+
+To restore a server from the page instead, the central only needs the forge's history: on a new central,
+set the same forge and branch, take its history when asked, and restore from **Sauvegardes**.
 
 ## Monitoring
 
@@ -659,10 +719,10 @@ Layout:
   - `agent/`: the agent: its gate, `app.rs` (shared state), `api/` (HTTP handlers), `service/` (what
     handlers and background work share: blocks, certificates, traffic), `workers.rs`
   - `central/`: the central: `router.rs`, `proxy.rs` and `mux.rs` (relay to the agents and their
-    merged event stream), `monitor.rs` (agents' state), `auth/` (login), `tokens/`, `mcp/`, `web.rs`
+    merged event stream), `monitor.rs` (agents' state), `backup/` (git history and forge), `auth/` (login), `tokens/`, `mcp/`, `web.rs`
     (the page); it never uses the agent's code
   - `infra/`: the agent's links to the system: `caddy.rs` applies changes (write, `caddy validate`,
-    reload, put back on failure), `history.rs`, `logs/` (access log: parse, aggregate, follow, search),
+    reload, put back on failure), `logs/` (access log: parse, aggregate, follow, search),
     `geo.rs`, `health.rs`, `docker.rs`, `bootstrap.rs`
   - `domain/`: no I/O of its own: `caddyfile/` (Caddyfile reader, snippets), `sites/` (the form's
     model, the text it writes, what a site does), `settings.rs`, `blocks.rs`, `certs.rs`, `stats.rs`

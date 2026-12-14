@@ -186,7 +186,7 @@ async fn login(
         return error_redirect("password", &next);
     }
     eprintln!("auth: {} logged in", crate::util::text::loggable(&user));
-    app.auth.login_response(&user, &next)
+    app.auth.login_response(&super::Login { name: user, ..Default::default() }, &next)
 }
 
 #[derive(Deserialize)]
@@ -211,7 +211,7 @@ async fn callback(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Que
     let pending = session::cookie(&headers, &auth.cookie_name("-login"));
     match o.finish(&auth.keys, pending, &code, &state).await {
         Ok((user, next)) => {
-            eprintln!("auth: {} logged in", crate::util::text::loggable(&user));
+            eprintln!("auth: {} logged in", crate::util::text::loggable(&user.name));
             auth.login_response(&user, &local_next(Some(&next)))
         }
         Err(e) => {

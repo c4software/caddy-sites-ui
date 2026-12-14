@@ -291,12 +291,12 @@
     <section role="tabpanel" id="panel-sauvegarde" aria-labelledby="tab-sauvegarde" x-show="setTab === 'sauvegarde'">
       <h2 class="text-sm font-semibold text-neutral-200">Sauvegarde des configurations</h2>
       <p class="text-xs text-neutral-500 mt-1 max-w-4xl">Le central tient un dépôt git de la configuration de chaque serveur (un dossier par serveur) : c'est l'historique des fichiers, toujours actif. Avec une forge (Forgejo, GitLab, GitHub…), chaque version y est aussi envoyée : l'historique survit alors à la perte du central. Le dépôt doit être <strong class="text-neutral-300">privé</strong> : la configuration peut contenir des empreintes de mots de passe (basic_auth) et des adresses internes.</p>
-      <div x-show="bkForge && !bkForge.git" class="mt-3 rounded-md border border-rose-800 bg-rose-950/50 px-4 py-3 text-sm text-rose-200">git est absent du central ou son dépôt est illisible : ni historique ni sauvegarde (voir ses journaux).</div>
+      <div x-show="bkForge && !bkForge.git" role="alert" class="mt-3 rounded-md border border-rose-800 bg-rose-950/50 px-4 py-3 text-sm text-rose-200">git est absent du central ou son dépôt est illisible : ni historique ni sauvegarde (voir ses journaux).</div>
       <template x-if="bkForge">
         <div class="mt-4 max-w-4xl space-y-4">
           <div class="rounded-lg border border-neutral-800 p-4 space-y-3">
             <label class="block"><span class="block text-xs text-neutral-400">Dépôt de la forge (vide : historique sur ce central seulement)</span>
-              <input x-model="bkForm.url" class="mt-1 w-full inp font-mono text-[13px]" placeholder="git@forge.example:equipe/caddy-conf.git  ou  https://forge.example/equipe/caddy-conf.git" spellcheck="false" autocomplete="off"></label>
+              <input x-model="bkForm.url" @input="bkUrlInput()" class="mt-1 w-full inp font-mono text-[13px]" placeholder="git@forge.example:equipe/caddy-conf.git  ou  https://forge.example/equipe/caddy-conf.git" spellcheck="false" autocomplete="off"></label>
             <div class="flex flex-wrap gap-3">
               <label class="block w-48"><span class="block text-xs text-neutral-400">Branche</span><input x-model="bkForm.branch" class="mt-1 w-full inp font-mono text-[13px]" spellcheck="false"></label>
               <label class="block flex-1 min-w-48"><span class="block text-xs text-neutral-400">Auteur des versions sans auteur</span><input x-model="bkForm.name" class="mt-1 w-full inp text-[13px]"></label>
@@ -322,7 +322,7 @@
             <div class="flex flex-wrap gap-3">
               <label class="block w-48"><span class="block text-xs text-neutral-400">Utilisateur</span><input x-model="bkForm.https_user" class="mt-1 w-full inp font-mono text-[13px]" spellcheck="false"></label>
               <label class="block flex-1 min-w-48"><span class="block text-xs text-neutral-400">Jeton d'accès (écriture sur le dépôt)</span>
-                <input type="password" x-model="bkForm.token" @input="bkTouch('token')" class="mt-1 w-full inp font-mono text-[13px]" :placeholder="bkForge.token_set ? 'enregistré : laisser vide pour le garder' : ''" autocomplete="off"></label>
+                <input type="password" x-model="bkForm.token" @input="bkTouch('token')" class="mt-1 w-full inp font-mono text-[13px]" :placeholder="bkForm.tokenTouched ? (bkForge.token_set ? 'effacé à l’enregistrement' : '') : (bkForge.token_set ? 'enregistré : laisser vide pour le garder' : '')" autocomplete="off"></label>
             </div>
             <button x-show="bkForge.token_set && !bkForm.tokenTouched" type="button" @click="bkClear('token')" class="text-xs text-rose-400 hover:underline">Effacer le jeton enregistré</button>
             <label class="block"><span class="block text-xs text-neutral-400">Autorité de certification de la forge, si elle n'est pas reconnue (PEM)</span>
@@ -331,10 +331,11 @@
               <div class="text-xs text-neutral-500">Autorité épinglée <code x-text="f"></code></div>
             </template>
             <button x-show="bkForge.ca.length && !bkForm.caTouched" type="button" @click="bkClear('ca')" class="text-xs text-rose-400 hover:underline">Retirer l'autorité épinglée</button>
+            <p x-show="bkForge.ca.length && bkForm.caTouched && !bkForm.ca.trim()" class="text-xs text-amber-400">L'autorité épinglée sera retirée à l'enregistrement.</p>
           </div>
 
           <template x-if="bkTest">
-            <div class="rounded-md border px-4 py-3 text-sm" :class="bkTest.ok ? 'border-emerald-800 bg-emerald-950/40 text-emerald-200' : (bkTest.trust === 'changed' ? 'border-rose-800 bg-rose-950/50 text-rose-200' : 'border-amber-800 bg-amber-950/40 text-amber-200')">
+            <div role="status" class="rounded-md border px-4 py-3 text-sm" :class="bkTest.ok ? 'border-emerald-800 bg-emerald-950/40 text-emerald-200' : (bkTest.trust === 'changed' ? 'border-rose-800 bg-rose-950/50 text-rose-200' : 'border-amber-800 bg-amber-950/40 text-amber-200')">
               <p x-show="bkTest.ok" x-text="'Connexion réussie : la branche ' + (bkTest.branch_exists ? 'existe déjà sur la forge (son historique pourra être repris)' : 'n’existe pas encore, l’historique d’ici y sera envoyé')"></p>
               <p x-show="bkTest.trust === 'new'">Première connexion à <code x-text="bkTest.host"></code> : vérifiez ces empreintes auprès de la forge avant de leur faire confiance.</p>
               <p x-show="bkTest.trust === 'changed'"><strong>La clé de <code x-text="bkTest.host"></code> a changé.</strong> Si la forge n'a pas été réinstallée, n'acceptez pas : quelqu'un peut se faire passer pour elle.</p>

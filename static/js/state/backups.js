@@ -8,7 +8,7 @@ const q = (o) => Object.entries(o).filter((e) => e[1] !== undefined && e[1] !== 
 
 export const backups = () => ({
   /** Page: server shown, state of the backups, its versions and files */
-  bk: { server: '', status: null, log: [], files: [], sel: null, diff: '', diffLoading: false, loading: false, busy: '' },
+  bk: { server: '', status: null, log: [], files: [], sel: null, diff: '', diffLoading: false, loading: false, busy: '', seq: 0, diffSeq: 0 },
   /** Dialog: a whole server put back as a version holds it */
   bkRestore: null,
   /** Settings tab: the forge as read, the form, the last test */
@@ -47,6 +47,12 @@ export const backups = () => ({
     this.bk.server = ev.target.value;
     this.bkLoad();
   },
+  /** The selector shows the server of the page once known */
+  syncBkServer(el) {
+    void this.servers;
+    void this.bk.server;
+    this.$nextTick(() => { el.value = this.bk.server; });
+  },
 
   bkServerState() {
     const st = this.bk.status;
@@ -62,20 +68,23 @@ export const backups = () => ({
     const b = this.bk;
     const srv = b.server;
     if (!srv) return;
+    // Only the last load counts (another server picked meanwhile)
+    const seq = ++b.seq;
     b.loading = true;
     b.sel = null;
     b.diff = '';
     try {
       const [log, files] = await Promise.all([api('GET', `/api/backup/log?${q({ server: srv })}`), api('GET', `/api/backup/files?${q({ server: srv })}`)]);
-      if (b.server !== srv) return;
+      if (b.seq !== seq) return;
       b.log = log.entries;
       b.files = files.files;
     } catch (e) {
+      if (b.seq !== seq) return;
       b.log = [];
       b.files = [];
       this.toast('Historique illisible', e);
     } finally {
-      b.loading = false;
+      if (b.seq === seq) b.loading = false;
     }
   },
 
@@ -83,26 +92,31 @@ export const backups = () => ({
     const b = this.bk;
     if (b.sel === e.sha) {
       b.sel = null;
+      b.diffSeq++;
+      b.diffLoading = false;
       return;
     }
+    const seq = ++b.diffSeq;
     b.sel = e.sha;
     b.diff = '';
     b.diffLoading = true;
     try {
       const d = await api('GET', `/api/backup/diff?${q({ server: b.server, sha: e.sha })}`);
-      if (b.sel === e.sha) b.diff = d.diff;
+      if (b.diffSeq === seq) b.diff = d.diff;
     } catch (err) {
-      this.toast('Version illisible', err);
+      if (b.diffSeq === seq) this.toast('Version illisible', err);
     } finally {
-      if (b.sel === e.sha) b.diffLoading = false;
+      if (b.diffSeq === seq) b.diffLoading = false;
     }
   },
 
   /** The server's files at a version, as a .tar.gz */
   async bkDownload(e) {
+    const srv = this.bk.server;
     try {
-      const r = await fetch(`/api/backup/archive?${q({ server: this.bk.server, sha: e.sha })}`, { headers: { 'x-requested-by': 'caddy-sites-ui' }, redirect: 'manual' });
+      const r = await fetch(`/api/backup/archive?${q({ server: srv, sha: e.sha })}`, { headers: { 'x-requested-by': 'caddy-sites-ui' }, redirect: 'manual' });
       if (r.status === 401) return toLogin();
+      if (r.type === 'opaqueredirect') throw new Error('Session expirée : rechargez la page');
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
         throw Object.assign(new Error(j.error || `${r.status} ${r.statusText}`), { detail: j.detail || '' });
@@ -110,7 +124,7 @@ export const backups = () => ({
       const url = URL.createObjectURL(await r.blob());
       const a = document.createElement('a');
       a.href = url;
-      a.download = `caddy-${this.bk.server}-${e.sha.slice(0, 7)}.tar.gz`;
+      a.download = `caddy-${srv}-${e.sha.slice(0, 7)}.tar.gz`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -123,10 +137,11 @@ export const backups = () => ({
   /** « Sauvegarder maintenant »: the server shown, or all of them */
   async bkRun(all) {
     if (this.bk.busy) return;
+    const srv = this.bk.server;
     this.bk.busy = 'run';
     try {
-      const r = await api('POST', '/api/backup/run', all ? {} : { server: this.bk.server });
-      if (r.ok) this.toast(all ? 'Tous les serveurs sauvegardés' : `${this.bk.server} sauvegardé`);
+      const r = await api('POST', '/api/backup/run', all ? {} : { server: srv });
+      if (r.ok) this.toast(all ? 'Tous les serveurs sauvegardés' : `${srv} sauvegardé`);
       else this.toast('Sauvegarde incomplète', { message: r.errors.join('\n') });
     } catch (e) {
       this.toast(e.message, e);
@@ -155,29 +170,31 @@ export const backups = () => ({
 
   bkOpenRestore(e) {
     if (this.bkReadOnly()) return;
-    this.bkRestore = { server: this.bk.server, sha: e.sha, message: e.message, date: e.date, deleteAdded: false, preview: null, loading: true, busy: false };
+    this.bkRestore = { server: this.bk.server, sha: e.sha, message: e.message, date: e.date, deleteAdded: false, preview: null, loading: true, busy: false, seq: 0 };
     this.bkPreview();
   },
 
   async bkPreview() {
     const r = this.bkRestore;
     if (!r) return;
+    const seq = ++r.seq;
     r.loading = true;
     r.preview = null;
     try {
       const p = await api('POST', '/api/backup/restore/preview', { server: r.server, sha: r.sha, delete_added: r.deleteAdded });
-      if (this.bkRestore === r) r.preview = p;
+      if (this.bkRestore === r && r.seq === seq) r.preview = p;
     } catch (e) {
+      if (this.bkRestore !== r || r.seq !== seq) return;
       this.toast(e.message, e);
-      if (this.bkRestore === r) this.bkRestore = null;
+      this.bkRestore = null;
     } finally {
-      r.loading = false;
+      if (r.seq === seq) r.loading = false;
     }
   },
 
   bkToggleDelete() {
     const r = this.bkRestore;
-    if (!r || r.busy) return;
+    if (!r || r.busy || r.loading) return;
     r.deleteAdded = !r.deleteAdded;
     this.bkPreview();
   },
@@ -259,29 +276,44 @@ export const backups = () => ({
 
   async bkTestForge() {
     this.bkBusy = 'test';
-    this.bkTest = null;
     try {
-      this.bkTest = await api('POST', '/api/backup/test', this.bkBody(false));
-    } catch (e) {
-      this.bkTest = { ok: false, error: e.message, detail: e.detail };
+      await this.bkRunTest();
     } finally {
       this.bkBusy = '';
     }
+  },
+  /** The test, its answer kept with the address tested */
+  async bkRunTest() {
+    this.bkTest = null;
+    const body = this.bkBody(false);
+    try {
+      this.bkTest = Object.assign(await api('POST', '/api/backup/test', body), { url: body.url });
+    } catch (e) {
+      this.bkTest = { ok: false, error: e.message, detail: e.detail, url: body.url };
+    }
+  },
+  /** Another address: the last test is not about it */
+  bkUrlInput() {
+    if (this.bkTest && this.bkTest.url !== this.bkForm.url.trim()) this.bkTest = null;
   },
 
   /** Trusts the host key or the certificate the test showed */
   async bkTrust() {
     const t = this.bkTest;
-    if (!t || !t.fingerprints) return;
+    if (!t || !t.fingerprints || this.bkBusy) return;
     this.bkBusy = 'trust';
     try {
-      await api('POST', '/api/backup/trust', { url: this.bkForm.url.trim(), fingerprints: t.fingerprints });
+      await api('POST', '/api/backup/trust', { url: t.url, fingerprints: t.fingerprints });
       this.toast(t.trust === 'certificate' ? 'Certificat de la forge épinglé' : 'Clé d’hôte de la forge enregistrée');
-      this.bkBusy = '';
-      await this.bkTestForge();
+      // The authority pinned is the one kept: no other pasted over it
+      if (t.trust === 'certificate') {
+        this.bkForm.ca = '';
+        this.bkForm.caTouched = false;
+      }
       const c = await api('GET', '/api/backup/config');
       this.bkForge.known_hosts = c.known_hosts;
       this.bkForge.ca = c.ca;
+      await this.bkRunTest();
     } catch (e) {
       this.toast(e.message, e);
     } finally {
@@ -301,7 +333,7 @@ export const backups = () => ({
         const n = (e.data && e.data.unpushed) || 0;
         this.confirm = {
           title: 'Reprendre l’historique de la forge ?',
-          text: `${e.message}. Son historique remplacera celui de ce central${n ? ` : ${n} version${n > 1 ? 's' : ''} d’ici, jamais envoyée${n > 1 ? 's' : ''}, sera perdue${n > 1 ? 's' : ''}` : ''}. L’état actuel des serveurs est ensuite sauvegardé par-dessus. Sinon, annulez et choisissez une autre branche.`,
+          text: `${e.message}. Son historique remplacera celui de ce central${n ? ` : ${n > 1 ? `${n} versions d’ici, jamais envoyées, seront perdues` : 'une version d’ici, jamais envoyée, sera perdue'}` : ''}. L’état actuel des serveurs est ensuite sauvegardé par-dessus. Sinon, annulez et choisissez une autre branche.`,
           ok: 'Reprendre la forge',
           action: () => this.bkSaveForge(true),
         };

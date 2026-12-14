@@ -46,7 +46,7 @@ async fn case(tag: &str, forge: bool) -> Case {
 impl Case {
     fn send(&self, server: &str, before: Option<Snapshot>, after: Option<Snapshot>, author: &str, message: &str) {
         let counter = self.b.counter(server);
-        self.b.tx.send(Event { server: server.into(), before, after, author: author.into(), message: message.into(), counter, restore: false, done: None }).unwrap();
+        self.b.tx.send(Event { server: server.into(), before, after, author: super::repo::Author::named(author), message: message.into(), counter, restore: false, done: None }).unwrap();
     }
 
     async fn sync(&self) {
@@ -91,7 +91,7 @@ async fn restore_in_between_drops_older_reads() {
     // Read before a restore ended: dropped (the restore's commit holds the state)
     let stale = c.b.counter("a");
     c.b.restoring["a"].fetch_add(2, Ordering::SeqCst);
-    c.b.tx.send(Event { server: "a".into(), before: None, after: Some(snap(&[("Caddyfile", "old")])), author: "x".into(), message: "stale".into(), counter: stale, restore: false, done: None }).unwrap();
+    c.b.tx.send(Event { server: "a".into(), before: None, after: Some(snap(&[("Caddyfile", "old")])), author: super::repo::Author::named("x"), message: "stale".into(), counter: stale, restore: false, done: None }).unwrap();
     c.sync().await;
     assert_eq!(c.log().await, ["élise: État initial"]);
 }
@@ -259,4 +259,22 @@ async fn one_restore_at_a_time() {
     drop(held);
     assert_eq!(c.b.counter("a"), 2);
     assert!(c.b.restoring("a").is_some());
+}
+
+#[tokio::test]
+async fn authors_named_by_their_login() {
+    let c = case("author", false).await;
+    let u = crate::http::protocol::User { full: "Élise Martin".into(), email: "elise@example.com".into(), ..crate::http::protocol::User::named("elise") };
+    let s1 = snap(&[("Caddyfile", "1")]);
+    let s2 = snap(&[("Caddyfile", "2")]);
+    let s3 = snap(&[("Caddyfile", "3")]);
+    let counter = c.b.counter("a");
+    c.b.tx.send(Event { server: "a".into(), before: Some(s1), after: Some(s2.clone()), author: super::repo::Author::of(&u), message: "m".into(), counter, restore: false, done: None }).unwrap();
+    // Without a full name nor a verified e-mail: the login, the address of the settings
+    let bare = crate::http::protocol::User::named("bob");
+    c.b.tx.send(Event { server: "a".into(), before: Some(s2), after: Some(s3), author: super::repo::Author::of(&bare), message: "n".into(), counter, restore: false, done: None }).unwrap();
+    c.sync().await;
+    let repo = c.b.repo();
+    let out = git::git(&repo.env, &repo.path, &["log", "--format=%an <%ae>"], git::LOCAL).await.unwrap();
+    assert_eq!(out.lines().take(2).collect::<Vec<_>>(), ["bob <caddy-sites-ui@localhost>", "Élise Martin <elise@example.com>"]);
 }

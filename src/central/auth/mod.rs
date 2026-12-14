@@ -81,6 +81,21 @@ struct Session {
     e: i64,
     /// Id, for a logout
     j: String,
+    /// Full name, from the login provider
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    f: String,
+    /// E-mail verified by the login provider
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    a: String,
+}
+
+/// Who logs in: the name the page knows them by, and what the provider
+/// says of them (for the authors of the backups)
+#[derive(Default)]
+pub struct Login {
+    pub name: String,
+    pub full: String,
+    pub email: String,
 }
 
 impl Auth {
@@ -165,7 +180,7 @@ impl Auth {
     pub fn user(&self, headers: &HeaderMap) -> Option<User> {
         let s: Session = self.keys.open(SESSION_KIND, session::cookie(headers, &self.cookie_name(""))?)?;
         let valid = s.e > crate::util::time::now_secs() && s.m == self.fingerprint && !self.revoked.locked().contains_key(&s.j);
-        valid.then_some(User { name: s.u, end: s.e, id: s.j })
+        valid.then_some(User { name: s.u, end: s.e, id: s.j, full: s.f, email: s.a })
     }
 
     /// Whether a session was ended by a logout
@@ -188,9 +203,9 @@ impl Auth {
         self.logouts.send_modify(|n| *n += 1);
     }
 
-    fn login_response(&self, user: &str, next: &str) -> Response {
+    fn login_response(&self, user: &Login, next: &str) -> Response {
         let max_age = self.hours * 3600;
-        let s = Session { u: user.to_string(), m: self.fingerprint.clone(), e: crate::util::time::now_secs() + max_age, j: crate::util::crypto::token() };
+        let s = Session { u: user.name.clone(), m: self.fingerprint.clone(), e: crate::util::time::now_secs() + max_age, j: crate::util::crypto::token(), f: user.full.clone(), a: user.email.clone() };
         let mut r = Redirect::to(next).into_response();
         r.headers_mut().append(header::SET_COOKIE, self.set_cookie("", &self.keys.seal(SESSION_KIND, &s), max_age));
         r.headers_mut().append(header::SET_COOKIE, self.set_cookie("-login", "", 0));
@@ -247,12 +262,12 @@ mod tests {
         cfg.auth.password = Some("pw".into());
         cfg.auth.insecure_cookies = true;
         let auth = Auth::new(&cfg).unwrap();
-        let r = auth.login_response("admin", "/");
+        let r = auth.login_response(&Login { name: "admin".into(), full: "Ada Admin".into(), email: String::new() }, "/");
         let cookie = r.headers().get_all(header::SET_COOKIE).iter().next().unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
         let mut h = HeaderMap::new();
         h.insert(header::COOKIE, cookie.parse().unwrap());
         let u = auth.user(&h).expect("session valid");
-        assert_eq!(u.name, "admin");
+        assert_eq!((u.name.as_str(), u.full.as_str(), u.email.as_str()), ("admin", "Ada Admin", ""));
         // Another password: the session no longer counts
         cfg.auth.password = Some("other".into());
         assert!(Auth::new(&cfg).unwrap().user(&h).is_none());
