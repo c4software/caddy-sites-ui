@@ -86,14 +86,18 @@ impl Found {
         }
     }
 
+    /// The `limit` newest, in no order
     fn trim(&mut self) {
-        self.kept.sort_by(|a, b| b.ts.total_cmp(&a.ts));
-        self.kept.truncate(self.limit);
+        if self.kept.len() > self.limit {
+            self.kept.select_nth_unstable_by(self.limit, |a, b| b.ts.total_cmp(&a.ts));
+            self.kept.truncate(self.limit);
+        }
     }
 
     /// Newest first
     pub fn finish(mut self) -> (Vec<Event>, u64) {
         self.trim();
+        self.kept.sort_by(|a, b| b.ts.total_cmp(&a.ts));
         (self.kept, self.total)
     }
 }
@@ -145,5 +149,12 @@ mod tests {
         let (v, total) = f.finish();
         assert_eq!(total, 10);
         assert_eq!(v.iter().map(|e| e.ts.to_string()).collect::<Vec<_>>(), ["9", "8", "7"]);
+        // Two logs read one after the other: the newest of both
+        let mut f = Found::new(3);
+        for i in [5, 6, 7, 8, 9, 1, 2, 10, 3, 4] {
+            f.push(ev(f64::from(i), 200, "/", "public"));
+        }
+        let (v, _) = f.finish();
+        assert_eq!(v.iter().map(|e| e.ts.to_string()).collect::<Vec<_>>(), ["10", "9", "8"]);
     }
 }

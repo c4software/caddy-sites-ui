@@ -171,30 +171,35 @@ impl Logs {
         // The files as they are now, then the requests kept put back in order
         // of time (two files, read one after the other)
         for t in &mut tails {
-            while t.step(&mut chunk, false) {}
+            for _ in 0..MAX_ROTATIONS {
+                if !t.step(&mut chunk, false) {
+                    break;
+                }
+            }
         }
-        {
-            let mut agg = self.agg.locked();
-            agg.recent.make_contiguous().sort_by(|a, b| a.ts.total_cmp(&b.ts));
-        }
+        super::agg::keep_newest(&mut self.agg.locked().recent);
         self.loading.store(false, Ordering::Relaxed);
         let n = self.agg.locked().ips.len();
         eprintln!("logs: history read in {:.1}s, {n} addresses", started.elapsed().as_secs_f64());
         let mut last_prune = std::time::Instant::now();
         let mut geo_ready = self.geo.ready();
+        let mut rounds = 0;
         loop {
             if !geo_ready && self.geo.ready() {
                 geo_ready = true;
                 self.locate_missing();
             }
-            // A file rotated whose new one is there: read again at once
+            // A file rotated whose new one is there: read again at once (a
+            // few times in a row at most)
             let mut again = false;
             for t in &mut tails {
                 again |= t.step(&mut chunk, true);
             }
-            if again {
+            if again && rounds < MAX_ROTATIONS {
+                rounds += 1;
                 continue;
             }
+            rounds = 0;
             if last_prune.elapsed() > Duration::from_secs(600) {
                 self.prune();
                 last_prune = std::time::Instant::now();
@@ -212,6 +217,9 @@ impl Logs {
         }
     }
 }
+
+/// Rotations followed at once before waiting again
+const MAX_ROTATIONS: usize = 8;
 
 /// One log file followed: where it was read up to, across rotations
 struct Tail<'a> {
@@ -233,7 +241,9 @@ impl<'a> Tail<'a> {
     fn step(&mut self, chunk: &mut [u8], live: bool) -> bool {
         if self.file.is_none() {
             if let Ok(f) = File::open(&self.path) {
-                self.ino = f.metadata().map_or(0, |m| m.ino());
+                // Without its inode, a file cannot be told from the next one: not read
+                let Ok(m) = f.metadata() else { return false };
+                self.ino = m.ino();
                 self.pos = 0;
                 self.partial.clear();
                 self.file = Some(f);
@@ -252,7 +262,7 @@ impl<'a> Tail<'a> {
         }
         // Lines written to the old file just before the rotation
         if let Some(f) = self.file.as_mut() {
-            Logs::drain(f, &mut self.pos, &mut self.partial, chunk, true, self.handle);
+            Logs::drain(f, &mut self.pos, &mut self.partial, chunk, live, self.handle);
         }
         self.file = None;
         self.path.exists()

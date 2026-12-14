@@ -165,6 +165,9 @@ impl App {
     /// Where Caddy writes the relayed connections, as Caddy sees it: next to
     /// its access log. None (no log) for a path Caddy would read as several tokens
     pub fn l4_log(&self) -> Option<String> {
+        if !self.cfg.caddy_log_path.starts_with('/') {
+            return None;
+        }
         let p = std::path::Path::new(&self.cfg.caddy_log_path).with_file_name(crate::domain::ports::LOG_FILE).to_string_lossy().into_owned();
         crate::infra::bootstrap::plain_token(&p).then_some(p)
     }

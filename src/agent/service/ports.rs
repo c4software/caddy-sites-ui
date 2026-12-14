@@ -82,6 +82,8 @@ pub async fn write(app: &App, entries: Vec<Port>) -> Result<(), ApiError> {
     saved.ports = entries;
     let text = ports::render(&saved.ports, app.l4_log().as_deref());
     app.apply_saved(vec![Op::Write(path, text)], saved).await?;
+    // The logs know the ports' keys at once
+    let _ = app.site_list();
     app.push("ports", &json!(app.read_saved(|s| s.ports.clone())));
     Ok(())
 }

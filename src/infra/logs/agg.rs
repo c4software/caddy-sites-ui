@@ -47,6 +47,14 @@ pub struct Agg {
     pub detail: crate::domain::stats::Detail,
 }
 
+/// The `RECENT` newest requests kept, oldest first
+pub(super) fn keep_newest(recent: &mut VecDeque<Event>) {
+    let v = recent.make_contiguous();
+    v.sort_by(|a, b| a.ts.total_cmp(&b.ts));
+    let extra = recent.len().saturating_sub(RECENT);
+    recent.drain(..extra);
+}
+
 /// Drops the `k` addresses seen least recently (exactly `k`, even when many
 /// share the same time)
 pub(super) fn evict_ips(ips: &mut HashMap<String, IpStat>, k: usize) {
@@ -160,10 +168,19 @@ impl Logs {
             let r = crate::domain::stats::Request { ts: l.ts, status: l.status, ms: ev.ms, bytes: l.size, path: &ev.path, ip: &ev.ip, country };
             agg.detail.add(&ev.host, &r, &keep);
         }
-        if agg.recent.len() >= RECENT {
-            agg.recent.pop_front();
+        if live {
+            if agg.recent.len() >= RECENT {
+                agg.recent.pop_front();
+            }
+            agg.recent.push_back(ev.clone());
+        } else {
+            // History: two logs read one after the other, not in order of
+            // time; the newest are kept (put in order once all is read)
+            agg.recent.push_back(ev.clone());
+            if agg.recent.len() >= 2 * RECENT {
+                keep_newest(&mut agg.recent);
+            }
         }
-        agg.recent.push_back(ev.clone());
         drop(agg);
         if live {
             if let Ok(json) = serde_json::to_string(&ev) {
