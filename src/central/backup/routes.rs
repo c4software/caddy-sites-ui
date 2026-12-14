@@ -14,14 +14,19 @@ pub fn changes(method: &Method, rest: &str) -> bool {
     )
 }
 
-/// What a change did, as its version says it
-pub fn message(method: &Method, rest: &str) -> String {
+/// What a change did, as its version says it (`answer`: the agent's, which
+/// says whether a site toggled is now on)
+pub fn message(method: &Method, rest: &str, answer: &[u8]) -> String {
     let parts: Vec<&str> = rest.trim_start_matches('/').split('/').collect();
     match (method.as_str(), parts.as_slice()) {
         ("POST", ["sites"]) => "Nouveau site".into(),
         ("PUT", ["sites", n]) => format!("Site {n} modifié"),
         ("DELETE", ["sites", n]) => format!("Site {n} supprimé"),
-        ("POST", ["sites", n, "toggle"]) => format!("Site {n} activé ou désactivé"),
+        ("POST", ["sites", n, "toggle"]) => match serde_json::from_slice::<serde_json::Value>(answer).ok().and_then(|v| v["enabled"].as_bool()) {
+            Some(true) => format!("Site {n} activé"),
+            Some(false) => format!("Site {n} désactivé"),
+            None => format!("Site {n} activé ou désactivé"),
+        },
         ("POST", ["blocks"]) => "Blocage ajouté".into(),
         ("POST", ["blocks", "remove"]) => "Blocage retiré".into(),
         ("POST", ["blocks", "setup"]) => "Blocages mis en place".into(),
@@ -45,9 +50,10 @@ mod tests {
 
     #[test]
     fn messages() {
-        assert_eq!(message(&Method::POST, "/sites/app/toggle"), "Site app activé ou désactivé");
-        assert_eq!(message(&Method::DELETE, "/snippets/base"), "Snippet base supprimé");
-        assert_eq!(message(&Method::PATCH, "/x"), "PATCH x");
+        assert_eq!(message(&Method::POST, "/sites/app/toggle", br#"{"enabled":false,"ok":true}"#), "Site app désactivé");
+        assert_eq!(message(&Method::POST, "/sites/app/toggle", b""), "Site app activé ou désactivé");
+        assert_eq!(message(&Method::DELETE, "/snippets/base", b""), "Snippet base supprimé");
+        assert_eq!(message(&Method::PATCH, "/x", b""), "PATCH x");
     }
 
     #[test]

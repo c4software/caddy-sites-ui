@@ -58,7 +58,7 @@ pub async fn relay(c: &Arc<Central>, s: Arc<Server>, rest: &str, req: Request) -
         return forward(c, s, rest, req).await;
     }
     let user = req.extensions().get::<crate::http::protocol::User>().map(super::backup::repo::Author::of);
-    let message = super::backup::routes::message(req.method(), rest);
+    let method = req.method().clone();
     let before = c.backup.before(c, &s).await;
     let res = forward(c, s.clone(), rest, req).await;
     if !res.status().is_success() {
@@ -71,6 +71,7 @@ pub async fn relay(c: &Arc<Central>, s: Arc<Server>, rest: &str, req: Request) -
         Err(_) => return fail(StatusCode::GATEWAY_TIMEOUT, format!("{} : réponse trop lente (la modification peut s'être appliquée : rechargez)", s.cfg.name)),
     };
     let author = user.unwrap_or_else(|| super::backup::repo::Author::named(&crate::util::sync::ReadWrite::reading(&c.backup.settings).name));
+    let message = super::backup::routes::message(&method, rest, &bytes);
     c.backup.after(c, &s, before, &author, message).await;
     Response::from_parts(parts, Body::from(bytes))
 }

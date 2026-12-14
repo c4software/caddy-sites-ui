@@ -20,7 +20,7 @@ export const backups = () => ({
   /** Something to look at: shown on the menu entry */
   get bkAlert() {
     const s = this.bk.status;
-    return !!(s && (s.push_error || s.diverged || !s.git || s.servers.some((x) => x.error)));
+    return !!(s && (s.push_error || s.diverged || !s.git || s.servers.some((x) => x.error || x.outdated)));
   },
 
   async loadBackupStatus() {
@@ -73,6 +73,9 @@ export const backups = () => ({
     b.loading = true;
     b.sel = null;
     b.diff = '';
+    // A version being read is of the list replaced
+    b.diffSeq++;
+    b.diffLoading = false;
     try {
       const [log, files] = await Promise.all([api('GET', `/api/backup/log?${q({ server: srv })}`), api('GET', `/api/backup/files?${q({ server: srv })}`)]);
       if (b.seq !== seq) return;

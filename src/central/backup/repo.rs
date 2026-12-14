@@ -22,8 +22,9 @@ impl Author {
     /// The user of a request: their full name if the login provider gave one,
     /// else their login; their verified e-mail
     pub fn of(u: &crate::http::protocol::User) -> Author {
-        let name = if u.full.trim().is_empty() { &u.name } else { &u.full };
-        Author { name: name.clone(), email: u.email.clone() }
+        // A full name that is nothing once cleaned: the login
+        let name = clean_name(&u.full).unwrap_or_else(|| u.name.clone());
+        Author { name, email: u.email.clone() }
     }
 }
 
@@ -36,14 +37,16 @@ pub struct Repo {
     pub email: String,
 }
 
-/// Author of a commit, as git takes it: no angle bracket nor line break
+/// Author of a commit, as git takes it: no angle bracket nor control
+/// character, nor what git strips at its ends (a name of those alone fails)
 pub fn author_name(n: &str) -> String {
-    let n: String = n.chars().filter(|c| !"<>\n\r\0".contains(*c)).take(100).collect();
-    if n.trim().is_empty() {
-        "inconnu".into()
-    } else {
-        n.trim().to_string()
-    }
+    clean_name(n).unwrap_or_else(|| "inconnu".into())
+}
+
+fn clean_name(n: &str) -> Option<String> {
+    let n: String = n.chars().filter(|c| !c.is_control() && !matches!(c, '<' | '>')).take(100).collect();
+    let n = n.trim_matches(|c: char| c.is_whitespace() || ".,:;\"\\'".contains(c));
+    (!n.is_empty()).then(|| n.to_string())
 }
 
 impl Repo {

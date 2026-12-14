@@ -41,7 +41,7 @@ impl Settings {
 
 /// An address git takes as a committer's
 pub fn email_ok(e: &str) -> bool {
-    !e.is_empty() && e.len() <= 200 && !e.chars().any(|c| "<>\n\r\0".contains(c) || c.is_whitespace())
+    e.len() <= 200 && e.contains('@') && !e.chars().any(|c| matches!(c, '<' | '>') || c.is_control() || c.is_whitespace())
 }
 
 impl Default for Settings {

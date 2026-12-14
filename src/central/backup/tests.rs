@@ -277,4 +277,10 @@ async fn authors_named_by_their_login() {
     let repo = c.b.repo();
     let out = git::git(&repo.env, &repo.path, &["log", "--format=%an <%ae>"], git::LOCAL).await.unwrap();
     assert_eq!(out.lines().take(2).collect::<Vec<_>>(), ["bob <caddy-sites-ui@localhost>", "Élise Martin <elise@example.com>"]);
+    // Names git would refuse or that would cut the log apart
+    assert_eq!(super::repo::author_name(",;\u{1f}<>"), "inconnu");
+    assert_eq!(super::repo::author_name(" \"Élise\u{1f}\" "), "Élise");
+    let odd = crate::http::protocol::User { full: "<>".into(), email: "a\u{7}@b".into(), ..crate::http::protocol::User::named("elise") };
+    assert_eq!(super::repo::Author::of(&odd).name, "elise");
+    assert!(!super::email_ok("a\u{7}@b") && !super::email_ok("ab") && super::email_ok("a@b"));
 }

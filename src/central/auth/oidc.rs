@@ -183,11 +183,12 @@ impl Oidc {
         // userinfo endpoint, for the same subject
         let missing = |c: &Value, k: &str| c.get(k).is_none_or(Value::is_null);
         let lacks_groups = !self.cfg.groups.is_empty() && missing(&claims, &self.cfg.groups_claim);
-        let lacks_email = !self.cfg.users.is_empty() && (missing(&claims, "email") || missing(&claims, "email_verified"));
+        // (also the author of the changes backed up)
+        let lacks_email = missing(&claims, "email") || missing(&claims, "email_verified");
         let by_username = self.cfg.users.iter().any(|u| matches!(Allowed::parse(u), Some(Allowed::Username(_))));
         let lacks_name = missing(&claims, "preferred_username") && (by_username || missing(&claims, "email"));
         // The full name: the author of the changes backed up
-        let lacks_full = missing(&claims, "name") && missing(&claims, "given_name");
+        let lacks_full = missing(&claims, "name") && (missing(&claims, "given_name") || missing(&claims, "family_name"));
         if let (true, Some(url), Some(access)) = (lacks_groups || lacks_email || lacks_name || lacks_full, m.userinfo_endpoint.clone(), tokens["access_token"].as_str()) {
             match self.get_json(url, Some(access.to_string())).await {
                 Ok(info) if info["sub"].as_str().is_some_and(|s| Some(s) == claims["sub"].as_str()) => {
@@ -221,7 +222,7 @@ impl Oidc {
         if !self.allowed(&who, &groups) {
             return Err(fail("denied", format!("{name} not allowed")));
         }
-        Ok((super::Login { name, full: full_name(&claims), email: who.email.map_or_default(str::to_string) }, p.next))
+        Ok((super::Login { name, full: full_name(&claims), email: who.email.filter(|e| plain_email(e)).map_or_default(str::to_string) }, p.next))
     }
 
     fn check_id_token(&self, jwt: &str, issuer: &str, nonce: &str) -> Result<Value, String> {
@@ -261,6 +262,11 @@ impl Oidc {
 }
 
 const GOOGLE: &str = "https://accounts.google.com";
+
+/// An e-mail kept in the session: bounded, nothing a git author refuses
+fn plain_email(e: &str) -> bool {
+    e.len() <= 200 && e.contains('@') && !e.chars().any(|c| matches!(c, '<' | '>') || c.is_control() || c.is_whitespace())
+}
 
 /// The full name the provider gives: `name`, else given and family names
 fn full_name(claims: &Value) -> String {
