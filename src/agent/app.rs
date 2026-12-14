@@ -23,6 +23,8 @@ pub struct App {
     pub logs: Arc<Logs>,
     pub geo: Arc<Geo>,
     pub caddy: Caddy,
+    /// `CrowdSec`'s local API, when configured
+    pub lapi: Option<Arc<crate::infra::crowdsec::Lapi>>,
     /// Last check of the site targets
     pub health: health::Checks,
     /// Held by each change, from reading files to saving settings
@@ -58,6 +60,7 @@ impl App {
         App {
             settings: RwLock::new(settings::load(&cfg.conf_dir, &cfg.snippets)),
             caddy: Caddy::new(cfg.clone()),
+            lapi: cfg.crowdsec.clone().map(|c| Arc::new(crate::infra::crowdsec::Lapi::new(c))),
             health: health::Checks::default(),
             cfg,
             logs,

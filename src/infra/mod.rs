@@ -3,6 +3,7 @@
 
 pub mod bootstrap;
 pub mod caddy;
+pub mod crowdsec;
 pub mod docker;
 pub mod geo;
 pub mod health;

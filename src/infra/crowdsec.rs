@@ -1,0 +1,282 @@
+//! `CrowdSec`'s local API (LAPI), as a machine: the bans the engine
+//! decided, lifting them, and its allowlists (read only: the LAPI cannot
+//! change them, `cscli allowlists` does). Optional: `CROWDSEC_MACHINE_ID` and
+//! `CROWDSEC_MACHINE_PASSWORD`, a machine added with
+//! `cscli machines add caddy-sites-ui --password …` on the `CrowdSec` side.
+//! The bouncer in Caddy drops a lifted ban at its next pull.
+
+use crate::config::Secret;
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::sync::Mutex;
+use std::time::Duration;
+
+const TIMEOUT: Duration = Duration::from_secs(10);
+/// A token is kept this long (the LAPI gives one for an hour)
+const TOKEN_LIFE: i64 = 50 * 60;
+/// Bans listed at most (alerts with an active decision, newest first)
+const MAX_ALERTS: usize = 500;
+
+#[derive(Clone, Debug)]
+pub struct LapiCfg {
+    /// http://host:port, without a trailing /
+    pub url: String,
+    pub machine: String,
+    pub password: Secret,
+}
+
+pub struct Lapi {
+    cfg: LapiCfg,
+    agent: ureq::Agent,
+    /// Token and when it was given (seconds)
+    token: Mutex<Option<(String, i64)>>,
+}
+
+/// An allowlist: addresses `CrowdSec` never decides on
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Allowlist {
+    pub name: String,
+    pub description: String,
+    /// Managed from the `CrowdSec` console
+    pub console: bool,
+    pub items: Vec<AllowItem>,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct AllowItem {
+    pub value: String,
+    pub description: String,
+    /// RFC 3339; empty when it never expires
+    pub expires: String,
+}
+
+/// One active decision of the engine (or of cscli)
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Ban {
+    pub id: i64,
+    /// Ip or Range
+    pub scope: String,
+    pub value: String,
+    /// ban, captcha…
+    pub kind: String,
+    /// crowdsec, cscli, appsec…
+    pub origin: String,
+    pub scenario: String,
+    /// Seconds left, when the LAPI says
+    pub left: Option<i64>,
+    pub country: String,
+    pub as_name: String,
+    /// When the alert came (RFC 3339)
+    pub created: String,
+}
+
+impl Lapi {
+    pub fn new(cfg: LapiCfg) -> Lapi {
+        Lapi { cfg, agent: ureq::AgentBuilder::new().redirects(0).timeout(TIMEOUT).build(), token: Mutex::new(None) }
+    }
+
+    fn login(&self) -> Result<String, String> {
+        let now = crate::util::time::now_secs();
+        if let Some((t, at)) = self.token.lock().map_err(|e| e.to_string())?.clone() {
+            if now - at < TOKEN_LIFE {
+                return Ok(t);
+            }
+        }
+        let body = json!({ "machine_id": self.cfg.machine, "password": self.cfg.password.0, "scenarios": [] });
+        let r = self.agent.post(&format!("{}/v1/watchers/login", self.cfg.url)).set("Content-Type", "application/json").send_string(&body.to_string());
+        let v = json_of(r)?;
+        let t = v["token"].as_str().ok_or("réponse de connexion sans jeton")?.to_string();
+        *self.token.lock().map_err(|e| e.to_string())? = Some((t.clone(), now));
+        Ok(t)
+    }
+
+    /// A request with the token; logged in again once when it expired
+    fn call(&self, method: &str, path: &str) -> Result<Value, String> {
+        for again in [false, true] {
+            let token = self.login()?;
+            let r = self.agent.request(method, &format!("{}{path}", self.cfg.url)).set("Authorization", &format!("Bearer {token}")).call();
+            match r {
+                Err(ureq::Error::Status(401, _)) if !again => {
+                    if let Ok(mut t) = self.token.lock() {
+                        *t = None;
+                    }
+                }
+                r => return json_of(r),
+            }
+        }
+        Err("connexion refusée par CrowdSec".into())
+    }
+
+    /// Active decisions of this engine (the community lists left out: tens of thousands)
+    pub fn bans(&self) -> Result<Vec<Ban>, String> {
+        let v = self.call("GET", &format!("/v1/alerts?has_active_decision=true&include_capi=false&limit={MAX_ALERTS}"))?;
+        Ok(bans_of(&v))
+    }
+
+    pub fn allowlists(&self) -> Result<Vec<Allowlist>, String> {
+        Ok(allowlists_of(&self.call("GET", "/v1/allowlists?with_content=true")?))
+    }
+
+    /// Lifts one decision; how many were taken out
+    pub fn lift(&self, id: i64) -> Result<u64, String> {
+        let v = self.call("DELETE", &format!("/v1/decisions/{id}"))?;
+        Ok(deleted(&v))
+    }
+
+    /// Lifts every decision on an address (or a range: those on it), whatever
+    /// its origin, the community lists included; how many were taken out
+    pub fn lift_ip(&self, ip: &str) -> Result<u64, String> {
+        let key = if ip.contains('/') { "range" } else { "ip" };
+        let q: String = url::form_urlencoded::Serializer::new(String::new()).append_pair(key, ip).finish();
+        let v = self.call("DELETE", &format!("/v1/decisions?{q}"))?;
+        Ok(deleted(&v))
+    }
+}
+
+/// `{"nbDeleted": "3"}` (a string in the LAPI's answer)
+fn deleted(v: &Value) -> u64 {
+    match &v["nbDeleted"] {
+        Value::String(s) => s.parse().unwrap_or(0),
+        n => n.as_u64().unwrap_or(0),
+    }
+}
+
+/// Allowlists as the LAPI gives them (a never-expiring item has the zero date)
+pub fn allowlists_of(v: &Value) -> Vec<Allowlist> {
+    let s = |x: &Value| x.as_str().unwrap_or_default().to_string();
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .map(|l| Allowlist {
+            name: s(&l["name"]),
+            description: s(&l["description"]),
+            console: l["console_managed"].as_bool().unwrap_or(false),
+            items: l["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|i| {
+                    let exp = s(&i["expiration"]);
+                    AllowItem { value: s(&i["value"]), description: s(&i["description"]), expires: if exp.starts_with("0001-") { String::new() } else { exp } }
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// Decisions of alerts as the LAPI lists them
+pub fn bans_of(v: &Value) -> Vec<Ban> {
+    let mut out = Vec::new();
+    for a in v.as_array().into_iter().flatten() {
+        for d in a["decisions"].as_array().into_iter().flatten() {
+            if d["simulated"].as_bool() == Some(true) {
+                continue;
+            }
+            let left = d["duration"].as_str().and_then(go_duration);
+            if left.is_some_and(|l| l <= 0) {
+                continue;
+            }
+            out.push(Ban {
+                id: d["id"].as_i64().unwrap_or(0),
+                scope: d["scope"].as_str().unwrap_or_default().to_string(),
+                value: d["value"].as_str().unwrap_or_default().to_string(),
+                kind: d["type"].as_str().unwrap_or_default().to_string(),
+                origin: d["origin"].as_str().unwrap_or_default().to_string(),
+                scenario: d["scenario"].as_str().or(a["scenario"].as_str()).unwrap_or_default().to_string(),
+                left,
+                country: a["source"]["cn"].as_str().unwrap_or_default().to_string(),
+                as_name: a["source"]["as_name"].as_str().unwrap_or_default().to_string(),
+                created: a["created_at"].as_str().unwrap_or_default().to_string(),
+            });
+        }
+    }
+    out
+}
+
+/// Seconds of a Go duration (« 3h59m12.5s », « -2m »)
+pub fn go_duration(s: &str) -> Option<i64> {
+    let (neg, s) = s.strip_prefix('-').map_or((false, s), |r| (true, r));
+    let mut total = 0f64;
+    let mut num = String::new();
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c.is_ascii_digit() || c == '.' {
+            num.push(c);
+            continue;
+        }
+        let mut unit = c.to_string();
+        if (c == 'm' || c == 'u' || c == 'µ' || c == 'n') && chars.peek() == Some(&'s') {
+            unit.push(chars.next()?);
+        }
+        let n: f64 = num.parse().ok()?;
+        num.clear();
+        total += n * match unit.as_str() {
+            "h" => 3600.0,
+            "m" => 60.0,
+            "s" => 1.0,
+            "ms" | "us" | "µs" | "ns" => 0.0,
+            _ => return None,
+        };
+    }
+    if !num.is_empty() {
+        return None;
+    }
+    #[allow(clippy::cast_possible_truncation)]
+    let t = total.round() as i64;
+    Some(if neg { -t } else { t })
+}
+
+fn json_of(r: Result<ureq::Response, ureq::Error>) -> Result<Value, String> {
+    match r {
+        Ok(r) => {
+            let s = r.into_string().map_err(|e| e.to_string())?;
+            if s.trim().is_empty() || s.trim() == "null" {
+                return Ok(Value::Array(vec![]));
+            }
+            serde_json::from_str(&s).map_err(|e| format!("réponse illisible de CrowdSec : {e}"))
+        }
+        Err(ureq::Error::Status(code, r)) => {
+            let body: String = r.into_string().unwrap_or_default().chars().take(200).collect();
+            Err(format!("CrowdSec a répondu {code} {body}"))
+        }
+        Err(e) => Err(format!("CrowdSec injoignable : {e}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn durations() {
+        assert_eq!(go_duration("3h59m12.5s"), Some(14353));
+        assert_eq!(go_duration("12m"), Some(720));
+        assert_eq!(go_duration("-2m3s"), Some(-123));
+        assert_eq!(go_duration("150ms"), Some(0));
+        assert_eq!(go_duration("4x"), None);
+        assert_eq!(go_duration("12"), None);
+    }
+
+    #[test]
+    fn alerts() {
+        let v = json!([{
+            "scenario": "crowdsecurity/http-probing", "created_at": "2026-12-10T23:23:33Z",
+            "source": { "cn": "BR", "as_name": "EXAMPLE-AS" },
+            "decisions": [
+                { "id": 7, "scope": "Ip", "value": "192.0.2.7", "type": "ban", "origin": "crowdsec", "duration": "3h2m1s" },
+                { "id": 8, "scope": "Ip", "value": "192.0.2.8", "type": "ban", "origin": "crowdsec", "duration": "-1s" },
+                { "id": 9, "scope": "Ip", "value": "192.0.2.9", "type": "ban", "origin": "crowdsec", "duration": "1h", "simulated": true }
+            ]
+        }]);
+        let b = bans_of(&v);
+        assert_eq!(b.len(), 1);
+        assert_eq!((b[0].id, b[0].value.as_str(), b[0].left, b[0].scenario.as_str(), b[0].country.as_str()), (7, "192.0.2.7", Some(10921), "crowdsecurity/http-probing", "BR"));
+        assert_eq!(deleted(&json!({ "nbDeleted": "3" })), 3);
+        let l = allowlists_of(&json!([{ "name": "maison", "description": "nos adresses", "items": [
+            { "value": "192.0.2.10", "description": "forge", "expiration": "0001-01-01T00:00:00.000Z" },
+            { "value": "198.51.100.0/24", "expiration": "2027-01-01T00:00:00Z" }
+        ] }]));
+        assert_eq!((l[0].name.as_str(), l[0].items.len(), l[0].items[0].expires.as_str(), l[0].items[1].expires.as_str()), ("maison", 2, "", "2027-01-01T00:00:00Z"));
+        assert!(bans_of(&Value::Array(vec![])).is_empty());
+    }
+}

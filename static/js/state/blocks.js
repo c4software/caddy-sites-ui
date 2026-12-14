@@ -69,6 +69,15 @@ export const blocks = () => ({
   blk: null,
   /** Address typed on the page */
   blNew: '',
+  /** CrowdSec's bans: { configured, error, bans } */
+  cs: null,
+  /** CrowdSec's allowlists (read only): { configured, error, lists } */
+  al: null,
+  /** Address whose bans are to be lifted */
+  csIp: '',
+  /** Address (and why) to allowlist: the command to run is shown */
+  alIp: '',
+  alWhy: '',
 
   async loadBlocks() {
     if (this.allMode) return;
@@ -90,6 +99,78 @@ export const blocks = () => ({
       return; // server unreachable: already shown
     }
     this.loadBlocks();
+    this.loadCrowdsec();
+  },
+
+  /** CrowdSec's bans and allowlists, through the agent's machine account */
+  async loadCrowdsec() {
+    if (this.allMode) return;
+    const [b, a] = await Promise.allSettled([api('GET', '/api/crowdsec/bans'), api('GET', '/api/crowdsec/allowlists')]);
+    this.cs = b.status === 'fulfilled' ? b.value : { configured: true, error: b.reason.message, bans: [] };
+    this.al = a.status === 'fulfilled' ? a.value : { configured: true, error: a.reason.message, lists: [] };
+  },
+  /** Every allowlisted address, with its list */
+  get alItems() { return ((this.al && this.al.lists) || []).flatMap((l) => l.items.map((i) => ({ ...i, list: l.name, key: l.name + ' ' + i.value }))); },
+  allowlistedBy(ip) { return ip && this.alItems.find((i) => covers(i.value, ip)); },
+  /** The list an address goes to: the first one there is, or a new one */
+  alList() { const l = this.al && this.al.lists.find((x) => !x.console); return l ? l.name : 'caddy-sites-ui'; },
+  /** cscli commands (run in CrowdSec's container) for the address typed */
+  alCommand() {
+    const ip = this.alIp.trim();
+    if (!ip) return '';
+    const list = this.alList();
+    const quote = (s) => "'" + s.replace(/'/g, "'\\''") + "'";
+    const why = this.alWhy.trim();
+    const out = [];
+    if (!(this.al && this.al.lists.some((x) => x.name === list))) out.push(`docker exec crowdsec cscli allowlists create ${list} -d ${quote('Adresses de confiance')}`);
+    out.push(`docker exec crowdsec cscli allowlists add ${list} ${quote(ip)}${why ? ' -d ' + quote(why) : ''}`);
+    return out.join('\n');
+  },
+  /** A banned address to allowlist: the command filled in */
+  allowBan(b) {
+    this.alIp = b.value;
+    this.alWhy = `Ban levé (${this.banScenario(b)})`;
+    this.$nextTick(() => document.getElementById('allowlist')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  },
+  alExpires(i) { return i.expires ? 'jusqu’au ' + new Date(i.expires).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) : 'sans limite'; },
+  banLeft(b) {
+    if (b.left == null) return '—';
+    if (b.left < 3600) return `${Math.max(1, Math.round(b.left / 60))} min`;
+    if (b.left < 86400 * 2) return `${Math.round(b.left / 3600)} h`;
+    return `${Math.round(b.left / 86400)} j`;
+  },
+  banWhere(b) { return [b.country, b.as_name].filter(Boolean).join(' · ') || '—'; },
+  banScenario(b) { return (b.scenario || '').replace(/^crowdsecurity\//, '') || b.origin; },
+  askLift(b) {
+    if (this.noWrite) return this.needServer();
+    this.confirm = {
+      title: `Lever le ban de ${b.value} ?`,
+      server: this.onServer,
+      text: `Décision de CrowdSec (${this.banScenario(b)}). Caddy la retire à sa prochaine mise à jour (moins d'une minute) ; CrowdSec pourra de nouveau bannir l'adresse si elle recommence, sauf si elle est en liste blanche.`,
+      ok: 'Lever',
+      action: async () => {
+        const r = await api('POST', '/api/crowdsec/unban', { id: b.id });
+        this.toast(r.deleted ? `Ban de ${b.value} levé` : `Ban de ${b.value} déjà terminé`);
+        await this.loadCrowdsec();
+      },
+    };
+  },
+  askLiftIp() {
+    if (this.noWrite) return this.needServer();
+    const ip = this.csIp.trim();
+    if (!ip) return;
+    this.confirm = {
+      title: `Lever tous les bans de ${ip} ?`,
+      server: this.onServer,
+      text: 'Toutes les décisions CrowdSec sur cette adresse, listes communautaires comprises. Caddy les retire à sa prochaine mise à jour.',
+      ok: 'Lever',
+      action: async () => {
+        const r = await api('POST', '/api/crowdsec/unban', { ip });
+        this.toast(r.deleted ? `${r.deleted} décision${r.deleted > 1 ? 's' : ''} levée${r.deleted > 1 ? 's' : ''} pour ${ip}` : `Aucun ban en cours pour ${ip}`);
+        this.csIp = '';
+        await this.loadCrowdsec();
+      },
+    };
   },
 
   blockedBy(ip) { return ip && this.bl?.entries.find((e) => covers(e.ip, ip)); },

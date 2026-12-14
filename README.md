@@ -72,6 +72,10 @@ agent (see [Several servers](#several-servers)). Coming from 0.x: [Migrating to 
   - blocked addresses: block one from the feed, the map or the statistics, for an hour to a month or
     without limit, with a reason; Caddy closes its connections on every site, and an expired block is
     taken out by itself;
+  - CrowdSec (same page, with a machine account on its local API, see `CROWDSEC_MACHINE_ID`): the bans
+    this server's CrowdSec decided, lifted one by one or all those on an address (community lists
+    included), and its allowlist (`cscli allowlists`), read only: CrowdSec's API cannot change it yet,
+    so the page gives the `cscli` command to run;
   - statistics of a site (on its page) over a day or the history kept: requests per hour by response class, refused and
     server errors, response time percentiles, volume, most requested paths, clients and countries (enough to
     do without a separate log analyser such as GoAccess);
@@ -541,8 +545,9 @@ access token that opens it (see *Access tokens*). Without a token, or with anoth
 token opens it, `/mcp` does not exist.
 
 Read tools: `status`, `overview`, `list_sites`, `get_site` (with its Caddyfile text), `site_stats`,
-`recent_requests`, `search_logs`, `list_certificates`, `list_blocks`, `list_ports`, `history`. With the `write` right, also:
-`create_site`, `update_site`, `set_site_enabled`, `delete_site`, `block_ip`, `unblock_ip`; sites are given with the
+`recent_requests`, `search_logs`, `list_certificates`, `list_blocks`, `list_ports`, `list_crowdsec_bans`,
+`list_crowdsec_allowlists`, `history`. With the `write` right, also:
+`create_site`, `update_site`, `set_site_enabled`, `delete_site`, `block_ip`, `unblock_ip`, `lift_crowdsec_ban`; sites are given with the
 form's fields (`spec`), and with `raw` also as Caddyfile text. With several servers, `list_servers` gives them and each other tool takes
 a `server` argument (required when the token opens more than one). Each tool is a request to the API, with
 its checks: a site Caddy refuses is put back and the tool says why. Changes are logged with `mcp:<token name>` as their author.
@@ -588,6 +593,8 @@ claude mcp add --transport http caddy https://caddy.example.com/mcp --header "Au
 | `HEALTH_INTERVAL` | `30` | Seconds between two TCP checks of the targets (at least 5); `0` turns the checks off |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker API for container suggestions and the ports Caddy publishes (`unix://` or `tcp://`, one GET of the containers); off when unreachable |
 | `CADDY_CONTAINER` | `caddy` | Caddy's container (name or Compose service), for the ports it publishes |
+| `CROWDSEC_MACHINE_ID`, `CROWDSEC_MACHINE_PASSWORD` | — | A machine of CrowdSec's local API (`cscli machines add caddy-sites-ui --password … -f /dev/null`): its bans and allowlist on the Blocages page; off without them |
+| `CROWDSEC_LAPI_URL` | `http://crowdsec:8080` | CrowdSec's local API, reached by the agent |
 | `BASE_DOMAIN` | `example.com` | suggested suffix for new sites |
 | `HOME_NAME`, `HOME_LAT`, `HOME_LON` | `Caddy`, Paris | server position on the map |
 | `LISTEN` | `0.0.0.0:8080` | |

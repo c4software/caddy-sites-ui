@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 /// Tools that change something
-pub(super) const CHANGES: [&str; 6] = ["create_site", "update_site", "set_site_enabled", "delete_site", "block_ip", "unblock_ip"];
+pub(super) const CHANGES: [&str; 7] = ["create_site", "update_site", "set_site_enabled", "delete_site", "block_ip", "unblock_ip", "lift_crowdsec_ban"];
 
 /// Every tool, with the right it needs, for the settings page
 pub fn catalog() -> Vec<Value> {
@@ -78,6 +78,8 @@ pub(super) fn tools(write: bool, raw: bool) -> Vec<Value> {
         ),
         tool("list_certificates", "Certificates", "Certificates Caddy holds, the sites they serve, and hosts without one.", json!({}), &[], false),
         tool("list_blocks", "Blocked addresses", "Addresses and ranges refused by Caddy, with reason and end.", json!({}), &[], false),
+        tool("list_crowdsec_bans", "CrowdSec bans", "Active bans decided by this server's CrowdSec (community lists left out), with scenario and time left; when the agent has CrowdSec credentials.", json!({}), &[], false),
+        tool("list_crowdsec_allowlists", "CrowdSec allowlists", "Addresses this server's CrowdSec never bans (cscli allowlists); when the agent has CrowdSec credentials.", json!({}), &[], false),
         tool("list_ports", "Relayed TCP/UDP ports", "Ports Caddy relays as is (caddy-l4), their targets and filters, and whether Docker publishes them.", json!({}), &[], false),
         tool("history", "Change history", "Files with a history, or the versions of one file.", json!({ "file": { "type": "string", "description": "e.g. sites/app.caddy" } }), &[], false),
     ];
@@ -127,6 +129,7 @@ pub(super) fn tools(write: bool, raw: bool) -> Vec<Value> {
                 true,
             ),
             tool("unblock_ip", "Unblock an address", "Takes an address or range out of the blocks.", json!({ "ip": { "type": "string" } }), &["ip"], true),
+            tool("lift_crowdsec_ban", "Lift a CrowdSec ban", "Takes out every CrowdSec decision on an address (community lists included); Caddy drops it at its next pull.", json!({ "ip": { "type": "string" } }), &["ip"], true),
         ]);
     }
     list
@@ -259,6 +262,8 @@ async fn on_server(app: &Arc<App>, grant: &Grant, tool: &str, args: &Value, srv:
         "list_certificates" => api(app, grant, &srv, Method::GET, "/api/certs", None).await,
         "list_blocks" => api(app, grant, &srv, Method::GET, "/api/blocks", None).await,
         "list_ports" => api(app, grant, &srv, Method::GET, "/api/ports", None).await,
+        "list_crowdsec_bans" => api(app, grant, &srv, Method::GET, "/api/crowdsec/bans", None).await,
+        "list_crowdsec_allowlists" => api(app, grant, &srv, Method::GET, "/api/crowdsec/allowlists", None).await,
         "history" => {
             let file = arg_str(args, "file").map_or_default(|f| format!("?file={}", crate::util::text::url_encode(f)));
             api(app, grant, &srv, Method::GET, &format!("/api/history{file}"), None).await
@@ -286,6 +291,7 @@ async fn on_server(app: &Arc<App>, grant: &Grant, tool: &str, args: &Value, srv:
             api(app, grant, &srv, Method::POST, "/api/blocks", Some(body)).await
         }
         "unblock_ip" => api(app, grant, &srv, Method::POST, "/api/blocks/remove", Some(json!({ "ip": need(args, "ip")? }))).await,
+        "lift_crowdsec_ban" => api(app, grant, &srv, Method::POST, "/api/crowdsec/unban", Some(json!({ "ip": need(args, "ip")? }))).await,
         _ => Err(Fail::Params(format!("outil inconnu : {tool}"))),
     }
 }

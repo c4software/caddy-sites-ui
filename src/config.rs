@@ -112,6 +112,8 @@ pub struct Config {
     pub docker: Option<crate::infra::docker::Endpoint>,
     /// Caddy's container (name or Compose service), for the ports it publishes
     pub caddy_container: String,
+    /// `CrowdSec`'s local API as a machine, for its bans; none without its credentials
+    pub crowdsec: Option<crate::infra::crowdsec::LapiCfg>,
     /// Seconds between two checks of the targets; none: not checked
     pub health_interval: Option<i64>,
     pub base_domain: String,
@@ -176,7 +178,7 @@ pub struct McpConfig {
 /// Variables of this program's own secrets: never passed to `caddy` (a
 /// Caddyfile could read them with {$VAR})
 pub fn own_secret(name: &str) -> bool {
-    ["AUTH_", "OIDC_", "SESSION_", "MCP_", "SERVER_TOKEN_"].iter().any(|p| name.starts_with(p)) || name == "STATUS_TOKEN" || name == "AGENT_TOKEN"
+    ["AUTH_", "OIDC_", "SESSION_", "MCP_", "SERVER_TOKEN_"].iter().any(|p| name.starts_with(p)) || name == "STATUS_TOKEN" || name == "AGENT_TOKEN" || name == "CROWDSEC_MACHINE_PASSWORD"
 }
 
 /// A server name: lowercase letters, digits and -, 1 to 32
@@ -315,6 +317,14 @@ impl Config {
             caddy_data_dir: PathBuf::from(env("CADDY_DATA_DIR", "/caddy-data")),
             docker: crate::infra::docker::endpoint(&env("DOCKER_HOST", "unix:///var/run/docker.sock")),
             caddy_container: env("CADDY_CONTAINER", "caddy"),
+            crowdsec: match (opt("CROWDSEC_MACHINE_ID"), opt("CROWDSEC_MACHINE_PASSWORD")) {
+                (Some(machine), Some(password)) => Some(crate::infra::crowdsec::LapiCfg {
+                    url: env("CROWDSEC_LAPI_URL", "http://crowdsec:8080").trim().trim_end_matches('/').to_string(),
+                    machine,
+                    password: Secret(password),
+                }),
+                _ => None,
+            },
             health_interval: match env("HEALTH_INTERVAL", "30").parse::<u64>() {
                 Ok(0) => None,
                 Ok(s) => Some(i64::try_from(s.max(5)).unwrap_or(i64::MAX)),
