@@ -14,6 +14,8 @@ mod proxy;
 mod router;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_trust;
 pub mod tokens;
 pub mod web;
 

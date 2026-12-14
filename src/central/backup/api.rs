@@ -122,6 +122,7 @@ pub async fn status(State(c): Shared) -> ApiResult {
         "forge": !s.url.is_empty(),
         "branch": s.branch,
         "pushed": st.pushed,
+        "push_hint": super::health::hint(&st.push_error),
         "push_error": st.push_error,
         "diverged": st.diverged,
         "unpushed": unpushed,

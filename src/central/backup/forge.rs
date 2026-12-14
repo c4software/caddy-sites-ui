@@ -9,7 +9,7 @@
 //! first, and takes the place of the one in use only once the setting is
 //! saved: a test, a refusal or an error leaves the forge in use as it was.
 
-use super::hostcheck::{cert_check, cert_refused, host_keys, host_token, lines_of, ssh_check, ssh_scan, take, untrusted, HostKeys, Scan};
+use super::hostcheck::{cert_check, cert_refused, host_keys, host_token, lines_of, remember, ssh_check, ssh_scan, take, untrusted, HostKeys, Scan};
 use super::staged::Staged;
 use super::{git, tls, Pending, Settings};
 use crate::central::Central;
@@ -171,7 +171,7 @@ async fn test_with(c: &Central, s: &Settings, remote: &git::Remote, staged: &Sta
     match repo.remote_has_branch(&s.url).await {
         Ok(has) => Ok(Json(json!({ "ok": true, "branch_exists": has }))),
         Err(e) if cert_refused(remote, &e) => cert_check(c, remote, e, &staged.ca.as_deref().map_or_default(pem_fingerprints)).await.map(Json),
-        Err(e) => Ok(Json(json!({ "ok": false, "error": e }))),
+        Err(e) => Ok(Json(json!({ "ok": false, "hint": super::health::hint(&e), "error": e }))),
     }
 }
 
@@ -180,6 +180,9 @@ pub struct Trust {
     url: String,
     /// As shown to the user: what is trusted must be what they saw
     fingerprints: Vec<String>,
+    /// Keys replacing others: their replacement confirmed too
+    #[serde(default)]
+    confirmed: bool,
 }
 
 /// Trusts what the last test showed for this forge
@@ -195,7 +198,12 @@ pub async fn trust(State(c): Shared, Json(t): Json<Trust>) -> ApiResult {
     asked.sort();
     let _g = c.backup.lock.lock().await;
     match pending {
-        Pending::Ssh(lines) => {
+        Pending::Ssh { lines, changed } => {
+            if changed && !t.confirmed {
+                // Kept: the page asks, then confirms
+                remember(&c, remote.mode, key, Pending::Ssh { lines, changed });
+                return Err(bad("La clé de la forge a changé : confirmez son remplacement").coded("confirm", None));
+            }
             let mut shown = git::fingerprints(&lines);
             shown.sort();
             if shown != asked {
@@ -290,9 +298,9 @@ async fn host_scan(c: &Central, f: &Forge) -> Result<Option<Scan>, ApiError> {
 
 /// `known_hosts` as it was, put back unless the forge was saved (a request
 /// dropped on the way included): a host trusted by itself stays only with it
-struct Restore {
-    path: std::path::PathBuf,
-    before: Option<String>,
+pub(crate) struct Restore {
+    pub(crate) path: std::path::PathBuf,
+    pub(crate) before: Option<String>,
 }
 
 impl Drop for Restore {
@@ -307,7 +315,7 @@ impl Drop for Restore {
 
 /// Under the backups' lock: the keys of a host never seen added, what
 /// `known_hosts` was before; none if it was trusted meanwhile
-fn admit(c: &Central, sc: &Scan) -> Result<Option<String>, ApiError> {
+pub(crate) fn admit(c: &Central, sc: &Scan) -> Result<Option<String>, ApiError> {
     let path = c.backup.dir.join("known_hosts");
     let all = std::fs::read_to_string(&path).unwrap_or_default();
     let known = lines_of(&all, &sc.token);
@@ -334,7 +342,7 @@ async fn cert_untrusted(c: &Central, url: &str, e: ApiError, pinned: &[String]) 
     let Ok(remote) = git::remote(url) else { return e };
     match cert_check(c, &remote, e.detail.clone(), pinned).await {
         Ok(a) if a.get("trust").is_some() => untrusted(a),
-        Ok(a) if a.get("need_ca").is_some() => ApiError::new(StatusCode::BAD_GATEWAY, "Certificat non reconnu, et la forge n'envoie pas son autorité : collez-la (PEM)", e.detail),
+        Ok(a) if a.get("need_ca").is_some() => ApiError::new(StatusCode::BAD_GATEWAY, "Certificat non reconnu, et la forge n'envoie pas son autorité : collez-la (PEM)", e.detail).coded("need_ca", Some(a)),
         Ok(_) => ApiError::new(StatusCode::BAD_GATEWAY, "Certificat de la forge refusé", e.detail),
         Err(x) => x,
     }
@@ -351,7 +359,7 @@ async fn save(c: &Central, cur: &Settings, s: &Settings, f: &Forge, mut staged: 
             if git::remote(&s.url).is_ok_and(|r| cert_refused(&r, &e)) {
                 ApiError::new(StatusCode::BAD_GATEWAY, "Certificat de la forge refusé", e).coded("certificate", None)
             } else {
-                ApiError::new(StatusCode::BAD_GATEWAY, "Forge injoignable", e)
+                ApiError::new(StatusCode::BAD_GATEWAY, super::health::hint(&e).unwrap_or("Forge injoignable"), e)
             }
         })?;
         if has && !f.adopt_remote {

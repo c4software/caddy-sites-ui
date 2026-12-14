@@ -461,6 +461,12 @@ lost, the servers' current state is saved on top) or to choose another branch. I
 the branch, pushes stop and the page shows **Rattraper**: the forge's versions are taken and this central's
 put on top.
 
+A push that fails (the deploy key taken away, a token expired, the forge's key changed, the forge down) is
+shown on **Sauvegardes** (a red dot on the menu) with what to do; the versions stay on the central and are
+pushed by the next push that works, tried again at the next change, **Sauvegarder maintenant**, or when
+the central is used again. For an alert without the page open, read `backup` in `/api/status` (see
+[Monitoring](#monitoring)).
+
 ### Recovering
 
 The forge holds everything a server needs. On a new machine:
@@ -502,6 +508,23 @@ already run. It gives that tool what it sees, at `GET /api/status`:
 - `errors_5min`, `refused_5min`: server errors (5xx) and requests refused by Caddy over the last 5
   minutes, all hosts, from the access log; `errors` splits the 5xx by enabled site (`ready` is false while the history is still being read at startup);
 - `certs`: certificates in use, `state` `expiring` or `expired`, `not_after` in seconds.
+
+Read with the page's session or a token opening every server, `/api/status` also gives the backups under
+`backup`, and `ok` is false when they fail:
+
+```json
+"backup": { "ok": false, "error": "Envoi vers la forge en échec : La forge refuse la clé du central : …",
+            "forge": true, "unpushed": 3, "waiting_since": 1765100000, "pushed": 1765096400, "servers": [] }
+```
+
+- `ok`: git present, the forge neither diverged nor refusing the pushes, every server's last backup done
+  (`servers` lists those that failed), and no version waiting to be pushed for more than an hour;
+- `error`: what is wrong and what to do, for a person (a key or a token refused, the forge's key changed, a
+  repository not found, the forge unreachable…);
+- `unpushed`, `waiting_since`: versions not on the forge yet and when the oldest was made (`null` when the
+  repository was busy at that moment).
+
+Reading `/api/status` counts as using the central: the backups go on (a push that failed is tried again).
 
 With several servers, `/api/status` gives each one's under `servers` (by name; one that does not answer is
 `{"ok": false, "error": …}`), with `ok` false when one is not, and the counts added up (`targets_down`,

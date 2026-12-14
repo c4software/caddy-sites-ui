@@ -350,10 +350,11 @@
               <template x-for="f in (bkTest.fingerprints || [])" :key="f"><code class="block mt-1 text-xs" x-text="f"></code></template>
               <template x-if="bkTest.trust === 'changed' && bkTest.known && bkTest.known.length">
                 <div class="mt-2 opacity-80">
-                  <p class="text-xs">Clés connues jusqu'ici :</p>
+                  <p class="text-xs">Clés connues jusqu’ici :</p>
                   <template x-for="f in bkTest.known" :key="f"><code class="block mt-1 text-xs line-through" x-text="f"></code></template>
                 </div>
               </template>
+              <p x-show="!bkTest.ok && bkTest.hint" x-text="bkTest.hint"></p>
               <p x-show="!bkTest.ok && bkTest.error" class="mt-1 font-mono text-xs whitespace-pre-wrap" x-text="bkTest.error"></p>
               <p x-show="!bkTest.ok && bkTest.detail" class="mt-1 font-mono text-xs whitespace-pre-wrap opacity-80" x-text="bkTest.detail"></p>
               <button x-show="bkTest.trust && bkTest.fingerprints" @click="bkTrust(false)" :disabled="!!bkBusy" class="mt-2 btn" x-text="bkTest.trust === 'certificate' ? (bkTest.from === 'save' ? 'Épingler et enregistrer' : 'Épingler ce certificat') : (bkTest.from === 'save' ? 'Faire confiance et enregistrer' : 'Faire confiance à ces clés')"></button>

@@ -76,7 +76,7 @@ async fn quiet_then_checked() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-async fn central_state(tag: &str) -> (std::path::PathBuf, Router, Arc<Central>, tokio::sync::oneshot::Sender<()>) {
+pub(super) async fn central_state(tag: &str) -> (std::path::PathBuf, Router, Arc<Central>, tokio::sync::oneshot::Sender<()>) {
     let (dir, cfg) = crate::infra::caddy::tests::fake(tag);
     let mut acfg = (*cfg).clone();
     acfg.agent_token = Some(crate::config::Secret(AGENT.into()));
@@ -817,8 +817,15 @@ async fn forge_settings() {
     let (_, v) = call(&r, "GET", "/api/backup/config", json!(null)).await;
     assert_eq!((v["ca"].as_array().map(Vec::len), v["ca_pinned"].as_array().map(Vec::len)), (Some(0), Some(1)));
     let line = "forge.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICl7K4/aw6fzfMzGLZc8aMppMvtK2A2qaiQKexYLZW6Q\n";
-    shown(Mode::Ssh, "forge.example", Pending::Ssh(line.into()));
-    let (s, v) = call(&r, "POST", "/api/backup/trust", json!({ "url": "git@forge.example:a.git", "fingerprints": ["ssh-ed25519 SHA256:0/cdbPZ5zQsbnpR0aB9iKCFJTRVflQGNlEpsOeYl0fI"] })).await;
+    let fp_ssh = json!(["ssh-ed25519 SHA256:0/cdbPZ5zQsbnpR0aB9iKCFJTRVflQGNlEpsOeYl0fI"]);
+    // Keys replacing others: their replacement confirmed too, kept until then
+    shown(Mode::Ssh, "forge.example", Pending::Ssh { lines: line.into(), changed: true });
+    let (s, v) = call(&r, "POST", "/api/backup/trust", json!({ "url": "git@forge.example:a.git", "fingerprints": fp_ssh })).await;
+    assert_eq!((s, &v["code"]), (StatusCode::BAD_REQUEST, &json!("confirm")), "{v}");
+    let (s, v) = call(&r, "POST", "/api/backup/trust", json!({ "url": "git@forge.example:a.git", "fingerprints": fp_ssh, "confirmed": true })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    shown(Mode::Ssh, "forge.example", Pending::Ssh { lines: line.into(), changed: false });
+    let (s, v) = call(&r, "POST", "/api/backup/trust", json!({ "url": "git@forge.example:a.git", "fingerprints": fp_ssh })).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     let (_, v) = call(&r, "GET", "/api/backup/config", json!(null)).await;
     assert_eq!(v["known_hosts"], json!([{ "host": "forge.example", "fingerprint": "ssh-ed25519 SHA256:0/cdbPZ5zQsbnpR0aB9iKCFJTRVflQGNlEpsOeYl0fI" }]));

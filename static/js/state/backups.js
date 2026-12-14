@@ -318,9 +318,8 @@ export const backups = () => ({
     if (this.bkTest && this.bkTest.url !== this.bkForm.url.trim()) this.bkTest = null;
   },
 
-  /** Trusts the host key or the certificate a test or a saving showed: a key
-   *  changed asked again first. After a
-   *  saving, saved again */
+  /** Trusts the host key or the certificate a test or a saving showed (a key
+   *  changed asked again first), then tests or saves again */
   async bkTrust(sure) {
     const t = this.bkTest;
     if (!t || !t.trust || !t.fingerprints || this.bkBusy) return;
@@ -336,7 +335,7 @@ export const backups = () => ({
     this.bkBusy = 'trust';
     let again = false;
     try {
-      await api('POST', '/api/backup/trust', { url: t.url, fingerprints: t.fingerprints });
+      await api('POST', '/api/backup/trust', { url: t.url, fingerprints: t.fingerprints, confirmed: !!sure });
       this.toast(t.trust === 'certificate' ? 'Certificat de la forge épinglé' : 'Clé d’hôte de la forge enregistrée');
       // The authority pinned is the one kept: no other pasted over it
       if (t.trust === 'certificate') {
@@ -352,13 +351,15 @@ export const backups = () => ({
     } catch (e) {
       // Confirmed too late: shown again, fresh
       if (e.code === 'expired') again = true;
+      // A key replacing others, not shown as such here: asked
+      else if (e.code === 'confirm') { this.bkTest = Object.assign({}, t, { trust: 'changed' }); }
       else this.toast(e.message, e);
     } finally {
       this.bkBusy = '';
     }
     if (!again) return;
     if (t.from !== 'save') await this.bkTestForge();
-    else if (this.bkForm.url.trim() === t.url) await this.bkSaveForge(false);
+    else if (this.bkForm.url.trim() === t.url) await this.bkSaveForge(!!t.adopt);
     else this.bkTest = null;
   },
 
@@ -385,8 +386,9 @@ export const backups = () => ({
           ok: 'Reprendre la forge',
           action: () => this.bkSaveForge(true),
         };
-      } else if (e.code === 'untrusted') {
-        this.bkTest = Object.assign({}, e.data, { url: body.url, from: 'save' });
+      } else if (e.code === 'untrusted' || e.code === 'need_ca') {
+        // Shown here; the history taking, if confirmed, kept for saving again
+        this.bkTest = Object.assign({}, e.data, { url: body.url, from: 'save', adopt: !!adopt });
       } else {
         this.toast(e.message, e);
       }

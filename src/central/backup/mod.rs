@@ -12,6 +12,7 @@ pub mod api;
 pub mod credential;
 pub mod forge;
 pub mod git;
+pub mod health;
 pub mod history;
 pub mod hostcheck;
 pub mod repo;
@@ -79,8 +80,9 @@ pub struct Before {
 
 /// What a test of the forge showed, trusted once the page confirms it
 pub enum Pending {
-    /// `known_hosts` lines of the host
-    Ssh(String),
+    /// `known_hosts` lines of the host; whether they replace other keys
+    /// (trusted only once that is confirmed too)
+    Ssh { lines: String, changed: bool },
     /// The authority to pin
     Https(tls::Candidate),
 }

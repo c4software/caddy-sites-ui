@@ -165,11 +165,28 @@ impl Repo {
         Ok(!out.trim().is_empty())
     }
 
-    /// Commits not on the forge yet (all of them, when it has none)
-    pub async fn unpushed(&self) -> u64 {
+    /// The commits not on the forge yet (all of them, when it has none)
+    async fn unpushed_range(&self) -> String {
         let tracked = format!("refs/remotes/origin/{}", self.branch);
-        let range = if self.git(&["rev-parse", "--verify", "-q", &tracked]).await.is_ok() { format!("{tracked}..HEAD") } else { "HEAD".into() };
+        if self.git(&["rev-parse", "--verify", "-q", &tracked]).await.is_ok() {
+            format!("{tracked}..HEAD")
+        } else {
+            "HEAD".into()
+        }
+    }
+
+    /// Commits not on the forge yet
+    pub async fn unpushed(&self) -> u64 {
+        let range = self.unpushed_range().await;
         self.git(&["rev-list", "--count", &range]).await.ok().and_then(|o| o.trim().parse().ok()).unwrap_or(0)
+    }
+
+    /// When the oldest commit not on the forge yet was made (none: all pushed)
+    pub async fn oldest_unpushed(&self) -> Option<i64> {
+        self.head().await?;
+        let range = self.unpushed_range().await;
+        let out = self.git(&["log", "--reverse", "--format=%ct", &range]).await.ok()?;
+        out.lines().next()?.trim().parse().ok()
     }
 
     /// The local branch named as set (a repository made before the forge

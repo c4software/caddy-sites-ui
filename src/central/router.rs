@@ -20,28 +20,39 @@ async fn servers(axum::extract::State(c): axum::extract::State<Arc<Central>>) ->
 /// Figures of the agents added up when several are shown
 const SUMMED: [&str; 4] = ["targets_down", "errors_5min", "refused_5min", "certs_expiring"];
 
+/// One server's status, as its agent gives it
+async fn one_status(c: &Arc<Central>, s: &Arc<Server>) -> Result<Value, String> {
+    // Another protocol: not read (its answer could be taken for this one's)
+    // One read of the lock (a second one taken while the first is held could wait on a writer)
+    let incompatible = {
+        let seen = s.seen.reading();
+        seen.incompatible.then(|| seen.error.clone())
+    };
+    if let Some(e) = incompatible {
+        return Err(e);
+    }
+    proxy::get_json(c, s, "/api/status", Duration::from_secs(20)).await
+}
+
 /// /api/status with a single server: its own (monitoring set up before the
 /// central keeps working); with several, each one's and the totals, not ok
-/// when one does not answer
+/// when one does not answer. Read by the page or a token opening every
+/// server: the backups too (`backup`), not ok when they fail
 async fn status(axum::extract::State(c): axum::extract::State<Arc<Central>>, req: axum::extract::Request) -> Response {
     // Read with a token: the servers it opens only (a session: all)
     let grant = req.extensions().get::<crate::central::tokens::Grant>().cloned();
     let shown: Vec<&Arc<Server>> = c.servers.iter().filter(|s| grant.as_ref().is_none_or(|g| g.allows(&s.cfg.name))).collect();
+    let backup = if shown.len() == c.servers.len() { Some(crate::central::backup::health::summary(&c).await) } else { None };
     if let [one] = shown.as_slice() {
-        return proxy::relay(&c, (*one).clone(), "/status", req).await;
-    }
-    let all = shown.iter().map(|s| async {
-        // Another protocol: not read (its answer could be taken for this one's)
-        // One read of the lock (a second one taken while the first is held could wait on a writer)
-        let incompatible = {
-            let seen = s.seen.reading();
-            seen.incompatible.then(|| seen.error.clone())
-        };
-        if let Some(e) = incompatible {
-            return Err(e);
+        let Some(b) = backup else { return proxy::relay(&c, (*one).clone(), "/status", req).await };
+        let mut v = one_status(&c, one).await.unwrap_or_else(|e| json!({ "ok": false, "error": format!("{} injoignable : {e}", one.cfg.name) }));
+        if b["ok"] != json!(true) {
+            v["ok"] = json!(false);
         }
-        proxy::get_json(&c, s, "/api/status", Duration::from_secs(20)).await
-    });
+        v["backup"] = b;
+        return Json(v).into_response();
+    }
+    let all = shown.iter().map(|s| one_status(&c, s));
     let answers = futures_util::future::join_all(all).await;
     let mut servers = serde_json::Map::new();
     let mut ok = true;
@@ -61,7 +72,13 @@ async fn status(axum::extract::State(c): axum::extract::State<Arc<Central>>, req
             }
         }
     }
+    if let Some(b) = &backup {
+        ok &= b["ok"] == json!(true);
+    }
     let mut out = json!({ "ok": ok, "servers": servers, "ts": crate::util::time::now_secs() });
+    if let Some(b) = backup {
+        out["backup"] = b;
+    }
     for (sum, key) in sums.iter().zip(SUMMED) {
         out[key] = json!(sum);
     }

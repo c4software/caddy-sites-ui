@@ -1,6 +1,7 @@
 //! Whether the host of a forge is trusted: its SSH keys against those
-//! confirmed, the certificate it presents when git refuses it. What is not
-//! trusted yet is kept for the page to show and confirm, never trusted unseen.
+//! trusted, the certificate it presents when git refuses it. What is not
+//! trusted yet is kept for the page to show and confirm (a host never seen is
+//! trusted by saving the forge, see `forge`).
 
 use super::{git, tls, Pending};
 use crate::central::Central;
@@ -86,7 +87,7 @@ impl Scan {
     /// What the page shows to confirm, kept for `trust`
     pub fn answer(&self, c: &Central) -> Value {
         let trust = if self.state == HostKeys::Changed { "changed" } else { "new" };
-        remember(c, git::Mode::Ssh, self.token.clone(), Pending::Ssh(self.lines.clone()));
+        remember(c, git::Mode::Ssh, self.token.clone(), Pending::Ssh { lines: self.lines.clone(), changed: self.state == HostKeys::Changed });
         json!({ "ok": false, "trust": trust, "host": self.token, "fingerprints": git::fingerprints(&self.lines), "known": self.known })
     }
 }
