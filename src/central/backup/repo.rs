@@ -94,12 +94,18 @@ impl Repo {
     /// Sets the forge (none: the remote is taken away)
     pub async fn set_remote(&self, url: &str) -> Result<(), String> {
         let has = self.git(&["remote"]).await?.lines().any(|l| l == "origin");
-        match (url.is_empty(), has) {
-            (true, true) => self.git(&["remote", "remove", "origin"]).await.map(|_| ()),
-            (true, false) => Ok(()),
-            (false, true) => self.git(&["remote", "set-url", "--", "origin", url]).await.map(|_| ()),
-            (false, false) => self.git(&["remote", "add", "--", "origin", url]).await.map(|_| ()),
+        if has {
+            let now = self.git(&["remote", "get-url", "origin"]).await.unwrap_or_default();
+            if now.trim() == url {
+                return Ok(());
+            }
+            // Taken away with what was known of it (another forge: nothing pushed there yet)
+            self.git(&["remote", "remove", "origin"]).await?;
         }
+        if url.is_empty() {
+            return Ok(());
+        }
+        self.git(&["remote", "add", "--", "origin", url]).await.map(|_| ())
     }
 
     /// Whether the branch exists on a forge (not set as the remote yet)
@@ -116,9 +122,27 @@ impl Repo {
         self.git(&["rev-list", "--count", &range]).await.ok().and_then(|o| o.trim().parse().ok()).unwrap_or(0)
     }
 
-    /// The local branch named as set (a repository made before the forge was)
+    /// The local branch named as set (a repository made before the forge
+    /// was), with or without a commit yet
     pub async fn name_branch(&self) -> Result<(), String> {
-        self.git(&["branch", "-M", "--", &self.branch]).await.map(|_| ())
+        let r = format!("refs/heads/{}", self.branch);
+        if self.head().await.is_some() {
+            let now = self.git(&["symbolic-ref", "--short", "HEAD"]).await?;
+            if now.trim() == self.branch {
+                return Ok(());
+            }
+            self.git(&["branch", "-M", "--", &self.branch]).await.map(|_| ())
+        } else {
+            self.git(&["symbolic-ref", "HEAD", &r]).await.map(|_| ())
+        }
+    }
+
+    /// Commits of this repository
+    pub async fn commits(&self) -> u64 {
+        if self.head().await.is_none() {
+            return 0;
+        }
+        self.git(&["rev-list", "--count", "HEAD"]).await.ok().and_then(|o| o.trim().parse().ok()).unwrap_or(0)
     }
 
     /// Pushes, never forced. Err(true, why): refused, the forge has commits

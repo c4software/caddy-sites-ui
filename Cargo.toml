@@ -29,6 +29,8 @@ ureq = "2"
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 similar = "3"
 x509-parser = "0.18"
+# The certificate of an HTTPS forge, read to be pinned (ring: no cmake nor C++ to build)
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

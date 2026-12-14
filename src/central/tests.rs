@@ -681,3 +681,79 @@ async fn history_and_restore() {
     let _ = stop.send(());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+async fn backups_started(c: &Central) {
+    for _ in 0..100 {
+        if c.backup.git_ok.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("git missing");
+}
+
+/// The forge set: pushed to when empty; its history taken in place of this
+/// one only when asked; secrets never given back
+#[tokio::test]
+async fn forge_settings() {
+    use serde_json::json;
+    let call = |r: &Router, method: &str, path: &str, body: Value| {
+        let req = HttpRequest::builder().method(method).uri(path).header("x-requested-by", "caddy-sites-ui").header("content-type", "application/json").body(Body::from(body.to_string())).unwrap();
+        let r = r.clone();
+        async move {
+            let res = r.oneshot(req).await.unwrap();
+            let s = res.status();
+            (s, serde_json::from_slice::<Value>(&axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap()).unwrap_or_default())
+        }
+    };
+    let site = |name: &str| json!({ "name": name, "raw": format!("{name}.example {{\n\trespond ok\n}}\n") });
+    let (dir, r, c, stop) = central_state("forge1").await;
+    c.backup.start();
+    backups_started(&c).await;
+    assert_eq!(call(&r, "POST", "/api/s/local/sites", site("one")).await.0, StatusCode::OK);
+    c.backup.sync().await;
+    let bare = dir.with_extension("forge.git");
+    let _ = std::fs::remove_dir_all(&bare);
+    assert!(std::process::Command::new("git").args(["init", "-q", "--bare", "-b", "main"]).arg(&bare).status().unwrap().success());
+    let url = format!("file://{}", bare.display());
+
+    let (_, v) = call(&r, "GET", "/api/backup/config", json!(null)).await;
+    assert_eq!((&v["token_set"], &v["url"], &v["branch"]), (&json!(false), &json!(""), &json!("main")), "{v}");
+    let (s, v) = call(&r, "POST", "/api/backup/key", json!(null)).await;
+    assert!(s == StatusCode::OK && v["public_key"].as_str().unwrap().starts_with("ssh-ed25519 "), "{v}");
+    assert_eq!(call(&r, "POST", "/api/backup/trust", json!({ "url": "git@forge.example:a.git", "fingerprints": [] })).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(call(&r, "PUT", "/api/backup/config", json!({ "url": url, "token": "a\nb" })).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(call(&r, "PUT", "/api/backup/config", json!({ "url": url, "branch": "-x" })).await.0, StatusCode::BAD_REQUEST);
+    // An empty forge: the local history pushed there
+    let (s, v) = call(&r, "PUT", "/api/backup/config", json!({ "url": url, "token": "secret-for-test" })).await;
+    assert!(s == StatusCode::OK && v["push_error"] == "", "{v}");
+    let (_, v) = call(&r, "GET", "/api/backup/config", json!(null)).await;
+    assert!(v["token_set"] == true && v["url"] == url && !v.to_string().contains("secret-for-test"), "{v}");
+    let (_, st) = call(&r, "GET", "/api/backup/status", json!(null)).await;
+    assert!(st["forge"] == true && st["unpushed"] == 0 && st["pushed"].as_i64().unwrap() > 0, "{st}");
+    let pushed = std::process::Command::new("git").args(["--git-dir", bare.to_str().unwrap(), "rev-list", "--count", "main"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&pushed.stdout).trim(), "2");
+
+    // Another central, its own history: the forge's branch is there
+    let (dir2, r2, c2, stop2) = central_state("forge2").await;
+    c2.backup.start();
+    backups_started(&c2).await;
+    assert_eq!(call(&r2, "POST", "/api/s/local/sites", site("two")).await.0, StatusCode::OK);
+    c2.backup.sync().await;
+    let (s, v) = call(&r2, "PUT", "/api/backup/config", json!({ "url": url })).await;
+    assert_eq!((s, &v["code"], &v["data"]["unpushed"]), (StatusCode::CONFLICT, &json!("remote_not_empty"), &json!(2)), "{v}");
+    assert_eq!(c2.backup.settings.reading().url, "", "nothing kept when refused");
+    let (s, v) = call(&r2, "PUT", "/api/backup/config", json!({ "url": url, "adopt_remote": true })).await;
+    assert!(s == StatusCode::OK && v["adopted"] == true, "{v}");
+    let repo = c2.backup.repo();
+    let log = crate::central::backup::git::git(&repo.env, &repo.path, &["log", "--format=%s"], crate::central::backup::git::LOCAL).await.unwrap();
+    assert_eq!(log.lines().collect::<Vec<_>>(), ["Modification hors de la page", "POST sites", "État initial"]);
+    // Forge taken away: the history stays here
+    let (s, _) = call(&r2, "PUT", "/api/backup/config", json!({ "url": "" })).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(c2.backup.repo().commits().await, 3);
+    let _ = (stop.send(()), stop2.send(()));
+    for d in [dir, dir2, bare] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}

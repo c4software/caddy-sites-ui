@@ -2,6 +2,7 @@
 //! MCP and the page
 
 use super::backup::api as backup;
+use super::backup::forge;
 use super::{auth, mcp, mux, proxy, tokens, web, Central, Server};
 use crate::util::sync::ReadWrite;
 use axum::response::{IntoResponse, Response};
@@ -79,6 +80,10 @@ pub fn api_router(c: Arc<Central>) -> Router<Arc<Central>> {
         .route("/api/tokens/env/{var}", put(tokens::api::env))
         .route("/api/all/events", get(mux::events))
         .route("/api/backup/status", get(backup::status))
+        .route("/api/backup/config", get(forge::get_config).put(forge::put_config))
+        .route("/api/backup/key", axum::routing::post(forge::key))
+        .route("/api/backup/test", axum::routing::post(forge::test))
+        .route("/api/backup/trust", axum::routing::post(forge::trust))
         .route("/api/backup/run", axum::routing::post(backup::run))
         .route("/api/backup/catch-up", axum::routing::post(backup::catch_up))
         .route("/api/backup/files", get(backup::files))

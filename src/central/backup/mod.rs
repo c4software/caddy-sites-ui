@@ -10,10 +10,12 @@
 
 pub mod api;
 pub mod credential;
+pub mod forge;
 pub mod git;
 pub mod history;
 pub mod repo;
 pub mod routes;
+pub mod tls;
 pub mod tree;
 #[cfg(test)]
 mod tests;
@@ -117,6 +119,14 @@ pub struct Before {
     snap: Option<Snapshot>,
 }
 
+/// What a test of the forge showed, trusted once the page confirms it
+pub enum Pending {
+    /// `known_hosts` lines of the host
+    Ssh(String),
+    /// The authority to pin
+    Https(tls::Candidate),
+}
+
 /// A restore of a server running: its count back to even when dropped,
 /// the restore failed or its request given up
 pub struct Restoring<'a>(&'a AtomicU64);
@@ -149,6 +159,8 @@ pub struct Backup {
     pub state: RwLock<State>,
     push: Notify,
     looked: Mutex<HashMap<String, Instant>>,
+    /// Host keys and certificates shown by a test, by host
+    pub pending: Mutex<HashMap<String, Pending>>,
 }
 
 impl Backup {
@@ -167,12 +179,27 @@ impl Backup {
             state: RwLock::new(State::default()),
             push: Notify::new(),
             looked: Mutex::new(HashMap::new()),
+            pending: Mutex::new(HashMap::new()),
         }
     }
 
     /// The repository as the settings say now
     pub fn repo(&self) -> Repo {
         let s = self.settings.reading().clone();
+        self.repo_for(&s)
+    }
+
+    /// Settings kept and in use from now on
+    pub fn save_settings(&self, s: &Settings) -> std::io::Result<()> {
+        let text = serde_json::to_string_pretty(s).map_err(std::io::Error::other)?;
+        crate::util::fs::write_private(&self.dir.join("config.json"), &text)?;
+        *self.settings.writing() = s.clone();
+        Ok(())
+    }
+
+    /// The repository with these settings
+    pub fn repo_for(&self, s: &Settings) -> Repo {
+        let s = s.clone();
         let remote = git::remote(&s.url).ok();
         let ca = self.dir.join("ca.pem");
         let env = git::Env {
