@@ -86,7 +86,7 @@ impl Lapi {
     }
 
     /// A request with the token; logged in again once when it expired
-    fn call(&self, method: &str, path: &str) -> Result<Value, String> {
+    fn send(&self, method: &str, path: &str) -> Result<Result<ureq::Response, ureq::Error>, String> {
         for again in [false, true] {
             let token = self.login()?;
             let r = self.agent.request(method, &format!("{}{path}", self.cfg.url)).set("Authorization", &format!("Bearer {token}")).call();
@@ -96,10 +96,14 @@ impl Lapi {
                         *t = None;
                     }
                 }
-                r => return json_of(r),
+                r => return Ok(r),
             }
         }
         Err("connexion refusée par CrowdSec".into())
+    }
+
+    fn call(&self, method: &str, path: &str) -> Result<Value, String> {
+        json_of(self.send(method, path)?)
     }
 
     /// Active decisions of this engine (the community lists left out: tens of thousands)
@@ -112,10 +116,12 @@ impl Lapi {
         Ok(allowlists_of(&self.call("GET", "/v1/allowlists?with_content=true")?))
     }
 
-    /// Lifts one decision; how many were taken out
+    /// Lifts one decision; how many were taken out (none: it had ended)
     pub fn lift(&self, id: i64) -> Result<u64, String> {
-        let v = self.call("DELETE", &format!("/v1/decisions/{id}"))?;
-        Ok(deleted(&v))
+        match self.send("DELETE", &format!("/v1/decisions/{id}"))? {
+            Err(ureq::Error::Status(404, _)) => Ok(0),
+            r => Ok(deleted(&json_of(r)?)),
+        }
     }
 
     /// Lifts every decision on an address (or a range: those on it), whatever
@@ -197,7 +203,7 @@ fn one_per_address(list: Vec<Ban>) -> Vec<Ban> {
         let id = b.id;
         if let Some(o) = out.iter_mut().find(|o| o.scope == b.scope && o.value == b.value && o.kind == b.kind) {
             o.ids.push(id);
-            if b.left.is_none() || o.left.is_some_and(|l| b.left.is_some_and(|n| n > l)) {
+            if o.left.is_some_and(|l| b.left.is_none_or(|n| n > l)) {
                 b.ids = std::mem::take(&mut o.ids);
                 *o = b;
             }
@@ -298,5 +304,17 @@ mod tests {
         let again = |id: i64, d: &str| json!({ "scenario": "s", "created_at": "", "source": {}, "decisions": [{ "id": id, "scope": "Ip", "value": "192.0.2.7", "type": "ban", "origin": "crowdsec", "duration": d }] });
         let b = bans_of(&json!([again(1, "1h"), again(2, "4h"), again(3, "2h")]));
         assert_eq!((b.len(), b[0].id, b[0].left, b[0].ids.clone()), (1, 2, Some(14400), vec![1, 2, 3]));
+        // A permanent one stays the one shown
+        let forever = |id: i64| {
+            let mut f = again(id, "");
+            f["decisions"][0].as_object_mut().unwrap().remove("duration");
+            f
+        };
+        let b = bans_of(&json!([forever(4), again(5, "4h")]));
+        assert_eq!((b[0].id, b[0].left, b[0].ids.clone()), (4, None, vec![4, 5]));
+        let b = bans_of(&json!([again(5, "4h"), forever(4)]));
+        assert_eq!((b[0].id, b[0].left), (4, None));
+        let b = bans_of(&json!([forever(4), forever(6)]));
+        assert_eq!((b[0].id, b[0].ids.clone()), (4, vec![4, 6]));
     }
 }

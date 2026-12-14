@@ -26,13 +26,19 @@ impl Section {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invalid {
-    pub section: Section,
+    /// None: about what is above the tabs (a name), or the whole entry
+    pub section: Option<Section>,
     pub message: String,
 }
 
 impl Invalid {
     pub fn new(section: Section, message: impl Into<String>) -> Invalid {
-        Invalid { section, message: message.into() }
+        Invalid { section: Some(section), message: message.into() }
+    }
+
+    /// Not about one tab
+    pub fn none(message: impl Into<String>) -> Invalid {
+        Invalid { section: None, message: message.into() }
     }
 
     pub fn site(message: impl Into<String>) -> Invalid {

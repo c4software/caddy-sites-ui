@@ -8,7 +8,6 @@ use axum::http::Method;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-/// Tools that change something
 /// Every tool, those that change included (checked against `tools` by a test)
 pub(super) const NAMES: [&str; 21] = [
     "list_servers",
@@ -34,6 +33,7 @@ pub(super) const NAMES: [&str; 21] = [
     "lift_crowdsec_ban",
 ];
 
+/// Tools that change something
 pub(super) const CHANGES: [&str; 7] = ["create_site", "update_site", "set_site_enabled", "delete_site", "block_ip", "unblock_ip", "lift_crowdsec_ban"];
 
 /// Every tool, with the right it needs, for the settings page

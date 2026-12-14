@@ -4,6 +4,7 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use crate::domain::invalid::Section;
 use serde_json::{json, Value};
 
 /// Status, message for the page, technical detail, part of the form
@@ -35,7 +36,7 @@ impl IntoResponse for ApiError {
 /// A form refused: 400, with the part of the form
 impl From<crate::domain::invalid::Invalid> for ApiError {
     fn from(i: crate::domain::invalid::Invalid) -> ApiError {
-        ApiError { section: Some(i.section.as_str()), ..bad(i.message) }
+        ApiError { section: i.section.map(Section::as_str), ..bad(i.message) }
     }
 }
 

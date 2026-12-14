@@ -300,7 +300,7 @@ fn rejects() {
 fn refusals_name_their_tab() {
     use crate::domain::invalid::Section;
     let s = SiteSpec::from_text(LOC, &sn()).unwrap();
-    let sec = |x: SiteSpec| x.check(&sn()).unwrap_err().section;
+    let sec = |x: SiteSpec| x.check(&sn()).unwrap_err().section.unwrap();
     assert_eq!(sec(SiteSpec { hosts: vec![], ..s.clone() }), Section::Site);
     assert_eq!(sec(SiteSpec { upstream: "a b".into(), ..s.clone() }), Section::Site);
     assert_eq!(sec(SiteSpec { access: "nope".into(), ..s.clone() }), Section::Access);

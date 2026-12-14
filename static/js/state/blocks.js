@@ -149,7 +149,7 @@ export const blocks = () => ({
     this.confirm = {
       title: `Lever le ban de ${b.value} ?`,
       server: this.onServer,
-      text: `${this.banCount(b) > 1 ? `${this.banCount(b)} décisions` : 'Décision'} de CrowdSec (${this.banScenario(b)}). Caddy les retire à sa prochaine mise à jour (moins d'une minute) ; CrowdSec pourra de nouveau bannir l'adresse si elle recommence, sauf si elle est en liste blanche.`,
+      text: `${this.banCount(b) > 1 ? `${this.banCount(b)} décisions` : 'Décision'} de CrowdSec (${this.banScenario(b)}). Caddy ${this.banCount(b) > 1 ? 'les' : 'la'} retire à sa prochaine mise à jour (moins d'une minute) ; CrowdSec pourra de nouveau bannir l'adresse si elle recommence, sauf si elle est en liste blanche.`,
       ok: 'Lever',
       action: async () => {
         const r = await api('POST', '/api/crowdsec/unban', this.banCount(b) > 1 ? { ids: b.ids } : { id: b.id });

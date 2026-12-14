@@ -103,9 +103,10 @@ pub async fn unban(State(app): Shared, Json(b): Json<UnbanBody>) -> ApiResult {
     }
     let n = tokio::task::spawn_blocking(move || match (b.id, b.ids, ip) {
         (Some(id), _, _) => lapi.lift(id),
-        (None, Some(ids), _) => ids.iter().try_fold(0, |n, id| lapi.lift(*id).map(|d| n + d)),
-        (None, None, Some(ip)) => lapi.lift_ip(&ip),
-        (None, None, None) => Err("ni décision ni adresse".into()),
+        // One ended meanwhile counts none; any other failure stops (and is said)
+        (None, Some(ids), _) if !ids.is_empty() => ids.iter().try_fold(0, |n, id| lapi.lift(*id).map(|d| n + d)),
+        (None, _, Some(ip)) => lapi.lift_ip(&ip),
+        _ => Err("ni décision ni adresse".into()),
     })
     .await
     .map_err(|e| bad(e.to_string()))?

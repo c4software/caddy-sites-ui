@@ -213,7 +213,7 @@ fn servers(list: &str, var: &dyn Fn(&str) -> Option<String>) -> (Vec<ServerCfg>,
             continue;
         }
         // http only: the agents are reached through a private network (tailnet, Docker)
-        let host_ok = url.strip_prefix("http://").is_some_and(|rest| !rest.is_empty() && !rest.contains(['/', '?', '#', '@'])) && url::Url::parse(url).is_ok_and(|u| u.host_str().is_some());
+        let host_ok = url.strip_prefix("http://").is_some_and(|rest| !rest.is_empty() && !rest.contains(['/', '?', '#', '@', '\\']) && !rest.bytes().any(|b| b.is_ascii_control())) && url::Url::parse(url).is_ok_and(|u| u.host_str().is_some());
         if !host_ok {
             errors.push(format!("SERVERS : {name} : adresse http://hôte:port attendue (sans chemin ; https non pris en charge, passez par le tailnet)"));
             continue;
