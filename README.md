@@ -22,7 +22,8 @@ agent (see [Several servers](#several-servers)). Coming from 0.x: [Migrating to 
   - **Site**: domains; what the site does: forward to an application (target picked among the running
     containers when the Docker API is reachable), redirect to another address (path kept or not, 301 or
     302), or serve the files of a folder; description;
-  - **Accès**: who may reach the site, login, Internet protection (rate and zone), HSTS;
+  - **Accès**: who may reach the site, login, Internet protection (rate and zone, and paths AppSec skips:
+    git transfers, a CI's API…), HSTS;
   - **Chemins** (applications): specific paths, like Nginx Proxy Manager's custom locations. A path such
     as `/api` (it covers `/api` and `/api/…`, not `/apiv2`) is sent to another target, and/or has its own
     access (another access profile, the Internet, login, protection). Each path becomes a `handle` block
@@ -84,7 +85,10 @@ agent (see [Several servers](#several-servers)). Coming from 0.x: [Migrating to 
   Caddy relays a port as is (SSH, a database…) with the [caddy-l4](https://github.com/mholt/caddy-l4) module,
   optionally only for some addresses and refusing those CrowdSec bans; TCP targets are checked like the sites'.
   The entries are written to `layer4.caddy`, imported in the global options; the list says whether Docker
-  publishes each port on Caddy's container, and gives the line to add when it does not.
+  publishes each port on Caddy's container, and gives the line to add when it does not. caddy-l4 tells of
+  its connections at the DEBUG level only: `layer4.caddy` also sends them to `layer4.log`, next to the access
+  log (rotated at 10 MiB, 5 kept), and each port shows its connections like a site its requests (list,
+  feed, map): relayed, refused (CrowdSec, addresses allowed) or failed (target unreachable).
 - **Login, if you want one**: OpenID Connect (code flow with PKCE, users or groups let in), or one user and
   password from the environment; or none, behind Caddy's own protection as before (see *Login*).
 - **MCP server** for an agent: the state, sites, traffic, logs and certificates, and for a token with that right
@@ -392,6 +396,7 @@ monitoring and history.
 | Base | by every site; when there is no HSTS base, HSTS is a `header` line | log, headers |
 | Login | when “Connexion obligatoire” is on | `forward_auth` (Authelia, Authentik, oauth2-proxy…), `basic_auth` |
 | Internet protection | `import <name> <zone> <requests/min>` | CrowdSec, AppSec, `rate_limit` |
+| Internet protection, paths without AppSec | `import <name> <zone> <requests/min> <path>…`, when the form lists paths | the same, with `@inspect not path {args[2:]}` and `appsec @inspect` |
 | Access restrictions | one per site, or none (“Internet”) | `@m not remote_ip <ranges>` + `abort @m` |
 
 Every brick is optional: an empty one hides its option in the form. Access restrictions made of
@@ -602,7 +607,7 @@ claude mcp add --transport http caddy https://caddy.example.com/mcp --header "Au
 | `ACME_EMAIL` | | `email` global option of the first Caddyfile |
 | `CADDY_LOG_PATH` | `/var/log/caddy/access.log` | access log path, as seen by Caddy (first `snippets.caddy`) |
 | `UI_HOST`, `UI_UPSTREAM` | , `caddy-ui:8080` | site for the UI written at first start |
-| `SNIPPET_TLS`, `SNIPPET_TLS_NO_HSTS`, `SNIPPET_SSO`, `SNIPPET_PUBLIC` | | initial brick names |
+| `SNIPPET_TLS`, `SNIPPET_TLS_NO_HSTS`, `SNIPPET_SSO`, `SNIPPET_PUBLIC`, `SNIPPET_PUBLIC_SKIP` | | initial brick names |
 | `ACCESS_SNIPPETS` | | initial access restrictions, `snippet:Label,…` |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | | OpenID Connect login (see *Login*) |
 | `PUBLIC_URL` | | address of the page as the browser sees it, for the OIDC callback |

@@ -448,8 +448,11 @@ export const core = () => ({
   cls(ev) { return CLASSES[statusClass(ev.status)]; },
 
   /** A host without the base domain (all servers: any server's) */
-  shortHost(h) {
+  shortHost(h, server) {
     h = String(h ?? '').replace(/^https?:\/\//, '');
+    // A relayed port's connections: its name
+    const p = /^(tcp|udp)\/\d+$/.test(h) && this.portOfHost(h, server);
+    if (p) return `${p.name} (${this.portLabel(p)})`;
     const bases = [this.info, ...Object.values(this.infoBy)].map((i) => i && i.base_domain);
     const base = bases.filter((b) => b && h.endsWith(`.${b}`)).sort((a, b) => b.length - a.length)[0];
     return base ? h.slice(0, -base.length - 1) : h;

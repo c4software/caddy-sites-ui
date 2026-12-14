@@ -57,7 +57,7 @@ pub(super) fn rotated_name(file: &str, stem: &str, name: &str) -> bool {
 
 impl Logs {
     /// Reads what the open file holds past `pos`, in bounded chunks
-    pub(super) fn drain(&self, f: &mut File, pos: &mut u64, partial: &mut Vec<u8>, chunk: &mut [u8], live: bool) {
+    pub(super) fn drain(f: &mut File, pos: &mut u64, partial: &mut Vec<u8>, chunk: &mut [u8], live: bool, handle: &mut dyn FnMut(&str, bool)) {
         if f.seek(SeekFrom::Start(*pos)).is_err() {
             return;
         }
@@ -71,7 +71,7 @@ impl Logs {
             if let Some(end) = partial.iter().rposition(|b| *b == b'\n') {
                 for line in partial[..end].split(|b| *b == b'\n') {
                     if line.len() <= MAX_LINE {
-                        self.handle(String::from_utf8_lossy(line).trim_end(), live);
+                        handle(String::from_utf8_lossy(line).trim_end(), live);
                     }
                 }
                 partial.drain(..=end);
@@ -85,16 +85,21 @@ impl Logs {
         }
     }
 
-    /// Rotated files last written after `since`, oldest first
+    /// Rotated files of the access log last written after `since`, oldest first
     pub(super) fn rotated(&self, since: SystemTime) -> Vec<std::path::PathBuf> {
-        let stem = self.cfg.log_file.trim_end_matches(".log");
+        self.rotated_of(&self.cfg.log_file, since)
+    }
+
+    /// Rotated files of a log of the log directory last written after `since`, oldest first
+    pub(super) fn rotated_of(&self, file: &str, since: SystemTime) -> Vec<std::path::PathBuf> {
+        let stem = file.trim_end_matches(".log");
         let mut files: Vec<(SystemTime, std::path::PathBuf)> = std::fs::read_dir(&self.cfg.log_dir)
             .into_iter()
             .flatten()
             .flatten()
             .filter_map(|e| {
                 let name = e.file_name().to_string_lossy().to_string();
-                let rotated = rotated_name(&self.cfg.log_file, stem, &name);
+                let rotated = rotated_name(file, stem, &name);
                 let modified = e.metadata().ok()?.modified().ok()?;
                 (rotated && modified >= since).then(|| (modified, e.path()))
             })
@@ -114,23 +119,39 @@ impl Logs {
     }
 
     /// Rotated files of the last days, oldest first
-    pub(super) fn backlog(&self) {
+    fn backlog(&self, file: &str, handle: &mut dyn FnMut(&str, bool)) {
         let limit = SystemTime::now()
             .checked_sub(Duration::from_secs(self.cfg.backlog_days.saturating_mul(86400)))
             .unwrap_or(SystemTime::UNIX_EPOCH);
-        for path in self.rotated(limit) {
+        for path in self.rotated_of(file, limit) {
             Self::read_file(&path, |line| {
-                self.handle(line, false);
+                handle(line, false);
                 true
             });
         }
     }
 
-    /// Reads history then follows the log; never returns
+    /// Reads the access log's history then follows it; never returns
     pub fn follow(&self) {
-        let path = self.cfg.log_dir.join(&self.cfg.log_file);
+        self.follow_file(&self.cfg.log_file.clone(), true, &mut |line, live| self.handle(line, live));
+    }
+
+    /// Same for the connections relayed by caddy-l4 (layer4.log)
+    pub fn follow_l4(&self) {
+        let mut l4 = super::parser::L4::default();
+        self.follow_file(crate::domain::ports::LOG_FILE, false, &mut |line, live| {
+            if let Some(p) = l4.read(line) {
+                self.handle_parsed(p, live);
+            }
+        });
+    }
+
+    /// Reads a log's history then follows it; `main`: the access log, whose
+    /// first read ends the loading. Never returns
+    fn follow_file(&self, name: &str, main: bool, handle: &mut dyn FnMut(&str, bool)) {
+        let path = self.cfg.log_dir.join(name);
         let started = std::time::Instant::now();
-        self.backlog();
+        self.backlog(name, handle);
         let mut file: Option<File> = None;
         let mut ino = 0;
         let mut pos = 0u64;
@@ -158,7 +179,7 @@ impl Logs {
         let mut last_prune = std::time::Instant::now();
         let mut geo_ready = self.geo.ready();
         loop {
-            if !geo_ready && self.geo.ready() {
+            if main && !geo_ready && self.geo.ready() {
                 geo_ready = true;
                 self.locate_missing();
             }
@@ -171,12 +192,14 @@ impl Logs {
                 }
             }
             if let Some(f) = file.as_mut() {
-                self.drain(f, &mut pos, &mut partial, &mut chunk, !first);
+                Self::drain(f, &mut pos, &mut partial, &mut chunk, !first, handle);
                 if first {
                     first = false;
-                    self.loading.store(false, Ordering::Relaxed);
-                    let n = self.agg.locked().ips.len();
-                    eprintln!("logs: history read in {:.1}s, {n} addresses", started.elapsed().as_secs_f64());
+                    if main {
+                        self.loading.store(false, Ordering::Relaxed);
+                        let n = self.agg.locked().ips.len();
+                        eprintln!("logs: history read in {:.1}s, {n} addresses", started.elapsed().as_secs_f64());
+                    }
                 }
                 // Rotation: the path now names another file (the end of the old
                 // one was read above), or the file was truncated
@@ -187,7 +210,7 @@ impl Logs {
                 if rotated {
                     // Lines written to the old file just before the rotation
                     if let Some(f) = file.as_mut() {
-                        self.drain(f, &mut pos, &mut partial, &mut chunk, true);
+                        Self::drain(f, &mut pos, &mut partial, &mut chunk, true, handle);
                     }
                     file = None;
                     // The new file is opened at once if it is there
@@ -197,9 +220,11 @@ impl Logs {
                 }
             } else if first {
                 first = false;
-                self.loading.store(false, Ordering::Relaxed);
+                if main {
+                    self.loading.store(false, Ordering::Relaxed);
+                }
             }
-            if last_prune.elapsed() > Duration::from_secs(600) {
+            if main && last_prune.elapsed() > Duration::from_secs(600) {
                 self.prune();
                 last_prune = std::time::Instant::now();
             }

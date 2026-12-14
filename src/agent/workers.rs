@@ -69,3 +69,21 @@ pub fn spawn_health(app: Arc<App>) {
         }
     });
 }
+
+/// After an update: layer4.caddy written again as this version writes it,
+/// once Caddy answers (it may start after this container); a few tries
+pub fn spawn_ports_refresh(app: Arc<App>) {
+    tokio::spawn(async move {
+        for _ in 0..10 {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            match service::ports::refresh(&app).await {
+                Ok(true) => {
+                    eprintln!("ports: layer4.caddy written again (connections log)");
+                    return;
+                }
+                Ok(false) => return,
+                Err(e) => eprintln!("ports: layer4.caddy not written again yet: {} {}", e.1, e.2),
+            }
+        }
+    });
+}

@@ -14,7 +14,11 @@ fn access_lines(out: &mut String, indent: &str, access: &str, sso: bool, protect
         *out += &format!("{indent}import {}\n", sn.sso);
     }
     if let Some(p) = protect {
-        *out += &format!("{indent}import {} {} {}\n", sn.public, p.zone, p.rate);
+        if p.appsec_skip.is_empty() {
+            *out += &format!("{indent}import {} {} {}\n", sn.public, p.zone, p.rate);
+        } else {
+            *out += &format!("{indent}import {} {} {} {}\n", sn.public_skip, p.zone, p.rate, p.appsec_skip.join(" "));
+        }
     }
 }
 
@@ -148,7 +152,10 @@ impl SiteSpec {
                     spec.access = s.to_string();
                 }
                 (["import", s, zone, rate], None) if *s == sn.public && spec.protect.is_none() => {
-                    spec.protect = Some(Protect { zone: zone.to_string(), rate: rate.parse().ok()? });
+                    spec.protect = Some(Protect { zone: zone.to_string(), rate: rate.parse().ok()?, appsec_skip: Vec::new() });
+                }
+                (["import", s, zone, rate, skip @ ..], None) if !sn.public_skip.is_empty() && *s == sn.public_skip && !skip.is_empty() && spec.protect.is_none() => {
+                    spec.protect = Some(Protect { zone: zone.to_string(), rate: rate.parse().ok()?, appsec_skip: skip.iter().map(|x| (*x).to_string()).collect() });
                 }
                 (["request_body"], Some(c)) if spec.max_body.is_empty() => match c.as_slice() {
                     [m] if m.tokens.len() == 2 && m.tokens[0] == "max_size" && m.children.is_none() => {
@@ -277,7 +284,10 @@ fn read_handle(body: &[Node], sn: &Snippets) -> Option<(PathAccess, String, Prox
         match (t.as_slice(), &n.children) {
             (["import", s], None) if !sn.sso.is_empty() && *s == sn.sso && !a.sso => a.sso = true,
             (["import", s], None) if a.access.is_empty() && sn.access.iter().any(|x| x.snippet == *s) => a.access = s.to_string(),
-            (["import", s, zone, rate], None) if *s == sn.public && a.protect.is_none() => a.protect = Some(Protect { zone: zone.to_string(), rate: rate.parse().ok()? }),
+            (["import", s, zone, rate], None) if *s == sn.public && a.protect.is_none() => a.protect = Some(Protect { zone: zone.to_string(), rate: rate.parse().ok()?, appsec_skip: Vec::new() }),
+            (["import", s, zone, rate, skip @ ..], None) if !sn.public_skip.is_empty() && *s == sn.public_skip && !skip.is_empty() && a.protect.is_none() => {
+                a.protect = Some(Protect { zone: zone.to_string(), rate: rate.parse().ok()?, appsec_skip: skip.iter().map(|x| (*x).to_string()).collect() });
+            }
             _ => return None,
         }
     }

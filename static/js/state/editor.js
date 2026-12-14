@@ -62,6 +62,8 @@ export const editor = () => ({
       protectOn: !!spec.protect,
       rate: spec.protect?.rate || 600,
       zone: spec.protect?.zone || '',
+      /** Paths AppSec does not inspect, one per line */
+      skip: (spec.protect?.appsec_skip || []).join('\n'),
       raw: site?.raw || '',
       preview: '',
       previewErr: false,
@@ -247,6 +249,7 @@ export const editor = () => ({
       return '';
     }
     // A path's own errors start with it: « /mcp : accès inconnu »
+    if (starts('chemin sans AppSec', 'chemins sans AppSec')) return 'access';
     if (m.startsWith('/') || starts('chemin ', 'cible invalide pour ', 'les chemins ') || /^\d+ chemins /.test(m)) return 'paths';
     if (starts('taille invalide', 'streaming, ')) return 'options';
     if (starts('accès inconnu', 'aucun snippet ', 'nom de zone invalide', 'la limite doit ')) return 'access';
@@ -299,12 +302,12 @@ export const editor = () => ({
             ...(l.access ? { access: {
               access: l.access.access,
               sso: !!(this.info.snippets.sso && l.access.sso),
-              protect: this.info.snippets.public && l.access.protect ? { zone: l.access.protect.zone || this.locZone(l), rate: l.access.protect.rate } : null,
+              protect: this.info.snippets.public && l.access.protect ? { zone: l.access.protect.zone || this.locZone(l), rate: l.access.protect.rate, appsec_skip: l.access.protect.appsec_skip || [] } : null,
             } } : {}),
           }))
         : [],
       sso: !!(this.info.snippets.sso && e.spec.sso),
-      protect: this.info.snippets.public && e.protectOn ? { zone: e.zone.trim() || this.defaultZone(), rate: +e.rate || 600 } : null,
+      protect: this.info.snippets.public && e.protectOn ? { zone: e.zone.trim() || this.defaultZone(), rate: +e.rate || 600, appsec_skip: this.info.snippets.public_skip ? e.skip.split(/\s+/).filter(Boolean) : [] } : null,
     };
   },
 

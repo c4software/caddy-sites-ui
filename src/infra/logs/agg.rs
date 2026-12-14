@@ -63,7 +63,14 @@ pub(super) fn evict_ips(ips: &mut HashMap<String, IpStat>, k: usize) {
 
 impl Logs {
     pub(super) fn handle(&self, line: &str, live: bool) {
-        let Some(Parsed { l, ip_text, ip, host, method, path, ua }) = parse_line(line) else { return };
+        if let Some(p) = parse_line(line) {
+            self.handle_parsed(p, live);
+        }
+    }
+
+    /// One request (or connection relayed) counted, kept and sent to the pages
+    pub(super) fn handle_parsed(&self, p: Parsed, live: bool) {
+        let Parsed { l, ip_text, ip, host, method, path, ua } = p;
         let known = self.known.locked().clone();
         let keep = |h: &str| known.contains(h);
         let kind = kind(&ip);

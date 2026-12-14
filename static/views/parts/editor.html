@@ -155,6 +155,9 @@
                         Limite <input x-model.number="ed.rate" type="number" min="1" class="w-20 rounded border border-neutral-700 bg-neutral-950 px-2 py-1 text-neutral-200"> requêtes/min par IP · zone
                         <input x-model="ed.zone" :placeholder="defaultZone()" class="w-28 rounded border border-neutral-700 bg-neutral-950 px-2 py-1 font-mono text-neutral-200">
                       </div>
+                      <label class="mt-2 sm:ml-12 block text-xs text-neutral-400" x-show="ed.protectOn && info.snippets.public_skip">Chemins sans AppSec <span class="text-neutral-500">(un par ligne : /chemin, /chemin/*, *.git/* ; CrowdSec et la limite restent)</span>
+                        <textarea x-model="ed.skip" rows="2" spellcheck="false" placeholder="*.git/*&#10;/api/v4/jobs/*" class="mt-1 block w-full max-w-md rounded border border-neutral-700 bg-neutral-950 px-2 py-1 font-mono text-neutral-200"></textarea>
+                      </label>
                     </div>
                   <label class="flex items-start gap-3 py-2.5 cursor-pointer">
                     <span class="switch mt-0.5"><input type="checkbox" x-model="ed.spec.hsts"><span></span></span>

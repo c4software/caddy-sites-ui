@@ -125,7 +125,9 @@ impl App {
         }
         let bodies = Arc::new(snippets::bodies(&self.cfg.conf_dir, &self.cfg.caddyfile));
         let sites = sites::list(&self.cfg.sites_dir, &roles, &bodies)?;
-        self.logs.set_known(&sites.iter().flat_map(|s| s.hosts.iter().cloned()).collect::<Vec<_>>());
+        // The ports relayed too (their connections, per port)
+        let ports: Vec<String> = self.read_saved(|s| s.ports.iter().map(|p| crate::infra::logs::l4_host(if p.udp { "udp" } else { "tcp" }, p.port)).collect());
+        self.logs.set_known(&sites.iter().flat_map(|s| s.hosts.iter().cloned()).chain(ports).collect::<Vec<_>>());
         let c = Arc::new(Conf { key, roles, bodies, sites });
         *self.conf.locked() = Some(c.clone());
         Ok(c)
@@ -156,6 +158,11 @@ impl App {
         let mut out = upstreams_of(&self.site_list().unwrap_or_default());
         out.extend(self.port_targets().into_iter().map(|(_, t)| t));
         out
+    }
+
+    /// Where Caddy writes the relayed connections, as Caddy sees it: next to its access log
+    pub fn l4_log(&self) -> String {
+        std::path::Path::new(&self.cfg.caddy_log_path).with_file_name(crate::domain::ports::LOG_FILE).to_string_lossy().into_owned()
     }
 
     /// (name, target) of the enabled TCP ports relayed: UDP has no connection to check

@@ -17,6 +17,7 @@ fn sn() -> Snippets {
         tls_no_hsts: "base".into(),
         sso: "sso".into(),
         public: "public".into(),
+        public_skip: "public_skip".into(),
         access: vec![
             AccessProfile { snippet: "lan".into(), label: "LAN".into() },
             AccessProfile { snippet: "office".into(), label: "Office".into() },
@@ -35,7 +36,7 @@ const LOC: &str = "app.example.com {\n\timport base_hsts\n\t@path1 path /api/adm
 #[test]
 fn locations() {
     let spec = SiteSpec::from_text(LOC, &sn()).expect("locations read");
-    let mcp = PathAccess { access: String::new(), sso: false, protect: Some(Protect { zone: "app_mcp".into(), rate: 120 }) };
+    let mcp = PathAccess { access: String::new(), sso: false, protect: Some(Protect { zone: "app_mcp".into(), rate: 120, appsec_skip: vec![] }) };
     let office = PathAccess { access: "office".into(), sso: false, protect: None };
     assert_eq!(
         spec.locations,
@@ -80,7 +81,7 @@ fn locations() {
     assert!(same.check(&sn()).is_err());
     // One rate limit zone per path
     let mut zone = spec.clone();
-    zone.protect = Some(Protect { zone: "app_mcp".into(), rate: 600 });
+    zone.protect = Some(Protect { zone: "app_mcp".into(), rate: 600, appsec_skip: vec![] });
     assert!(zone.check(&sn()).unwrap_err().contains("zone"));
     let mut redirect = spec;
     redirect.kind = Kind::Redirect;
@@ -98,6 +99,31 @@ fn simple_sites_round_trip() {
 }
 
 #[test]
+fn appsec_skip_round_trip() {
+    let text = "# Forge\nforge.example.com {\n\timport base_hsts\n\timport public_skip forge 1200 *.git/* /api/v4/jobs/*\n\treverse_proxy forge:80\n}\n";
+    let s = SiteSpec::from_text(text, &sn()).expect("skip");
+    let p = s.protect.clone().unwrap();
+    assert_eq!((p.zone.as_str(), p.rate, p.appsec_skip.clone()), ("forge", 1200, vec!["*.git/*".to_string(), "/api/v4/jobs/*".to_string()]));
+    assert_eq!(s.render(&sn()), text);
+    // Without paths: the plain protection snippet
+    let mut plain = s.clone();
+    plain.protect = Some(Protect { appsec_skip: vec![], ..p.clone() });
+    assert!(plain.render(&sn()).contains("\timport public forge 1200\n"));
+    // The snippet with no path, or without the role: text mode
+    assert!(SiteSpec::from_text(&text.replace(" *.git/* /api/v4/jobs/*", ""), &sn()).is_none());
+    assert!(SiteSpec::from_text(text, &Snippets { public_skip: String::new(), ..sn() }).is_none());
+    for bad in ["api", "/a b", "/{env.X}", "/a\"", "/#x"] {
+        let mut b = s.clone();
+        b.protect = Some(Protect { appsec_skip: vec![bad.into()], ..p.clone() });
+        assert!(b.check(&sn()).is_err(), "{bad}");
+    }
+    // In a path's handle too
+    let paths = "forge.example.com {\n\timport base_hsts\n\t@path1 path /admin /admin/* /admin;*\n\thandle @path1 {\n\t\timport lan\n\t\treverse_proxy admin:80\n\t}\n\thandle {\n\t\timport public_skip forge 600 /ts2021 /machine/*\n\t\treverse_proxy forge:80\n\t}\n}\n";
+    let s = SiteSpec::from_text(paths, &sn()).expect("paths");
+    assert_eq!(s.render(&sn()), paths);
+}
+
+#[test]
 fn keep_host_round_trip() {
     let text = "# Apps\n*.apps.example.com {\n\timport base_hsts\n\timport lan\n\treverse_proxy https://192.0.2.10:443 {\n\t\theader_up Host {host}\n\t\ttransport http {\n\t\t\ttls_insecure_skip_verify\n\t\t}\n\t}\n}\n";
     let s = SiteSpec::from_text(text, &sn()).expect("keep_host");
@@ -112,7 +138,7 @@ fn keep_host_round_trip() {
 fn simple_fields() {
     let s = SiteSpec::from_text(HASS, &sn()).unwrap();
     assert_eq!(s.hosts, vec!["hass.example.com"]);
-    assert_eq!(s.protect, Some(Protect { zone: "hass".into(), rate: 600 }));
+    assert_eq!(s.protect, Some(Protect { zone: "hass".into(), rate: 600, appsec_skip: vec![] }));
     assert!(s.streaming && !s.insecure_tls && s.hsts && s.access.is_empty());
     assert_eq!(s.max_body, "10MB");
     let d = SiteSpec::from_text(DASH, &sn()).unwrap();
@@ -133,7 +159,7 @@ fn advanced_sites() {
 
 #[test]
 fn without_snippets() {
-    let bare = Snippets { tls: String::new(), tls_no_hsts: String::new(), sso: String::new(), public: String::new(), access: vec![] };
+    let bare = Snippets { tls: String::new(), tls_no_hsts: String::new(), sso: String::new(), public: String::new(), public_skip: String::new(), access: vec![] };
     let spec = SiteSpec {
         hosts: vec!["app.example.com".into()],
         upstream: "app:8080".into(),

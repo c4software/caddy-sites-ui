@@ -30,6 +30,7 @@ export const NO_TRAFFIC = Object.freeze({ total: 0, blocked: 0, errors: 0, hour:
 
 /** Hosts of the log a site answers for: its names, and what its wildcards cover */
 function hostsOf(site, stats, counts) {
+  if (site.logHost) return new Set([site.logHost]);
   const out = new Set();
   for (const k of new Set(site.hosts.map(hostKey))) {
     if (!k.startsWith('*.')) out.add(k);
@@ -70,9 +71,9 @@ export const sites = () => ({
   knowHosts() {
     live.known = new Map();
     live.wild = new Map();
-    for (const s of this.sites) {
+    for (const s of [...this.sites, ...this.portRows]) {
       if (!live.known.has(s.server)) live.known.set(s.server, new Set());
-      for (const h of s.hosts.map(hostKey)) live.known.get(s.server).add(h);
+      for (const h of s.logHost ? [s.logHost] : s.hosts.map(hostKey)) live.known.get(s.server).add(h);
     }
     for (const [srv, hosts] of live.known) live.wild.set(srv, [...hosts].filter((h) => h.startsWith('*.')));
     this.computeTraffic();
@@ -102,7 +103,7 @@ export const sites = () => ({
   computeTraffic() {
     live.dirty = false;
     const all = {};
-    for (const site of this.sites) {
+    for (const site of [...this.sites, ...this.portRows]) {
       const out = { total: 0, blocked: 0, errors: 0, hour: 0, spark: new Array(24).fill(0) };
       const stats = this.statsBy[site.server] || {};
       const counts = live.counts.get(site.server) || new Map();

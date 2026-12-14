@@ -53,7 +53,7 @@ pub async fn render(Json(p): Json<Port>) -> ApiResult {
     let mut p = p.normalized().map_err(bad)?;
     // Disabled: shown as it would be written once enabled
     p.disabled = false;
-    let text = crate::domain::ports::render(&[p]);
+    let text = crate::domain::ports::render(&[p], None);
     let block: Vec<&str> = text.lines().skip_while(|l| l.starts_with('#')).collect();
     Ok(Json(json!({ "text": block.join("\n") + "\n" })))
 }

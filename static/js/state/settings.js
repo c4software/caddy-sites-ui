@@ -12,6 +12,8 @@ export const ROLES = [
     help: 'Demande une connexion avant d’afficher le site : forward_auth vers Authelia, Authentik, oauth2-proxy… ou basic_auth.' },
   { key: 'public', title: 'Protection Internet', when: 'Case « Protection Internet » cochée', none: 'Option masquée dans le formulaire',
     help: 'Pour les sites ouverts sur Internet : CrowdSec, AppSec, rate_limit… Reçoit deux valeurs : un nom de zone et une limite de requêtes par minute et par IP.' },
+  { key: 'public_skip', title: 'Protection Internet, chemins sans AppSec', when: 'Champ « Chemins sans AppSec » rempli', none: 'Champ masqué dans le formulaire',
+    help: 'La même protection, sans AppSec sur certains chemins (git, API de CI…). Reçoit la zone, la limite, puis les chemins : par ex. @inspecte not path {args[2:]} puis appsec @inspecte.' },
 ];
 
 /** What a token opens: id, label, what it does */
@@ -101,7 +103,7 @@ export const settings = () => ({
     this.settings = st;
     this.info.snippets = st.roles;
     const ranges = (name) => st.snippets.find((x) => x.name === name)?.ranges;
-    this.set.roles = { tls: st.roles.tls, tls_no_hsts: st.roles.tls_no_hsts, sso: st.roles.sso, public: st.roles.public };
+    this.set.roles = { tls: st.roles.tls, tls_no_hsts: st.roles.tls_no_hsts, sso: st.roles.sso, public: st.roles.public, public_skip: st.roles.public_skip || '' };
     this.set.access = st.roles.access.map((a) => {
       const r = ranges(a.snippet);
       const exists = st.snippets.some((x) => x.name === a.snippet);
@@ -127,7 +129,11 @@ export const settings = () => ({
     this.loadMcp().catch((e) => this.toast('Serveur MCP illisible', e));
   },
 
-  roleLine(r, name) { return r.key === 'public' ? `import ${name} <zone> <requêtes/min>` : `import ${name}`; },
+  roleLine(r, name) {
+    if (r.key === 'public') return `import ${name} <zone> <requêtes/min>`;
+    if (r.key === 'public_skip') return `import ${name} <zone> <requêtes/min> <chemin>…`;
+    return `import ${name}`;
+  },
   snippetBody(name) { return name ? this.settings?.snippets.find((x) => x.name === name)?.body || '' : ''; },
 
   /** Example file with the chosen snippets (including those not saved yet) */
@@ -177,7 +183,7 @@ export const settings = () => ({
   /** Saved roles, with another access list (unsaved choices of the form stay aside) */
   rolesPayload(access) {
     const r = this.settings.roles;
-    return { tls: r.tls, tls_no_hsts: r.tls_no_hsts, sso: r.sso, public: r.public, access };
+    return { tls: r.tls, tls_no_hsts: r.tls_no_hsts, sso: r.sso, public: r.public, public_skip: r.public_skip || '', access };
   },
 
   saveRoles() {

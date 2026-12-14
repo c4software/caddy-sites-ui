@@ -10,6 +10,19 @@ pub struct Protect {
     pub zone: String,
     /// Requests per minute and per client IP
     pub rate: u32,
+    /// Paths `AppSec` does not inspect (git transfers, runners' API…): the
+    /// `public_skip` snippet then, given them after the zone and the rate
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub appsec_skip: Vec<String>,
+}
+
+/// Paths without `AppSec` of a protection
+pub const MAX_SKIP: usize = 20;
+
+/// A path pattern of Caddy's `path` matcher: /x, /x/*, *.git/*; nothing
+/// Caddy would read as another token or a placeholder
+pub fn ok_skip(p: &str) -> bool {
+    !p.is_empty() && p.len() <= 200 && (p.starts_with('/') || p.starts_with('*')) && p.chars().all(|c| c.is_ascii_graphic() && !"{}\"'`\\#".contains(c))
 }
 
 /// A path of a proxy site with its own target or access (Nginx Proxy
@@ -266,6 +279,15 @@ fn check_access(access: &str, sso: bool, protect: Option<&Protect>, sn: &Snippet
         return Err("aucun snippet de protection configuré (SNIPPET_PUBLIC)".into());
     }
     if let Some(p) = protect {
+        if !p.appsec_skip.is_empty() && sn.public_skip.is_empty() {
+            return Err("chemins sans AppSec : aucun snippet de protection sans AppSec configuré (Réglages)".into());
+        }
+        if p.appsec_skip.len() > MAX_SKIP {
+            return Err(format!("chemins sans AppSec : {MAX_SKIP} au plus"));
+        }
+        if let Some(bad) = p.appsec_skip.iter().find(|x| !ok_skip(x)) {
+            return Err(format!("chemin sans AppSec invalide : {bad} (/chemin, /chemin/* ou *.ext/*)"));
+        }
         if p.zone.is_empty() || p.zone.len() > 64 || !p.zone.chars().all(|c| c.is_ascii_alphanumeric() || "_-".contains(c)) {
             return Err(format!("nom de zone invalide : {}", p.zone));
         }

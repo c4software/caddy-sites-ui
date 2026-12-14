@@ -51,7 +51,7 @@ pub fn bootstrap(admin: &str, email: &str, log_path: &str, sites_subdir: &str) -
         },
         ..Default::default()
     };
-    Bootstrap { caddyfile, snippets, layer4: crate::domain::ports::render(&[]), saved }
+    Bootstrap { caddyfile, snippets, layer4: crate::domain::ports::render(&[], None), saved }
 }
 
 pub fn init_conf(cfg: &Config) -> anyhow::Result<()> {

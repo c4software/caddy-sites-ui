@@ -67,8 +67,7 @@
             <span x-show="exposed(s)" class="text-amber-400 text-[11px]" title="Joignable depuis Internet sans protection ni connexion">⚠ exposé sans protection</span>
           </div>
           <div class="mt-auto flex items-center justify-between border-t border-neutral-800 pt-3">
-            <div x-show="!s.port" x-include="/views/parts/site-traffic.html"></div>
-            <span x-show="s.port" class="text-xs text-neutral-600" title="Caddy ne journalise pas les connexions relayées">Pas de journal</span>
+            <div x-include="/views/parts/site-traffic.html"></div>
             <div class="whitespace-nowrap">
               <span x-include="/views/parts/site-actions.html"></span>
             </div>
@@ -109,7 +108,7 @@
               <template x-for="(b, i) in badges(s)" :key="i"><span class="px-1.5 py-0.5 rounded border text-[11px]" :class="b[0]" x-text="b[1]"></span></template>
               <span x-show="exposed(s)" class="text-amber-400 text-[11px]" title="Joignable depuis Internet sans protection ni connexion">⚠ exposé sans protection</span>
             </div></td>
-            <td class="py-3 pr-3"><div x-show="!s.port" x-include="/views/parts/site-traffic.html"></div><span x-show="s.port" class="text-xs text-neutral-600" title="Caddy ne journalise pas les connexions relayées">Pas de journal</span></td>
+            <td class="py-3 pr-3"><div x-include="/views/parts/site-traffic.html"></div></td>
             <td class="py-3 text-right whitespace-nowrap">
               <span x-include="/views/parts/site-actions.html"></span>
             </td>

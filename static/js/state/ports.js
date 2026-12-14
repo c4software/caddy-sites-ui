@@ -27,6 +27,8 @@ export const ports = () => ({
       } else {
         this.ptBy = { '': await api('GET', '/api/ports') };
       }
+      // Their connections are counted per port
+      this.knowHosts();
     } catch (e) {
       this.toast('Ports relayés illisibles', e);
     }
@@ -52,6 +54,8 @@ export const ports = () => ({
       key: (n ? n + '/' : '') + 'port:' + p.name,
       enabled: !p.disabled,
       hosts: [],
+      /** Key of its connections in the statistics (tcp/2222, udp/53) */
+      logHost: this.portHost(p),
       description: p.description || '',
       features: { upstreams: [p.target] },
       spec: null,
@@ -68,6 +72,12 @@ export const ports = () => ({
 
   portProto(p) { return p.udp ? 'UDP' : 'TCP'; },
   portLabel(p) { return `${this.portProto(p)} ${p.port}`; },
+  portHost(p) { return `${p.udp ? 'udp' : 'tcp'}/${p.port}`; },
+  /** The port of a connection's host (tcp/2222), on the server shown or the event's */
+  portOfHost(h, server) {
+    const st = this.ptBy[this.allMode ? server || '' : ''];
+    return ((st && st.entries) || []).find((p) => this.portHost(p) === h) || null;
+  },
   ptOf(s) { return this.ptBy[(s && s.server) || ''] || null; },
   /** Published by Caddy's container: true, false, or null when Docker does not say */
   portPublished(s) {

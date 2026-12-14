@@ -25,6 +25,9 @@ pub struct Snippets {
     pub sso: String,
     /// Internet exposure protections: `import <public> <zone> <events per minute>`
     pub public: String,
+    /// The same, without `AppSec` on some paths:
+    /// `import <public_skip> <zone> <events per minute> <path>…` (`{args[2:]}`)
+    pub public_skip: String,
     /// Access restrictions, at most one per site
     pub access: Vec<AccessProfile>,
 }
@@ -341,6 +344,7 @@ impl Config {
                 tls_no_hsts: env("SNIPPET_TLS_NO_HSTS", ""),
                 sso: env("SNIPPET_SSO", ""),
                 public: env("SNIPPET_PUBLIC", ""),
+                public_skip: env("SNIPPET_PUBLIC_SKIP", ""),
                 access,
             },
             auth,

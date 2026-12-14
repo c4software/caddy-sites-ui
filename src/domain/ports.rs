@@ -20,6 +20,10 @@
 //! `layer4` is a global option. A connection no route takes is closed.
 //! `crowdsec` (the layer4 matcher of the `CrowdSec` bouncer) lets through the
 //! addresses `CrowdSec` does not ban; it needs the global `crowdsec` option.
+//!
+//! caddy-l4 tells of its connections at the DEBUG level only: the file also
+//! sends its logs to a file of their own (`log` global option), next to the
+//! access log, that the agent follows.
 
 use crate::domain::caddyfile::{parse, Node};
 use serde::{Deserialize, Serialize};
@@ -27,6 +31,10 @@ use serde::{Deserialize, Serialize};
 /// File next to the Caddyfile, imported in its global options
 pub const FILE: &str = "layer4.caddy";
 pub const MAX_ENTRIES: usize = 100;
+/// Connections relayed, next to the access log
+pub const LOG_FILE: &str = "layer4.log";
+/// Name of the logger written in the file
+const LOGGER: &str = "caddy_sites_ui_layer4";
 /// Ports Caddy serves the sites on
 const HTTP_PORTS: [u16; 2] = [80, 443];
 
@@ -143,11 +151,17 @@ pub fn ours(text: &str) -> bool {
     text.trim().is_empty() || text.starts_with(HEADER)
 }
 
-pub fn render(list: &[Port]) -> String {
+/// `log`: where Caddy writes the connections (as Caddy sees it), none in a preview
+pub fn render(list: &[Port], log: Option<&str>) -> String {
     let mut out = format!("{HEADER}# du Caddyfile. Écrit par caddy-sites-ui (ports relayés de la page Sites) : ne pas modifier à la main.\n");
     let on: Vec<&Port> = list.iter().filter(|p| !p.disabled).collect();
     if on.is_empty() {
         return out;
+    }
+    if let Some(path) = log {
+        out += &format!(
+            "# Connexions relayées (caddy-l4 ne les journalise qu'en DEBUG), lues par caddy-sites-ui\nlog {LOGGER} {{\n\toutput file {path} {{\n\t\troll_size 10MiB\n\t\troll_keep 5\n\t}}\n\tformat json\n\tlevel DEBUG\n\tinclude layer4\n}}\n"
+        );
     }
     out += "layer4 {\n";
     for p in on {
@@ -252,11 +266,14 @@ mod tests {
 
     #[test]
     fn rendered() {
-        assert!(!render(&[]).contains("layer4 {") && ours(&render(&[])) && ours("") && !ours("layer4 {\n}\n"));
-        assert!(!render(&[Port { disabled: true, ..ssh() }]).contains("layer4"));
+        assert!(!render(&[], None).contains("layer4 {") && ours(&render(&[], Some("/l/layer4.log"))) && ours("") && !ours("layer4 {\n}\n"));
+        assert!(!render(&[Port { disabled: true, ..ssh() }], Some("/l/layer4.log")).contains("log "));
+        let logged = render(&[ssh()], Some("/var/log/caddy/layer4.log"));
+        assert!(logged.contains("log caddy_sites_ui_layer4 {\n\toutput file /var/log/caddy/layer4.log {\n") && logged.contains("\tlevel DEBUG\n\tinclude layer4\n}\nlayer4 {\n"), "{logged}");
+        assert_eq!(parse(&logged).unwrap().len(), 2);
         let open = Port { name: "dns".into(), port: 53, udp: true, target: "adguard:53".into(), ..Default::default() };
         let allowed = Port { allow: vec!["203.0.113.0/24".into()], ..ssh() };
-        let text = render(&[allowed, open]);
+        let text = render(&[allowed, open], None);
         assert!(text.contains("\t:2222 {\n\t\t@git-ssh {\n\t\t\tcrowdsec\n\t\t\tremote_ip 203.0.113.0/24\n\t\t}\n\t\troute @git-ssh {\n\t\t\tproxy forge:22\n"));
         assert!(text.contains("\tudp/:53 {\n\t\troute {\n\t\t\tproxy udp/adguard:53\n"));
         // Parses as a Caddyfile: braces balanced

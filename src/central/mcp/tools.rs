@@ -97,7 +97,7 @@ pub(super) fn tools(write: bool, raw: bool) -> Vec<Value> {
                 "hsts": { "type": "boolean" },
                 "access": { "type": "string", "description": "Access restriction snippet (list_sites shows the ones in use); empty: reachable from the Internet" },
                 "sso": { "type": "boolean" },
-                "protect": { "type": "object", "properties": { "zone": { "type": "string" }, "rate": { "type": "integer" } } },
+                "protect": { "type": "object", "properties": { "zone": { "type": "string" }, "rate": { "type": "integer" }, "appsec_skip": { "type": "array", "items": { "type": "string" }, "description": "Paths AppSec does not inspect (/x, /x/*, *.git/*); needs the public_skip snippet" } } },
                 "streaming": { "type": "boolean" }, "insecure_tls": { "type": "boolean" },
                 "keep_host": { "type": "boolean", "description": "Pass the name asked for as Host (header_up Host {host}), for HTTPS targets" }, "max_body": { "type": "string" },
                 "locations": location_schema(),

@@ -79,12 +79,15 @@ pub async fn run(cfg: Arc<Config>) -> anyhow::Result<()> {
     {
         let logs = app.logs.clone();
         std::thread::spawn(move || logs.follow());
+        let logs = app.logs.clone();
+        std::thread::spawn(move || logs.follow_l4());
     }
     workers::spawn_ticker(app.clone());
     workers::spawn_health(app.clone());
     // Expired blocks are taken out by a change: not on a server only watched
     if !cfg.agent_read_only {
         workers::spawn_blocks(app.clone());
+        workers::spawn_ports_refresh(app.clone());
     }
     // Settings of the page, now the central's: say where they went
     let moved: Vec<&str> = ["OIDC_ISSUER", "AUTH_USER", "MCP_TOKEN", "STATUS_TOKEN", "PUBLIC_URL"].into_iter().filter(|v| std::env::var(v).is_ok_and(|s| !s.trim().is_empty())).collect();

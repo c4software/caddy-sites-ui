@@ -49,7 +49,7 @@ impl Saved {
     /// A deleted snippet no longer plays any role
     pub fn forget_snippet(&mut self, name: &str) {
         let r = &mut self.roles;
-        for role in [&mut r.tls, &mut r.tls_no_hsts, &mut r.sso, &mut r.public] {
+        for role in [&mut r.tls, &mut r.tls_no_hsts, &mut r.sso, &mut r.public, &mut r.public_skip] {
             if *role == name {
                 role.clear();
             }
@@ -91,7 +91,7 @@ pub fn check(saved: &Saved) -> Result<(), String> {
     }
     crate::domain::ports::check(&saved.ports)?;
     let s = &saved.roles;
-    for n in [&s.tls, &s.tls_no_hsts, &s.sso, &s.public] {
+    for n in [&s.tls, &s.tls_no_hsts, &s.sso, &s.public, &s.public_skip] {
         if !n.is_empty() && !ok_snippet_name(n) {
             return Err(format!("nom de snippet invalide : {n}"));
         }

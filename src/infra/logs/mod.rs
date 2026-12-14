@@ -8,7 +8,7 @@ mod parser;
 pub mod search;
 
 pub use agg::{Agg, Bucket};
-pub use parser::{kind, status_class, Event};
+pub use parser::{kind, l4_host, status_class, Event};
 
 use crate::config::Config;
 use crate::infra::geo::Geo;
@@ -89,20 +89,8 @@ impl Logs {
                 if ts < s.from || ts >= s.to || !s.may_match(line) {
                     return true;
                 }
-                let Some(p) = parse_line(line) else { return true };
-                if (!s.hosts.is_empty() && !s.hosts.contains(&p.host)) || !s.may_keep(kind(&p.ip), p.l.status) {
-                    return true;
-                }
-                let place = if let Some(pl) = places.get(&p.ip_text) { pl.clone() } else {
-                    let pl = self.place(&p.ip_text, p.ip);
-                    if places.len() < SEARCH_PLACES {
-                        places.insert(p.ip_text.clone(), pl.clone());
-                    }
-                    pl
-                };
-                let ev = p.event(place);
-                if s.matches(&ev) {
-                    found.push(ev);
+                if let Some(p) = parse_line(line) {
+                    self.consider(p, s, &mut places, &mut found);
                 }
                 true
             });
@@ -110,7 +98,51 @@ impl Logs {
                 break;
             }
         }
+        // The relayed ports' connections, unless the hosts asked are all sites'
+        let ports = s.hosts.is_empty() || s.hosts.iter().any(|h| h.starts_with("tcp/") || h.starts_with("udp/"));
+        if ports && !cut {
+            let mut files = self.rotated_of(crate::domain::ports::LOG_FILE, since);
+            files.push(self.cfg.log_dir.join(crate::domain::ports::LOG_FILE));
+            for path in files {
+                // Each file read on its own: a connection open across a rotation counts as refused
+                let mut l4 = parser::L4::default();
+                Self::read_file(&path, |line| {
+                    n = n.wrapping_add(1);
+                    if n.is_multiple_of(4096) && (stop.load(Ordering::Relaxed) || started.elapsed() > budget) {
+                        cut = true;
+                        return false;
+                    }
+                    if let Some(p) = l4.read(line).filter(|p| p.l.ts >= s.from && p.l.ts < s.to) {
+                        self.consider(p, s, &mut places, &mut found);
+                    }
+                    true
+                });
+                if cut {
+                    break;
+                }
+            }
+        }
         let (events, total) = found.finish();
         (events, total, cut)
+    }
+
+    /// A request read by a search: kept when it matches
+    fn consider(&self, p: parser::Parsed, s: &crate::infra::logs::search::Search, places: &mut HashMap<String, Place>, found: &mut crate::infra::logs::search::Found) {
+        if (!s.hosts.is_empty() && !s.hosts.contains(&p.host)) || !s.may_keep(kind(&p.ip), p.l.status) {
+            return;
+        }
+        let place = if let Some(pl) = places.get(&p.ip_text) {
+            pl.clone()
+        } else {
+            let pl = self.place(&p.ip_text, p.ip);
+            if places.len() < SEARCH_PLACES {
+                places.insert(p.ip_text.clone(), pl.clone());
+            }
+            pl
+        };
+        let ev = p.event(place);
+        if s.matches(&ev) {
+            found.push(ev);
+        }
     }
 }

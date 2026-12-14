@@ -119,6 +119,91 @@ impl Parsed {
     }
 }
 
+/// A line of caddy-l4's log (DEBUG): what tells of a connection
+#[derive(Deserialize)]
+struct L4Line {
+    ts: f64,
+    #[serde(default)]
+    level: String,
+    #[serde(default)]
+    logger: String,
+    #[serde(default)]
+    msg: String,
+    #[serde(default)]
+    network: String,
+    #[serde(default)]
+    local: String,
+    #[serde(default)]
+    remote: String,
+    #[serde(default)]
+    upstream: String,
+    #[serde(default)]
+    written: u64,
+    #[serde(default)]
+    duration: f64,
+}
+
+/// Connections open in caddy-l4's log: bounded against a log cut short
+const L4_OPEN: usize = 10_000;
+
+/// Reads caddy-l4's log: a connection is one line when it ends, relayed
+/// (status 200, after « dial upstream »), refused by its matchers (403: no
+/// route took it, `CrowdSec` or the addresses allowed) or failed (502)
+#[derive(Default)]
+pub struct L4 {
+    /// Remote address of the open connections → (status, target)
+    open: std::collections::HashMap<String, (u16, String)>,
+}
+
+/// Per-host key of a relayed port: `tcp/2222`, `udp/53` (no host name has a `/`)
+pub fn l4_host(network: &str, port: u16) -> String {
+    format!("{}/{port}", if network.starts_with("udp") { "udp" } else { "tcp" })
+}
+
+impl L4 {
+    pub fn read(&mut self, line: &str) -> Option<Parsed> {
+        let l = serde_json::from_str::<L4Line>(line).ok()?;
+        if !l.logger.starts_with("layer4") || l.remote.is_empty() {
+            return None;
+        }
+        if self.open.len() >= L4_OPEN {
+            self.open.clear();
+        }
+        match l.msg.as_str() {
+            "dial upstream" => {
+                self.open.entry(l.remote).or_insert((200, cut(l.upstream, 300)));
+                None
+            }
+            "stopped handling connection; connection stats" => {
+                let (status, target) = self.open.remove(&l.remote).unwrap_or((403, String::new()));
+                if !l.ts.is_finite() || l.ts < 0.0 || l.ts > now() + 86400.0 {
+                    return None;
+                }
+                let port = l.local.rsplit_once(':')?.1.parse::<u16>().ok()?;
+                let (ip_text, _) = l.remote.rsplit_once(':')?;
+                let ip_text = ip_text.trim_start_matches('[').trim_end_matches(']').to_string();
+                let ip = ip_text.parse::<IpAddr>().ok()?;
+                let udp = l.network.starts_with("udp");
+                Some(Parsed {
+                    l: Line { ts: l.ts, request: None, status, duration: l.duration.max(0.0), size: l.written },
+                    ip_text,
+                    ip,
+                    host: l4_host(&l.network, port),
+                    method: if udp { "UDP" } else { "TCP" }.into(),
+                    path: target,
+                    ua: String::new(),
+                })
+            }
+            _ => {
+                if l.level == "error" {
+                    self.open.insert(l.remote, (502, String::new()));
+                }
+                None
+            }
+        }
+    }
+}
+
 /// Time of a line without reading it all (`"ts":<seconds>`)
 pub fn line_ts(line: &str) -> Option<f64> {
     let i = line.find("\"ts\":")? + 5;
@@ -194,6 +279,29 @@ mod tests {
         assert_eq!(line_ts(r#"{"level":"info","ts":1796657539.42,"x":1}"#), Some(1_796_657_539.42));
         assert_eq!(line_ts(r#"{"ts": 1.5e9}"#), Some(1.5e9));
         assert_eq!(line_ts(r#"{"level":"info"}"#), None);
+    }
+
+    #[test]
+    fn l4_connections() {
+        let mut r = L4::default();
+        let t = now() - 10.0;
+        let lines = [
+            format!(r#"{{"level":"debug","ts":{t},"logger":"layer4","msg":"started handling connection","network":"tcp","local":"172.19.0.7:2222","remote":"198.51.100.7:52200"}}"#),
+            format!(r#"{{"level":"debug","ts":{t},"logger":"layer4.handlers.proxy","msg":"dial upstream","remote":"198.51.100.7:52200","upstream":"forge:22"}}"#),
+            format!(r#"{{"level":"debug","ts":{t},"logger":"layer4","msg":"stopped handling connection; connection stats","network":"tcp","local":"172.19.0.7:2222","remote":"198.51.100.7:52200","read":79,"written":210,"duration":1.5}}"#),
+            format!(r#"{{"level":"debug","ts":{t},"logger":"layer4","msg":"stopped handling connection; connection stats","network":"udp","local":"[::]:53","remote":"[2001:db8::1]:4000","read":0,"written":0,"duration":0.0001}}"#),
+            format!(r#"{{"level":"error","ts":{t},"logger":"layer4","msg":"handling connection","network":"tcp","local":"172.19.0.7:2222","remote":"203.0.113.9:1","error":"dial tcp: refused"}}"#),
+            format!(r#"{{"level":"debug","ts":{t},"logger":"layer4","msg":"stopped handling connection; connection stats","network":"tcp","local":"172.19.0.7:2222","remote":"203.0.113.9:1","read":0,"written":0,"duration":0.01}}"#),
+        ];
+        let got: Vec<Parsed> = lines.iter().filter_map(|l| r.read(l)).collect();
+        assert_eq!(got.len(), 3);
+        let (ok, refused, failed) = (&got[0], &got[1], &got[2]);
+        assert_eq!((ok.host.as_str(), ok.method.as_str(), ok.path.as_str(), ok.ip_text.as_str(), ok.l.status, ok.l.size), ("tcp/2222", "TCP", "forge:22", "198.51.100.7", 200, 210));
+        assert_eq!((refused.host.as_str(), refused.ip_text.as_str(), refused.l.status), ("udp/53", "2001:db8::1", 403));
+        assert_eq!(failed.l.status, 502);
+        assert!(r.open.is_empty());
+        // An access log line is not one
+        assert!(r.read(r#"{"level":"info","ts":1,"logger":"http.log.access","msg":"handled request"}"#).is_none());
     }
 
     #[test]
