@@ -13,6 +13,7 @@ pub mod credential;
 pub mod forge;
 pub mod git;
 pub mod history;
+pub mod hostcheck;
 pub mod repo;
 pub mod routes;
 pub mod settings;

@@ -341,15 +341,22 @@
 
           <template x-if="bkTest">
             <div role="status" class="rounded-md border px-4 py-3 text-sm" :class="bkTest.ok ? 'border-emerald-800 bg-emerald-950/40 text-emerald-200' : (bkTest.trust === 'changed' ? 'border-rose-800 bg-rose-950/50 text-rose-200' : 'border-amber-800 bg-amber-950/40 text-amber-200')">
-              <p x-show="bkTest.ok" x-text="'Connexion réussie : la branche ' + (bkTest.branch_exists ? 'existe déjà sur la forge (son historique pourra être repris)' : 'n’existe pas encore, l’historique d’ici y sera envoyé')"></p>
+              <p x-show="bkTest.ok && !bkTest.auto" x-text="'Connexion réussie : la branche ' + (bkTest.branch_exists ? 'existe déjà sur la forge (son historique pourra être repris)' : 'n’existe pas encore, l’historique d’ici y sera envoyé')"></p>
+              <p x-show="bkTest.auto">Enregistré. Première connexion à <code x-text="bkTest.host"></code> : ses clés ont été retenues. Un changement de clé sera signalé.</p>
               <p x-show="bkTest.trust === 'new'">Première connexion à <code x-text="bkTest.host"></code> : vérifiez ces empreintes auprès de la forge avant de leur faire confiance.</p>
               <p x-show="bkTest.trust === 'changed'"><strong>La clé de <code x-text="bkTest.host"></code> a changé.</strong> Si la forge n'a pas été réinstallée, n'acceptez pas : quelqu'un peut se faire passer pour elle.</p>
               <p x-show="bkTest.trust === 'certificate'">Certificat non reconnu : <span x-text="bkTest.subject"></span>. Vérifiez son empreinte avant de l'épingler.</p>
               <p x-show="bkTest.need_ca">Certificat non reconnu, et la forge n'envoie pas son autorité : collez-la ci-dessus (PEM).</p>
               <template x-for="f in (bkTest.fingerprints || [])" :key="f"><code class="block mt-1 text-xs" x-text="f"></code></template>
+              <template x-if="bkTest.trust === 'changed' && bkTest.known && bkTest.known.length">
+                <div class="mt-2 opacity-80">
+                  <p class="text-xs">Clés connues jusqu'ici :</p>
+                  <template x-for="f in bkTest.known" :key="f"><code class="block mt-1 text-xs line-through" x-text="f"></code></template>
+                </div>
+              </template>
               <p x-show="!bkTest.ok && bkTest.error" class="mt-1 font-mono text-xs whitespace-pre-wrap" x-text="bkTest.error"></p>
               <p x-show="!bkTest.ok && bkTest.detail" class="mt-1 font-mono text-xs whitespace-pre-wrap opacity-80" x-text="bkTest.detail"></p>
-              <button x-show="bkTest.fingerprints" @click="bkTrust()" :disabled="!!bkBusy" class="mt-2 btn" x-text="bkTest.trust === 'certificate' ? 'Épingler ce certificat' : 'Faire confiance à ces clés'"></button>
+              <button x-show="bkTest.trust && bkTest.fingerprints" @click="bkTrust(false)" :disabled="!!bkBusy" class="mt-2 btn" x-text="bkTest.trust === 'certificate' ? (bkTest.from === 'save' ? 'Épingler et enregistrer' : 'Épingler ce certificat') : (bkTest.from === 'save' ? 'Faire confiance et enregistrer' : 'Faire confiance à ces clés')"></button>
             </div>
           </template>
 

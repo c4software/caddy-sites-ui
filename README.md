@@ -445,13 +445,13 @@ give the URL of an empty **private** repository (the configuration may hold pass
 addresses) and a branch:
 
 - **SSH** (`git@forge.example:team/caddy-conf.git` or `ssh://…`): **Créer la clé** makes the central's key,
-  to add to the repository as a deploy key with write access. **Tester la connexion** shows the forge's
-  host key fingerprints on the first connection: check them against the forge's before **Faire confiance**.
-  A host key that changed is shown as such and never trusted silently.
+  to add to the repository as a deploy key with write access. On the first connection, **Enregistrer**
+  trusts the forge's host keys by itself and shows them; **Tester la connexion** only shows them. A host key
+  that changed is shown as such and trusted only once confirmed, never silently.
 - **HTTPS** (`https://forge.example/team/caddy-conf.git`), when SSH is not possible: a user and an access
   token with write access to the repository (kept in `STATE_DIR/backup`, never shown again). A forge with
   a certificate from a private authority: paste the authority (PEM), or, when the forge presents a
-  self-signed authority, pin it after checking its fingerprint.
+  self-signed authority, pin it after checking its fingerprint (**Enregistrer** shows it too).
 
 Versions are pushed a few seconds after they are made, never forced. If the branch already exists on the
 forge when saving, the page offers to take its history (this central's versions not yet pushed are then

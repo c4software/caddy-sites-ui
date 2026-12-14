@@ -318,11 +318,23 @@ export const backups = () => ({
     if (this.bkTest && this.bkTest.url !== this.bkForm.url.trim()) this.bkTest = null;
   },
 
-  /** Trusts the host key or the certificate the test showed */
-  async bkTrust() {
+  /** Trusts the host key or the certificate a test or a saving showed: a key
+   *  changed asked again first. After a
+   *  saving, saved again */
+  async bkTrust(sure) {
     const t = this.bkTest;
-    if (!t || !t.fingerprints || this.bkBusy) return;
+    if (!t || !t.trust || !t.fingerprints || this.bkBusy) return;
+    if (!sure && t.trust === 'changed') {
+      this.confirm = {
+        title: `Remplacer la clé connue de ${t.host} ?`,
+        text: 'Les clés connues jusqu’ici (barrées) seront remplacées par celles affichées. Acceptez seulement si la forge a été réinstallée ou a changé de clés.',
+        ok: 'Faire confiance',
+        action: () => this.bkTrust(true),
+      };
+      return;
+    }
     this.bkBusy = 'trust';
+    let again = false;
     try {
       await api('POST', '/api/backup/trust', { url: t.url, fingerprints: t.fingerprints });
       this.toast(t.trust === 'certificate' ? 'Certificat de la forge épinglé' : 'Clé d’hôte de la forge enregistrée');
@@ -336,18 +348,30 @@ export const backups = () => ({
       this.bkForge.ca = c.ca;
       this.bkForge.ca_pinned = c.ca_pinned;
       this.bkForge.ca_pinned_for = c.ca_pinned_for;
-      await this.bkRunTest();
+      again = true;
     } catch (e) {
-      this.toast(e.message, e);
+      // Confirmed too late: shown again, fresh
+      if (e.code === 'expired') again = true;
+      else this.toast(e.message, e);
     } finally {
       this.bkBusy = '';
     }
+    if (!again) return;
+    if (t.from !== 'save') await this.bkTestForge();
+    else if (this.bkForm.url.trim() === t.url) await this.bkSaveForge(false);
+    else this.bkTest = null;
   },
 
   async bkSaveForge(adopt) {
     this.bkBusy = 'save';
+    // What a test or a saving showed is not about this one
+    this.bkTest = null;
+    const body = this.bkBody(adopt);
     try {
-      const r = await api('PUT', '/api/backup/config', this.bkBody(adopt));
+      const r = await api('PUT', '/api/backup/config', body);
+      // A host trusted by itself on its first connection: shown, with its keys
+      const h = r.trusted;
+      this.bkTest = h && h.host ? { ok: true, auto: true, host: h.host, fingerprints: h.fingerprints, url: body.url } : null;
       this.toast(r.adopted ? 'Historique de la forge repris, serveurs sauvegardés' : 'Sauvegardes enregistrées');
       if (r.push_error) this.toast('Envoi vers la forge en échec', { message: r.push_error });
       await this.bkForgeLoad();
@@ -360,6 +384,8 @@ export const backups = () => ({
           ok: 'Reprendre la forge',
           action: () => this.bkSaveForge(true),
         };
+      } else if (e.code === 'untrusted') {
+        this.bkTest = Object.assign({}, e.data, { url: body.url, from: 'save' });
       } else {
         this.toast(e.message, e);
       }

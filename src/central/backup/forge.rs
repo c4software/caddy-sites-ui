@@ -1,16 +1,20 @@
 //! Settings of the forge the backups are pushed to: its address, the SSH
-//! key or the HTTPS token, the host key or certificate trusted after the
-//! page confirmed it (shown, then confirmed: never trusted unseen).
+//! key or the HTTPS token, the host key or certificate trusted.
+//!
+//! Saving trusts by itself the SSH keys of a host never seen, shown
+//! afterwards. A key changed, a certificate not recognized: never without the
+//! page's confirmation of what it showed.
 //!
 //! A token or an authority given with a test or a setting is written apart
 //! first, and takes the place of the one in use only once the setting is
 //! saved: a test, a refusal or an error leaves the forge in use as it was.
 
+use super::hostcheck::{cert_check, cert_refused, host_keys, host_token, lines_of, ssh_check, ssh_scan, take, untrusted, HostKeys, Scan};
 use super::staged::Staged;
 use super::{git, tls, Pending, Settings};
 use crate::central::Central;
 use crate::http::error::{bad, ApiError, ApiResult};
-use crate::util::sync::{Locked, ReadWrite};
+use crate::util::sync::ReadWrite;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
@@ -18,14 +22,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 type Shared = State<Arc<Central>>;
-
-/// A test's findings wait this long for their confirmation
-const PENDING_FOR: Duration = Duration::from_secs(600);
-/// Most findings waiting
-const PENDING_MAX: usize = 16;
 
 fn ready(c: &Central) -> Result<(), ApiError> {
     if c.backup.git_ok.load(Ordering::Relaxed) {
@@ -42,63 +40,6 @@ fn not_saved(e: impl std::fmt::Display) -> ApiError {
 /// A token, a user name: one line of git's credential protocol
 fn one_line(s: &str) -> bool {
     !s.chars().any(|c| matches!(c, '\r' | '\n' | '\0'))
-}
-
-/// How `known_hosts` names a host: `host`, or `[host]:port` off port 22
-pub fn host_token(r: &git::Remote) -> String {
-    match r.port.filter(|p| *p != 22) {
-        Some(p) => format!("[{}]:{p}", r.host),
-        None => r.host.clone(),
-    }
-}
-
-/// `known_hosts` lines of one host, each with a key that can be read
-fn lines_of<'a>(all: &'a str, token: &str) -> Vec<&'a str> {
-    all.lines().filter(|l| l.split_whitespace().next() == Some(token) && !git::fingerprints(l).is_empty()).collect()
-}
-
-/// `type key` of a `known_hosts` line
-fn key_of(line: &str) -> Option<(&str, &str)> {
-    let mut f = line.split_whitespace().skip(1);
-    Some((f.next()?, f.next()?))
-}
-
-/// What the keys a host presents are to us
-#[derive(Debug, PartialEq, Eq)]
-pub enum HostKeys {
-    Trusted,
-    New,
-    /// A key of a type already known is another one
-    Changed,
-}
-
-pub fn host_keys(scanned: &[&str], known: &[&str]) -> HostKeys {
-    let known: Vec<(&str, &str)> = known.iter().filter_map(|l| key_of(l)).collect();
-    if known.is_empty() {
-        return HostKeys::New;
-    }
-    let scanned: Vec<(&str, &str)> = scanned.iter().filter_map(|l| key_of(l)).collect();
-    let changed = scanned.iter().any(|(kind, key)| known.iter().any(|(k, v)| k == kind && v != key) && !known.contains(&(kind, key)));
-    if changed || !scanned.iter().any(|s| known.contains(s)) {
-        HostKeys::Changed
-    } else {
-        HostKeys::Trusted
-    }
-}
-
-/// A test's findings kept for their confirmation (the oldest dropped)
-fn remember(c: &Central, mode: git::Mode, host: String, p: Pending) {
-    let mut all = c.backup.pending.locked();
-    all.retain(|_, (at, _)| at.elapsed() < PENDING_FOR);
-    while all.len() >= PENDING_MAX {
-        let Some(oldest) = all.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone()) else { break };
-        all.remove(&oldest);
-    }
-    all.insert((mode, host), (Instant::now(), p));
-}
-
-fn take(c: &Central, mode: git::Mode, host: &str) -> Option<Pending> {
-    c.backup.pending.locked().remove(&(mode, host.to_string())).filter(|(at, _)| at.elapsed() < PENDING_FOR).map(|(_, p)| p)
 }
 
 #[derive(Deserialize)]
@@ -206,15 +147,6 @@ pub async fn key(State(c): Shared) -> ApiResult {
     Ok(Json(json!({ "public_key": public })))
 }
 
-/// The certificates an HTTPS forge presents, within 20 s in all
-async fn presented(host: String, port: u16) -> Result<Vec<Vec<u8>>, String> {
-    match tokio::time::timeout(Duration::from_secs(20), tokio::task::spawn_blocking(move || tls::presented(&host, port))).await {
-        Ok(Ok(r)) => r,
-        Ok(Err(e)) => Err(e.to_string()),
-        Err(_) => Err("pas de réponse en 20 s".into()),
-    }
-}
-
 /// Tries the forge asked, the secrets given used apart (those in use stay):
 /// the host's key or certificate to confirm if not trusted yet, else
 /// whether the branch is there
@@ -233,45 +165,12 @@ pub async fn test(State(c): Shared, Json(f): Json<Forge>) -> ApiResult {
 
 async fn test_with(c: &Central, s: &Settings, remote: &git::Remote, staged: &Staged) -> ApiResult {
     let repo = staged.repo(&c.backup, s);
-    let env = &repo.env;
-    // (no host for a forge in a folder, in tests)
-    if remote.mode == git::Mode::Ssh && !remote.host.is_empty() {
-        if git::public_key(env).is_err() {
-            return Err(bad("Générez d'abord la clé SSH, puis ajoutez-la à la forge"));
-        }
-        let token = host_token(remote);
-        let all = git::scan(env, &remote.host, remote.port).await.map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, "Forge injoignable", e))?;
-        let scanned = lines_of(&all, &token);
-        if scanned.is_empty() {
-            return Err(ApiError::new(StatusCode::BAD_GATEWAY, "Forge injoignable", "aucune clé d'hôte lisible reçue"));
-        }
-        let known_all = std::fs::read_to_string(env.known_hosts()).unwrap_or_default();
-        let known = lines_of(&known_all, &token);
-        let state = host_keys(&scanned, &known);
-        if state != HostKeys::Trusted {
-            let lines: String = scanned.iter().flat_map(|l| [*l, "\n"]).collect();
-            let fingerprints = git::fingerprints(&lines);
-            remember(c, git::Mode::Ssh, token.clone(), Pending::Ssh(lines));
-            let trust = if state == HostKeys::Changed { "changed" } else { "new" };
-            return Ok(Json(json!({ "ok": false, "trust": trust, "host": token, "fingerprints": fingerprints, "known": git::fingerprints(&known.join("\n")) })));
-        }
+    if let Some(answer) = ssh_check(c, &repo.env, remote).await? {
+        return Ok(Json(answer));
     }
     match repo.remote_has_branch(&s.url).await {
         Ok(has) => Ok(Json(json!({ "ok": true, "branch_exists": has }))),
-        Err(e) if remote.mode == git::Mode::Https && e.to_ascii_lowercase().contains("certificate") => {
-            let chain = presented(remote.host.clone(), remote.port.unwrap_or(443)).await.map_err(|why| ApiError::new(StatusCode::BAD_GATEWAY, "Forge injoignable", why))?;
-            let pinned = staged.ca.as_deref().map_or_default(pem_fingerprints);
-            match tls::authority(&chain) {
-                // Pinned already: the certificate is refused for another reason (name, date)
-                Some(cand) if pinned.contains(&cand.fingerprint) => Ok(Json(json!({ "ok": false, "error": e }))),
-                Some(cand) => {
-                    let answer = json!({ "ok": false, "trust": "certificate", "host": remote.authority, "fingerprints": [cand.fingerprint], "subject": cand.subject, "error": e });
-                    remember(c, git::Mode::Https, remote.authority.clone(), Pending::Https(cand));
-                    Ok(Json(answer))
-                }
-                None => Ok(Json(json!({ "ok": false, "need_ca": true, "error": e }))),
-            }
-        }
+        Err(e) if cert_refused(remote, &e) => cert_check(c, remote, e, &staged.ca.as_deref().map_or_default(pem_fingerprints)).await.map(Json),
         Err(e) => Ok(Json(json!({ "ok": false, "error": e }))),
     }
 }
@@ -291,7 +190,7 @@ pub async fn trust(State(c): Shared, Json(t): Json<Trust>) -> ApiResult {
         return Err(bad("Aucune empreinte confirmée"));
     }
     let key = if remote.mode == git::Mode::Ssh { host_token(&remote) } else { remote.authority.clone() };
-    let pending = take(&c, remote.mode, &key).ok_or_else(|| bad("Testez d'abord la connexion"))?;
+    let pending = take(&c, remote.mode, &key).ok_or_else(|| bad("Confirmation expirée : recommencez").coded("expired", None))?;
     let mut asked = t.fingerprints.clone();
     asked.sort();
     let _g = c.backup.lock.lock().await;
@@ -322,16 +221,42 @@ pub async fn trust(State(c): Shared, Json(t): Json<Trust>) -> ApiResult {
 
 /// Saves the forge. Its branch already there: refused unless its history is
 /// taken in place of this one (409 `remote_not_empty`, with what would be
-/// lost). Refused or failed, nothing changes
+/// lost). A host not trusted yet: 409 `untrusted`, what to confirm (see the
+/// top). Refused or failed, nothing changes
 pub async fn put_config(State(c): Shared, Json(f): Json<Forge>) -> ApiResult {
     ready(&c)?;
-    let adopted = {
+    // Before the lock: a scan takes seconds
+    let scan = host_scan(&c, &f).await?;
+    let mut trusted = Value::Null;
+    let (saved, pinned) = {
         let _g = c.backup.lock.lock().await;
         let cur = c.backup.settings.reading().clone();
         let s = wanted(&cur, &f)?;
+        let before = match &scan {
+            Some(sc) => admit(&c, sc)?,
+            None => None,
+        };
         let authority = https_authority(&s.url);
         let staged = Staged::new(&c.backup.dir, f.token.as_deref(), f.ca.as_deref(), "new", &authority).map_err(not_saved)?;
-        save(&c, &cur, &s, &f, staged).await?
+        let pinned = staged.ca.as_deref().map_or_default(pem_fingerprints);
+        let saved = save(&c, &cur, &s, &f, staged).await;
+        if let (Some(before), Some(sc)) = (before, &scan) {
+            if saved.is_err() {
+                // A host trusted by itself stays only with the forge saved
+                if let Err(e) = crate::util::fs::write_private(&c.backup.dir.join("known_hosts"), &before) {
+                    eprintln!("backup: known_hosts not restored: {e}");
+                }
+            } else {
+                eprintln!("backup: {} trusted on its first connection", crate::util::text::loggable(&sc.token));
+                trusted = json!({ "host": sc.token, "fingerprints": git::fingerprints(&sc.lines) });
+            }
+        }
+        (saved, pinned)
+    };
+    let adopted = match saved {
+        Ok(a) => a,
+        Err(e) if e.code == Some("certificate") => return Err(cert_untrusted(&c, f.url.trim(), e, &pinned).await),
+        Err(e) => return Err(e),
     };
     if adopted {
         // What the servers hold now, on top of the forge's history
@@ -341,7 +266,58 @@ pub async fn put_config(State(c): Shared, Json(f): Json<Forge>) -> ApiResult {
     }
     c.backup.push_now().await;
     let st = c.backup.state.reading().clone();
-    Ok(Json(json!({ "ok": true, "adopted": adopted, "push_error": st.push_error })))
+    Ok(Json(json!({ "ok": true, "adopted": adopted, "push_error": st.push_error, "trusted": trusted })))
+}
+
+/// The SSH host of the forge to save, when it is not trusted for this
+/// address yet: to trust by itself, or 409 `untrusted`
+async fn host_scan(c: &Central, f: &Forge) -> Result<Option<Scan>, ApiError> {
+    let url = f.url.trim();
+    // (an address refused is said by `wanted`)
+    let Ok(remote) = git::remote(url) else { return Ok(None) };
+    let cur = c.backup.settings.reading().clone();
+    let env = c.backup.repo().env;
+    let branch = f.branch.as_deref().map_or(cur.branch.as_str(), str::trim);
+    let known = std::fs::read_to_string(env.known_hosts()).unwrap_or_default();
+    // Saved already with its keys: a key changed since is said by the pushes and the test
+    if url == cur.url && branch == cur.branch && !lines_of(&known, &host_token(&remote)).is_empty() {
+        return Ok(None);
+    }
+    match ssh_scan(&env, &remote).await? {
+        Some(sc) if sc.state == HostKeys::Changed => Err(untrusted(sc.answer(c))),
+        Some(sc) if sc.state == HostKeys::New => Ok(Some(sc)),
+        _ => Ok(None),
+    }
+}
+
+/// Under the backups' lock: the keys of a host never seen added, what
+/// `known_hosts` was before; none if it was trusted meanwhile
+fn admit(c: &Central, sc: &Scan) -> Result<Option<String>, ApiError> {
+    let path = c.backup.dir.join("known_hosts");
+    let all = std::fs::read_to_string(&path).unwrap_or_default();
+    let known = lines_of(&all, &sc.token);
+    if !known.is_empty() {
+        let lines: Vec<&str> = sc.lines.lines().collect();
+        return if host_keys(&lines, &known) == HostKeys::Trusted { Ok(None) } else { Err(untrusted(sc.answer(c))) };
+    }
+    let mut next = all.clone();
+    if !next.is_empty() && !next.ends_with('\n') {
+        next.push('\n');
+    }
+    next += &sc.lines;
+    crate::util::fs::write_private(&path, &next).map_err(not_saved)?;
+    Ok(Some(all))
+}
+
+/// Saving refused for the certificate: what to pin, as a test shows it
+async fn cert_untrusted(c: &Central, url: &str, e: ApiError, pinned: &[String]) -> ApiError {
+    let Ok(remote) = git::remote(url) else { return e };
+    match cert_check(c, &remote, e.detail.clone(), pinned).await {
+        Ok(a) if a.get("trust").is_some() => untrusted(a),
+        Ok(a) if a.get("need_ca").is_some() => ApiError::new(StatusCode::BAD_GATEWAY, "Certificat non reconnu, et la forge n'envoie pas son autorité : collez-la (PEM)", e.detail),
+        Ok(_) => ApiError::new(StatusCode::BAD_GATEWAY, "Certificat de la forge refusé", e.detail),
+        Err(x) => x,
+    }
 }
 
 /// Under the backups' lock: whether the forge's history was taken
@@ -351,7 +327,13 @@ async fn save(c: &Central, cur: &Settings, s: &Settings, f: &Forge, mut staged: 
     if s.url.is_empty() {
         repo.set_remote("").await.map_err(not_saved)?;
     } else if s.url != cur.url || s.branch != cur.branch {
-        let has = repo.remote_has_branch(&s.url).await.map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, "Forge injoignable : testez la connexion", e))?;
+        let has = repo.remote_has_branch(&s.url).await.map_err(|e| {
+            if git::remote(&s.url).is_ok_and(|r| cert_refused(&r, &e)) {
+                ApiError::new(StatusCode::BAD_GATEWAY, "Certificat de la forge refusé", e).coded("certificate", None)
+            } else {
+                ApiError::new(StatusCode::BAD_GATEWAY, "Forge injoignable", e)
+            }
+        })?;
         if has && !f.adopt_remote {
             let unpushed = repo.commits().await;
             return Err(ApiError::new(StatusCode::CONFLICT, format!("La branche {} existe déjà sur la forge", s.branch), "").coded("remote_not_empty", Some(json!({ "unpushed": unpushed }))));
@@ -372,34 +354,4 @@ async fn save(c: &Central, cur: &Settings, s: &Settings, f: &Forge, mut staged: 
     st.diverged = false;
     st.push_error.clear();
     Ok(adopted)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hosts_named() {
-        let r = git::remote("ssh://git@forge.example:2222/a.git").unwrap();
-        assert_eq!(host_token(&r), "[forge.example]:2222");
-        assert_eq!(host_token(&git::remote("git@forge.example:a.git").unwrap()), "forge.example");
-        assert_eq!(host_token(&git::remote("ssh://git@forge.example:22/a.git").unwrap()), "forge.example");
-        let k = "AAAAC3NzaC1lZDI1NTE5AAAAICl7K4/aw6fzfMzGLZc8aMppMvtK2A2qaiQKexYLZW6Q";
-        let all = format!("forge.example ssh-ed25519 {k}\n[forge.example]:2222 ssh-ed25519 {k}\nother ssh-ed25519 {k}\nforge.example ssh-rsa !!!\n");
-        assert_eq!(lines_of(&all, "forge.example"), [format!("forge.example ssh-ed25519 {k}")]);
-        assert_eq!(key_of("h ssh-ed25519 AAA comment"), Some(("ssh-ed25519", "AAA")));
-    }
-
-    #[test]
-    fn host_keys_compared() {
-        let (ed, rsa, ed2) = ("h ssh-ed25519 A", "h ssh-rsa B", "h ssh-ed25519 C");
-        assert_eq!(host_keys(&[ed, rsa], &[]), HostKeys::New);
-        assert_eq!(host_keys(&[ed, rsa], &[ed, rsa]), HostKeys::Trusted);
-        // A new type besides the known one
-        assert_eq!(host_keys(&[ed, rsa], &[ed]), HostKeys::Trusted);
-        // One renewed, another one kept: changed all the same
-        assert_eq!(host_keys(&[ed2, rsa], &[ed, rsa]), HostKeys::Changed);
-        assert_eq!(host_keys(&[ed2], &[ed]), HostKeys::Changed);
-        assert_eq!(host_keys(&[rsa], &[ed]), HostKeys::Changed);
-    }
 }
