@@ -139,6 +139,9 @@ export const blocks = () => ({
     if (b.left < 86400 * 2) return `${Math.round(b.left / 3600)} h`;
     return `${Math.round(b.left / 86400)} j`;
   },
+  /** Decisions on the address (banned again each time the scenario fired) */
+  banCount(b) { return (b.ids && b.ids.length) || 1; },
+  banCountText(b) { return this.banCount(b) > 1 ? `× ${this.banCount(b)}` : ''; },
   banWhere(b) { return [b.country, b.as_name].filter(Boolean).join(' · ') || '—'; },
   banScenario(b) { return (b.scenario || '').replace(/^crowdsecurity\//, '') || b.origin; },
   askLift(b) {
@@ -146,10 +149,10 @@ export const blocks = () => ({
     this.confirm = {
       title: `Lever le ban de ${b.value} ?`,
       server: this.onServer,
-      text: `Décision de CrowdSec (${this.banScenario(b)}). Caddy la retire à sa prochaine mise à jour (moins d'une minute) ; CrowdSec pourra de nouveau bannir l'adresse si elle recommence, sauf si elle est en liste blanche.`,
+      text: `${this.banCount(b) > 1 ? `${this.banCount(b)} décisions` : 'Décision'} de CrowdSec (${this.banScenario(b)}). Caddy les retire à sa prochaine mise à jour (moins d'une minute) ; CrowdSec pourra de nouveau bannir l'adresse si elle recommence, sauf si elle est en liste blanche.`,
       ok: 'Lever',
       action: async () => {
-        const r = await api('POST', '/api/crowdsec/unban', { id: b.id });
+        const r = await api('POST', '/api/crowdsec/unban', this.banCount(b) > 1 ? { ids: b.ids } : { id: b.id });
         this.toast(r.deleted ? `Ban de ${b.value} levé` : `Ban de ${b.value} déjà terminé`);
         await this.loadCrowdsec();
       },

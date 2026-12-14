@@ -299,9 +299,9 @@ export const settings = () => ({
     this.tok = await api('GET', '/api/tokens');
   },
 
-  /** Rights offered: without a login of the page's own, reading only */
   /** A token's rights: those offered, and its own kept shown */
   rowScopes(t) { return SCOPES.filter((x) => x[0] === t.scope || this.scopesShown().includes(x)); },
+  /** Rights offered: without a login of the page's own, reading only */
   scopesShown() { return this.tok && this.tok.read_only ? SCOPES.filter((x) => x[0] === 'status' || x[0] === 'read') : SCOPES; },
   scopeLabel(id) { return SCOPES.find((x) => x[0] === id)?.[1] || id; },
   scopeHelp(id) { return SCOPES.find((x) => x[0] === id)?.[2] || ''; },
@@ -312,8 +312,9 @@ export const settings = () => ({
   tokCount() { return this.tok ? this.tok.tokens.length + this.tok.env.length : 0; },
   /** A token that works */
   hasActiveTok() { return !!this.tok && !this.tok.broken && (this.tok.tokens.length > 0 || this.tok.env.some((e) => !e.off)); },
-  /** The select of a token's rights shows what is saved */
-  syncValue(el, v) { this.$nextTick(() => { el.value = v; }); },
+  /** A select shows what is saved; `_dep`, unused, is read by x-effect so
+   *  that it runs again when that changes too (the options of the select) */
+  syncValue(el, v, _dep) { this.$nextTick(() => { el.value = v; }); },
 
   /** Rights that change things: such a token names its servers when there are several */
   writes(scope) { return scope === 'write' || scope === 'raw'; },

@@ -8,10 +8,10 @@ import { geomap } from '../views/geomap.js';
 import { graph } from '../views/graph.js';
 import { isLight, setTheme } from '../lib/theme.js';
 
-/** Menu entries: view id, path, label, icon */
 /** The live stream (EventSource) */
 let stream = null;
 
+/** Menu entries: view id, path, label, icon */
 export const NAV = [
   { id: 'tableau', path: '/', label: 'Tableau de bord', icon: 'M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z' },
   { id: 'sites', path: '/sites', label: 'Sites', icon: 'M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01' },
@@ -81,8 +81,13 @@ export const core = () => ({
   /** Phones: sidebar drawer open */
   navOpen: false,
   theme: isLight() ? 'light' : 'dark',
+  /** A wide screen (xl): a site's requests beside its statistics, not under them */
+  xlWide: false,
 
   init() {
+    const wide = matchMedia('(min-width: 1280px)');
+    this.xlWide = wide.matches;
+    wide.addEventListener('change', (e) => { this.xlWide = e.matches; });
     geomap.ui = this;
     graph.ui = this;
     this.ready = this.start();

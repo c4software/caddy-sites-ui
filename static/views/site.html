@@ -36,7 +36,7 @@
         <dt class="text-xs text-neutral-500 md:pt-0.5">Cible</dt>
         <dd class="min-w-0 font-mono text-xs space-y-1">
           <template x-for="u in (stSite && stSite.features.upstreams) || []" :key="u">
-            <div class="flex items-center gap-2" :title="healthTitle(u)"><span class="w-2 h-2 shrink-0 rounded-full" :class="upHealth(u) ? (upHealth(u).ok ? 'bg-emerald-500' : 'bg-rose-500') : 'bg-neutral-600'"></span><span class="truncate" :class="(upHealth(u) && upHealth(u).ok) === false ? 'text-rose-300' : 'text-neutral-300'" x-text="u"></span><span x-show="(upHealth(u) && upHealth(u).ok) === false" class="text-rose-400 font-sans truncate" x-text="(upHealth(u) && upHealth(u).error)"></span></div>
+            <div class="flex items-center gap-2" :title="healthTitle(u, stSite)"><span class="w-2 h-2 shrink-0 rounded-full" :class="upHealth(u, stSite) ? (upHealth(u, stSite).ok ? 'bg-emerald-500' : 'bg-rose-500') : 'bg-neutral-600'"></span><span class="truncate" :class="(upHealth(u, stSite) && upHealth(u, stSite).ok) === false ? 'text-rose-300' : 'text-neutral-300'" x-text="u"></span><span x-show="(upHealth(u, stSite) && upHealth(u, stSite).ok) === false" class="text-rose-400 font-sans truncate" x-text="(upHealth(u, stSite) && upHealth(u, stSite).error)"></span></div>
           </template>
           <div x-show="stSite && !stSite.features.upstreams.length" class="text-neutral-400" x-text="stSite && noTarget(stSite)"></div>
         </dd>
@@ -167,9 +167,13 @@
     </div>
     </div>
     <p class="text-[11px] text-neutral-600">Chiffres tirés du journal d'accès, sur les jours d'historique gardés. Les listes gardent les 80 entrées les plus fréquentes de chaque heure ; le reste est compté dans « autres ».</p>
-    <!-- Below the statistics on narrower screens, beside them on wide ones -->
-    <div x-show="siteLogOpen" class="xl:hidden h-[32rem] flex flex-col rounded-lg border border-neutral-800 bg-neutral-900/40 overflow-hidden" x-include="/views/parts/site-log.html"></div>
+    <!-- Below the statistics on narrower screens, beside them on wide ones: one of them mounted -->
+    <template x-if="siteLogOpen && !xlWide">
+      <div class="h-[32rem] flex flex-col rounded-lg border border-neutral-800 bg-neutral-900/40 overflow-hidden" x-include="/views/parts/site-log.html"></div>
+    </template>
   </div>
-  <aside x-show="siteLogOpen" class="hidden xl:flex w-[24rem] shrink-0 flex-col min-h-0 border-l border-neutral-800" x-include="/views/parts/site-log.html"></aside>
+  <template x-if="siteLogOpen && xlWide">
+    <aside class="flex w-[24rem] shrink-0 flex-col min-h-0 border-l border-neutral-800" x-include="/views/parts/site-log.html"></aside>
+  </template>
   </div>
 </section>

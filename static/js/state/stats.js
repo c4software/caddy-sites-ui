@@ -5,7 +5,6 @@
 import { api } from '../lib/api.js';
 import { countryName, covers, decode, hostKey, size, store, stored } from '../lib/format.js';
 import { live, nextId } from '../lib/live.js';
-import { navigate } from './core.js';
 
 /** Response classes of the statistics, in the server's order (403, 429 and
  * closed connections together): their own palette, checked for colour-blind
@@ -118,7 +117,6 @@ export const stats = () => ({
     if (!this.certs.readable) return 'Dossier des certificats de Caddy illisible';
     return 'Aucun certificat trouvé';
   },
-  /** Old address of the page */
 
   async loadStats() {
     try {

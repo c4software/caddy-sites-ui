@@ -99,7 +99,7 @@ export const feed = () => ({
     const abort = (searchAbort = new AbortController());
     try {
       const url = `/api/search?${params}`;
-      const d = this.allMode ? mergeSearch(await apiAll(url, this.serverNames()), SEARCH_LIMIT) : await api('GET', url, undefined, abort.signal);
+      const d = this.allMode ? mergeSearch(await apiAll(url, this.serverNames(), { signal: abort.signal }), SEARCH_LIMIT) : await api('GET', url, undefined, abort.signal);
       if (seq !== searchSeq) return;
       for (const x of d.failed || []) this.toast(`Requêtes : ${x.server} injoignable`, new Error(x.error));
       const rows = d.events.map((e) => ({ ...e, _id: nextId(), _fresh: false }));

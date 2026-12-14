@@ -62,7 +62,7 @@
         <tbody>
           <template x-for="b in (cs && cs.bans) || []" :key="b.id">
             <tr class="border-t border-neutral-900">
-              <td class="py-2 pr-3"><button @click="showIp(b.value)" class="font-mono text-neutral-200 hover:text-emerald-400" title="Voir ses requêtes" x-text="b.value"></button> <span x-show="b.kind !== 'ban'" class="text-xs text-neutral-500" x-text="b.kind"></span></td>
+              <td class="py-2 pr-3"><button @click="showIp(b.value)" class="font-mono text-neutral-200 hover:text-emerald-400" title="Voir ses requêtes" x-text="b.value"></button> <span x-show="b.kind !== 'ban'" class="text-xs text-neutral-500" x-text="b.kind"></span> <span x-show="banCount(b) > 1" class="text-xs text-neutral-500" title="Bannie de nouveau à chaque fois que le scénario s'est déclenché" x-text="banCountText(b)"></span></td>
               <td class="py-2 pr-3 text-neutral-400" x-text="banScenario(b)"></td>
               <td class="py-2 pr-3 text-neutral-500" x-text="b.origin"></td>
               <td class="py-2 pr-3 text-neutral-500 truncate max-w-[14rem]" :title="banWhere(b)" x-text="banWhere(b)"></td>

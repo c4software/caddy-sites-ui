@@ -25,9 +25,11 @@ export function apiUrl(url) {
 }
 
 /** The same read from each server, at once: [{ server, ok, data | error }],
- *  in the order given; a server that does not answer in 20 s is given up */
-export async function apiAll(url, names) {
-  const one = (name) => request('GET', '/api/s/' + encodeURIComponent(name) + url.slice(4), undefined, AbortSignal.timeout(20000));
+ *  in the order given; a server that does not answer in 20 s is given up,
+ *  and all of them when `signal` aborts (a newer search) */
+export async function apiAll(url, names, { signal } = {}) {
+  const limit = () => (signal ? AbortSignal.any([AbortSignal.timeout(20000), signal]) : AbortSignal.timeout(20000));
+  const one = (name) => request('GET', '/api/s/' + encodeURIComponent(name) + url.slice(4), undefined, limit());
   const all = await Promise.allSettled(names.map(one));
   return all.map((r, i) => (r.status === 'fulfilled' ? { server: names[i], ok: true, data: r.value } : { server: names[i], ok: false, error: (r.reason && r.reason.message) || String(r.reason) }));
 }

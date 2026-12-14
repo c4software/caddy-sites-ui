@@ -65,7 +65,6 @@ export const certs = () => ({
     const span = c.not_after - c.not_before;
     return span > 0 ? Math.min(100, Math.max(0, ((Date.now() / 1000 - c.not_before) / span) * 100)) : 100;
   },
-  /** A certificate, whatever its place in the list (filters, refresh) */
   /** A site using a certificate: its page, on the certificate's server */
   openCertSite(c, u) { this.openOn({ server: c.server || '' }, '/site/' + encodeURIComponent(u.site)); },
   certKey(c) { return `${c.server || ''}|${c.names[0]}|${c.not_after}`; },
