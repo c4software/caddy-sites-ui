@@ -231,7 +231,9 @@ impl Repo {
                 // « !<tab>HEAD:refs/heads/main<tab>[rejected] (fetch first | non-fast-forward) »;
                 // « [remote rejected] » is the forge's refusal, not a divergence
                 let refused = porcelain.lines().any(|l| l.starts_with('!') && l.contains("\t[rejected] (") && (l.ends_with("(fetch first)") || l.ends_with("(non-fast-forward)")));
-                Err((refused, e))
+                // The forge's refusal (« [remote rejected] ») is on stdout: kept with the error
+                let more: Vec<&str> = porcelain.lines().filter(|l| l.starts_with('!') && !e.contains(*l)).collect();
+                Err((refused, if more.is_empty() { e } else { format!("{e}\n{}", more.join("\n")) }))
             }
         }
     }

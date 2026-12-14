@@ -337,6 +337,12 @@ impl Backup {
                 s.last = crate::util::time::now_secs();
                 s.error.clear();
             }
+            // Read, nothing changed: a failure before is over
+            Ok(false) if !name.is_empty() && (ev.before.is_some() || ev.after.is_some()) => {
+                if let Some(s) = self.state.writing().servers.get_mut(name) {
+                    s.error.clear();
+                }
+            }
             Ok(false) => {}
             Err(e) => {
                 eprintln!("backup: {name}: {e}");

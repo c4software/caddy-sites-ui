@@ -69,6 +69,11 @@ pub fn remember(c: &Central, mode: git::Mode, host: String, p: Pending) {
     all.insert((mode, host), (Instant::now(), p));
 }
 
+/// Kept again for its confirmation, unless a newer test replaced it
+pub fn keep_back(c: &Central, mode: git::Mode, host: String, p: Pending) {
+    c.backup.pending.locked().entry((mode, host)).or_insert_with(|| (Instant::now(), p));
+}
+
 pub fn take(c: &Central, mode: git::Mode, host: &str) -> Option<Pending> {
     c.backup.pending.locked().remove(&(mode, host.to_string())).filter(|(at, _)| at.elapsed() < PENDING_FOR).map(|(_, p)| p)
 }

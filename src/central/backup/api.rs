@@ -164,7 +164,7 @@ pub async fn catch_up(State(c): Shared) -> ApiResult {
     }
     c.backup.push_now().await;
     let st = c.backup.state.reading().clone();
-    Ok(Json(json!({ "ok": st.push_error.is_empty(), "push_error": st.push_error })))
+    Ok(Json(json!({ "ok": st.push_error.is_empty(), "push_hint": super::health::hint(&st.push_error), "push_error": st.push_error })))
 }
 
 /// Files of a server with a history

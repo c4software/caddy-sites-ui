@@ -176,7 +176,7 @@ export const backups = () => ({
     this.bk.busy = 'catchup';
     try {
       const r = await api('POST', '/api/backup/catch-up');
-      this.toast(r.ok ? 'Forge rattrapée, sauvegardes envoyées' : 'Forge rattrapée, envoi en échec', r.ok ? undefined : { message: r.push_error });
+      this.toast(r.ok ? 'Forge rattrapée, sauvegardes envoyées' : 'Forge rattrapée, envoi en échec', r.ok ? undefined : { message: r.push_hint || r.push_error });
     } catch (e) {
       this.toast(e.message, e);
     } finally {
@@ -359,7 +359,8 @@ export const backups = () => ({
     }
     if (!again) return;
     if (t.from !== 'save') await this.bkTestForge();
-    else if (this.bkForm.url.trim() === t.url) await this.bkSaveForge(!!t.adopt);
+    // The history taking replayed for the branch it was confirmed for only
+    else if (this.bkForm.url.trim() === t.url) await this.bkSaveForge(!!t.adopt && this.bkBody(false).branch === t.branch);
     else this.bkTest = null;
   },
 
@@ -373,7 +374,7 @@ export const backups = () => ({
       // A host trusted by itself on its first connection: shown, with its keys
       const h = r.trusted;
       this.toast(r.adopted ? 'Historique de la forge repris, serveurs sauvegardés' : 'Sauvegardes enregistrées');
-      if (r.push_error) this.toast('Envoi vers la forge en échec', { message: r.push_error });
+      if (r.push_error) this.toast('Envoi vers la forge en échec', { message: r.push_hint || r.push_error });
       // (after the reload, which clears it)
       await this.bkForgeLoad();
       if (h && h.host) this.bkTest = { ok: true, auto: true, host: h.host, fingerprints: h.fingerprints, url: body.url };
@@ -388,7 +389,7 @@ export const backups = () => ({
         };
       } else if (e.code === 'untrusted' || e.code === 'need_ca') {
         // Shown here; the history taking, if confirmed, kept for saving again
-        this.bkTest = Object.assign({}, e.data, { url: body.url, from: 'save', adopt: !!adopt });
+        this.bkTest = Object.assign({}, e.data, { url: body.url, from: 'save', adopt: !!adopt, branch: body.branch });
       } else {
         this.toast(e.message, e);
       }

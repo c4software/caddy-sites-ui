@@ -31,7 +31,8 @@ async fn one_status(c: &Arc<Central>, s: &Arc<Server>) -> Result<Value, String> 
     if let Some(e) = incompatible {
         return Err(e);
     }
-    proxy::get_json(c, s, "/api/status", Duration::from_secs(20)).await
+    let v = proxy::get_json(c, s, "/api/status", Duration::from_secs(20)).await?;
+    if v.is_object() { Ok(v) } else { Err("réponse illisible".into()) }
 }
 
 /// /api/status with a single server: its own (monitoring set up before the
@@ -45,12 +46,16 @@ async fn status(axum::extract::State(c): axum::extract::State<Arc<Central>>, req
     let backup = if shown.len() == c.servers.len() { Some(crate::central::backup::health::summary(&c).await) } else { None };
     if let [one] = shown.as_slice() {
         let Some(b) = backup else { return proxy::relay(&c, (*one).clone(), "/status", req).await };
-        let mut v = one_status(&c, one).await.unwrap_or_else(|e| json!({ "ok": false, "error": format!("{} injoignable : {e}", one.cfg.name) }));
+        // The agent not answering: 502 as when relayed, the backups too
+        let (code, mut v) = match one_status(&c, one).await {
+            Ok(v) => (axum::http::StatusCode::OK, v),
+            Err(e) => (axum::http::StatusCode::BAD_GATEWAY, json!({ "ok": false, "error": format!("{} injoignable : {e}", one.cfg.name) })),
+        };
         if b["ok"] != json!(true) {
             v["ok"] = json!(false);
         }
         v["backup"] = b;
-        return Json(v).into_response();
+        return (code, Json(v)).into_response();
     }
     let all = shown.iter().map(|s| one_status(&c, s));
     let answers = futures_util::future::join_all(all).await;

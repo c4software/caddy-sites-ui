@@ -521,10 +521,12 @@ Read with the page's session or a token opening every server, `/api/status` also
   (`servers` lists those that failed), and no version waiting to be pushed for more than an hour;
 - `error`: what is wrong and what to do, for a person (a key or a token refused, the forge's key changed, a
   repository not found, the forge unreachable…);
-- `unpushed`, `waiting_since`: versions not on the forge yet and when the oldest was made (`null` when the
-  repository was busy at that moment).
+- `unpushed`, `waiting_since`: versions not on the forge yet and when the oldest was made (`null` without a
+  forge, without git, or when the repository was busy at that moment).
 
-Reading `/api/status` counts as using the central: the backups go on (a push that failed is tried again).
+Reading `/api/status` counts as using the central: the backups go on, a push that failed being tried again
+at the next change or at most every hour. With a single server and `backup` given, an agent that does not
+answer is a 502 with `ok: false`, as before.
 
 With several servers, `/api/status` gives each one's under `servers` (by name; one that does not answer is
 `{"ok": false, "error": …}`), with `ok` false when one is not, and the counts added up (`targets_down`,

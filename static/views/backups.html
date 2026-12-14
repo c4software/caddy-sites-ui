@@ -25,7 +25,7 @@
           <button @click="bkCatchUp()" :disabled="!!bk.busy" class="btn" x-text="bk.busy === 'catchup' ? 'Rattrapage…' : 'Rattraper'"></button>
         </div>
         <div x-show="bk.status.push_error && !bk.status.diverged" role="alert" class="rounded-md border border-rose-800 bg-rose-950/50 px-4 py-3 text-sm text-rose-200">
-          <p>Envoi vers la forge en échec<span x-show="bk.status.push_hint" x-text="' : ' + bk.status.push_hint"></span>. Les versions restent sur ce central et partiront au prochain envoi réussi.</p>
+          <p>Envoi vers la forge en échec.<span x-show="bk.status.push_hint" x-text="' ' + bk.status.push_hint + '.'"></span> Les versions restent sur ce central et partiront au prochain envoi réussi.</p>
           <p x-show="bk.status.push_hint"><a href="/reglages" @click="openSetTab('sauvegarde')" class="underline">Ouvrir les réglages de la sauvegarde</a></p>
           <details class="mt-1" :open="!bk.status.push_hint">
             <summary class="cursor-pointer text-xs opacity-80">Message de git</summary>

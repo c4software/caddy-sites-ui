@@ -9,7 +9,7 @@
 //! first, and takes the place of the one in use only once the setting is
 //! saved: a test, a refusal or an error leaves the forge in use as it was.
 
-use super::hostcheck::{cert_check, cert_refused, host_keys, host_token, lines_of, remember, ssh_check, ssh_scan, take, untrusted, HostKeys, Scan};
+use super::hostcheck::{cert_check, cert_refused, host_keys, host_token, keep_back, lines_of, ssh_check, ssh_scan, take, untrusted, HostKeys, Scan};
 use super::staged::Staged;
 use super::{git, tls, Pending, Settings};
 use crate::central::Central;
@@ -199,9 +199,15 @@ pub async fn trust(State(c): Shared, Json(t): Json<Trust>) -> ApiResult {
     let _g = c.backup.lock.lock().await;
     match pending {
         Pending::Ssh { lines, changed } => {
-            if changed && !t.confirmed {
-                // Kept: the page asks, then confirms
-                remember(&c, remote.mode, key, Pending::Ssh { lines, changed });
+            let path = c.backup.dir.join("known_hosts");
+            let all = std::fs::read_to_string(&path).unwrap_or_default();
+            // Other keys of the host trusted now (some trusted since the test
+            // included): replaced only once that is confirmed too
+            let known = lines_of(&all, &key);
+            let replaces = changed || (!known.is_empty() && host_keys(&lines.lines().collect::<Vec<_>>(), &known) != HostKeys::Trusted);
+            if replaces && !t.confirmed {
+                // Kept for the confirmation, unless a newer test replaced it
+                keep_back(&c, remote.mode, key, Pending::Ssh { lines, changed: true });
                 return Err(bad("La clé de la forge a changé : confirmez son remplacement").coded("confirm", None));
             }
             let mut shown = git::fingerprints(&lines);
@@ -209,8 +215,6 @@ pub async fn trust(State(c): Shared, Json(t): Json<Trust>) -> ApiResult {
             if shown != asked {
                 return Err(bad("Empreintes différentes de celles affichées : testez à nouveau"));
             }
-            let path = c.backup.dir.join("known_hosts");
-            let all = std::fs::read_to_string(&path).unwrap_or_default();
             let mut kept: String = all.lines().filter(|l| l.split_whitespace().next() != Some(key.as_str())).flat_map(|l| [l, "\n"]).collect();
             kept += &lines;
             crate::util::fs::write_private(&path, &kept).map_err(not_saved)?;
@@ -272,7 +276,7 @@ pub async fn put_config(State(c): Shared, Json(f): Json<Forge>) -> ApiResult {
     }
     c.backup.push_now().await;
     let st = c.backup.state.reading().clone();
-    Ok(Json(json!({ "ok": true, "adopted": adopted, "push_error": st.push_error, "trusted": trusted })))
+    Ok(Json(json!({ "ok": true, "adopted": adopted, "push_hint": super::health::hint(&st.push_error), "push_error": st.push_error, "trusted": trusted })))
 }
 
 /// The SSH host of the forge to save, when it is not trusted for this

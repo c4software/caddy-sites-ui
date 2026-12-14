@@ -822,6 +822,7 @@ async fn forge_settings() {
     shown(Mode::Ssh, "forge.example", Pending::Ssh { lines: line.into(), changed: true });
     let (s, v) = call(&r, "POST", "/api/backup/trust", json!({ "url": "git@forge.example:a.git", "fingerprints": fp_ssh })).await;
     assert_eq!((s, &v["code"]), (StatusCode::BAD_REQUEST, &json!("confirm")), "{v}");
+    assert!(!std::fs::read_to_string(c.backup.dir.join("known_hosts")).unwrap_or_default().contains("forge.example"));
     let (s, v) = call(&r, "POST", "/api/backup/trust", json!({ "url": "git@forge.example:a.git", "fingerprints": fp_ssh, "confirmed": true })).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     shown(Mode::Ssh, "forge.example", Pending::Ssh { lines: line.into(), changed: false });
