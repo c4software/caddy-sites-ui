@@ -89,8 +89,11 @@ impl SiteSpec {
     }
 
     fn render_proxy(&self, out: &mut String, i: &str, upstream: &str) {
-        if self.streaming || self.insecure_tls {
+        if self.streaming || self.insecure_tls || self.keep_host {
             *out += &format!("{i}reverse_proxy {upstream} {{\n");
+            if self.keep_host {
+                *out += &format!("{i}\theader_up Host {{host}}\n");
+            }
             if self.streaming {
                 *out += &format!("{i}\tflush_interval -1\n");
             }
@@ -125,8 +128,8 @@ impl SiteSpec {
             ..Default::default()
         };
         let (mut tls, mut plain, mut header, mut proxy) = (false, false, false, false);
-        // Options of each reverse_proxy (streaming, insecure): the same on all
-        let mut options: Vec<(bool, bool)> = Vec::new();
+        // Options of each reverse_proxy: the same on all
+        let mut options: Vec<ProxyOptions> = Vec::new();
         // Paths: (prefix, or None for the site's own handle, last), access, target
         let mut handles: Vec<(Option<String>, PathAccess, String)> = Vec::new();
         let mut matcher: Option<(String, String)> = None;
@@ -197,11 +200,11 @@ impl SiteSpec {
             }
         }
         // Locations without the site's own target, or with other options: text mode
-        if let Some(&(streaming, insecure)) = options.first() {
-            if options.iter().any(|o| *o != (streaming, insecure)) {
+        if let Some(&o) = options.first() {
+            if options.iter().any(|x| *x != o) {
                 return None;
             }
-            (spec.streaming, spec.insecure_tls) = (streaming, insecure);
+            (spec.streaming, spec.insecure_tls, spec.keep_host) = (o.streaming, o.insecure, o.keep_host);
         }
         if matcher.is_some() {
             return None;
@@ -238,12 +241,21 @@ impl SiteSpec {
     }
 }
 
-/// Options of a `reverse_proxy` block: (streaming, insecure TLS)
-fn proxy_options(c: Option<&[Node]>) -> Option<(bool, bool)> {
-    let (mut streaming, mut insecure) = (false, false);
+/// Options of a `reverse_proxy` block the form knows
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+struct ProxyOptions {
+    streaming: bool,
+    insecure: bool,
+    keep_host: bool,
+}
+
+fn proxy_options(c: Option<&[Node]>) -> Option<ProxyOptions> {
+    let (mut streaming, mut insecure, mut keep_host) = (false, false, false);
     for o in c.into_iter().flatten() {
         if o.is(&["flush_interval", "-1"]) && o.children.is_none() && !streaming {
             streaming = true;
+        } else if o.is(&["header_up", "Host", "{host}"]) && o.children.is_none() && !keep_host {
+            keep_host = true;
         } else if o.is(&["transport", "http"])
             && matches!(o.children.as_deref(), Some([t]) if t.is(&["tls_insecure_skip_verify"]) && t.children.is_none())
             && !insecure
@@ -253,11 +265,11 @@ fn proxy_options(c: Option<&[Node]>) -> Option<(bool, bool)> {
             return None;
         }
     }
-    Some((streaming, insecure))
+    Some(ProxyOptions { streaming, insecure, keep_host })
 }
 
 /// A handle written by `render`: access imports, then one `reverse_proxy`
-fn read_handle(body: &[Node], sn: &Snippets) -> Option<(PathAccess, String, (bool, bool))> {
+fn read_handle(body: &[Node], sn: &Snippets) -> Option<(PathAccess, String, ProxyOptions)> {
     let mut a = PathAccess::default();
     let [imports @ .., proxy] = body else { return None };
     for n in imports {

@@ -206,6 +206,10 @@
                       <span class="switch mt-0.5"><input type="checkbox" x-model="ed.spec.insecure_tls"><span></span></span>
                       <span class="flex-1"><span class="text-sm text-neutral-100" x-text="toggleLabel('insecure_tls')"></span><span class="block text-xs text-neutral-500" x-text="toggleHelp('insecure_tls')"></span></span>
                     </label>
+                    <label class="flex items-start gap-3 py-2.5 cursor-pointer">
+                      <span class="switch mt-0.5"><input type="checkbox" x-model="ed.spec.keep_host"><span></span></span>
+                      <span class="flex-1"><span class="text-sm text-neutral-100" x-text="toggleLabel('keep_host')"></span><span class="block text-xs text-neutral-500" x-text="toggleHelp('keep_host')"></span></span>
+                    </label>
                   </div>
                   <label x-show="ed.spec.kind !== 'redirect'" class="flex items-center gap-3"><span class="text-sm">Taille maximale des envois</span>
                     <input x-model="ed.spec.max_body" class="w-28 inp font-mono" placeholder="illimitée">

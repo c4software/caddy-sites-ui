@@ -85,7 +85,7 @@ fn locations() {
     let mut redirect = spec;
     redirect.kind = Kind::Redirect;
     redirect.redirect_to = "https://x.example.com".into();
-    (redirect.streaming, redirect.insecure_tls) = (false, false);
+    (redirect.streaming, redirect.insecure_tls, redirect.keep_host) = (false, false, false);
     assert!(redirect.check(&sn()).is_err());
 }
 
@@ -95,6 +95,17 @@ fn simple_sites_round_trip() {
         let spec = SiteSpec::from_text(text, &sn()).expect(text);
         assert_eq!(spec.render(&sn()), text);
     }
+}
+
+#[test]
+fn keep_host_round_trip() {
+    let text = "# Apps\n*.apps.example.com {\n\timport base_hsts\n\timport lan\n\treverse_proxy https://192.0.2.10:443 {\n\t\theader_up Host {host}\n\t\ttransport http {\n\t\t\ttls_insecure_skip_verify\n\t\t}\n\t}\n}\n";
+    let s = SiteSpec::from_text(text, &sn()).expect("keep_host");
+    assert!(s.keep_host && s.insecure_tls && !s.streaming);
+    assert_eq!(s.render(&sn()), text);
+    // Another Host value is not this option: text mode
+    assert!(SiteSpec::from_text(&text.replace("{host}", "app.internal"), &sn()).is_none());
+    assert!(SiteSpec { kind: Kind::Redirect, redirect_to: "https://b.example.com".into(), upstream: String::new(), insecure_tls: false, ..s }.check(&sn()).is_err());
 }
 
 #[test]

@@ -28,7 +28,7 @@ agent (see [Several servers](#several-servers)). Coming from 0.x: [Migrating to 
     access (another access profile, the Internet, login, protection). Each path becomes a `handle` block
     with its own imports, longest first, the site's own access going in a last `handle`: for example
     `/mcp` reachable from the Internet while the rest of the site stays local;
-  - **Options**: streaming, self-signed target, upload size.
+  - **Options**: streaming, self-signed target, name asked for passed to the target (`header_up Host {host}`), upload size.
 
   A refusal marks the tab of the field at fault and opens it on save; the warning about a site or a
   path reachable from the Internet without protection stays in view. On a phone the preview is a tab too.

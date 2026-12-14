@@ -108,6 +108,10 @@ pub struct SiteSpec {
     /// HTTPS upstream with a certificate that is not checked
     #[serde(default)]
     pub insecure_tls: bool,
+    /// Pass the name asked for to the target (`header_up Host {host}`): for
+    /// an HTTPS target, Caddy otherwise sends the target's address
+    #[serde(default)]
+    pub keep_host: bool,
     /// Largest request body, e.g. 10MB
     #[serde(default)]
     pub max_body: String,
@@ -322,8 +326,8 @@ impl SiteSpec {
                 return Err(format!("chemin en double : {}", l.path));
             }
         }
-        if self.kind != Kind::Proxy && (self.streaming || self.insecure_tls) {
-            return Err("streaming et cible HTTPS non vérifiée ne concernent que les sites relayés".into());
+        if self.kind != Kind::Proxy && (self.streaming || self.insecure_tls || self.keep_host) {
+            return Err("streaming, cible HTTPS non vérifiée et nom demandé ne concernent que les sites relayés".into());
         }
         check_access(&self.access, self.sso, self.protect.as_ref(), sn)?;
         if !self.max_body.is_empty() && !ok_size(&self.max_body) {

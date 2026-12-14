@@ -17,6 +17,7 @@ export const TOGGLES = [
   { key: 'hsts', label: 'HSTS', help: "Le navigateur n'utilisera plus que HTTPS pour ce domaine (2 ans)" },
   { key: 'streaming', label: 'Envoi immédiat (streaming)', help: 'Pour les flux, SSE et réponses longues : chaque morceau part tout de suite (flush_interval -1)' },
   { key: 'insecure_tls', label: 'Cible HTTPS non vérifiée', help: "L'application répond en HTTPS avec un certificat auto-signé" },
+  { key: 'keep_host', label: 'Garder le nom demandé', help: "Transmet le domaine demandé à la cible (header_up Host {host}) : avec une cible HTTPS, Caddy envoie sinon l'adresse de la cible" },
 ];
 
 /** Keys of the path rows */
@@ -41,7 +42,7 @@ export const editor = () => ({
     const sn = this.info.snippets;
     const spec = site?.spec
       ? JSON.parse(JSON.stringify(site.spec))
-      : { kind: 'proxy', hosts: [], description: '', upstream: '', redirect_to: '', keep_path: true, temporary: false, root: '', browse: false, hsts: true, access: sn.access[0]?.snippet || '', sso: false, protect: null, streaming: false, insecure_tls: false, max_body: '', locations: [] };
+      : { kind: 'proxy', hosts: [], description: '', upstream: '', redirect_to: '', keep_path: true, temporary: false, root: '', browse: false, hsts: true, access: sn.access[0]?.snippet || '', sso: false, protect: null, streaming: false, insecure_tls: false, keep_host: false, max_body: '', locations: [] };
     // Each row keyed for x-for; the key is not sent
     if (port) Object.assign(spec, { kind: 'port', upstream: port.target, description: port.description || '' });
     spec.locations = (spec.locations || []).map((l) => ({ path: l.path, upstream: l.upstream || '', access: l.access || null, _id: ++locSeq }));
@@ -247,7 +248,7 @@ export const editor = () => ({
     }
     // A path's own errors start with it: « /mcp : accès inconnu »
     if (m.startsWith('/') || starts('chemin ', 'cible invalide pour ', 'les chemins ') || /^\d+ chemins /.test(m)) return 'paths';
-    if (starts('taille invalide', 'streaming et ')) return 'options';
+    if (starts('taille invalide', 'streaming, ')) return 'options';
     if (starts('accès inconnu', 'aucun snippet ', 'nom de zone invalide', 'la limite doit ')) return 'access';
     if (starts('il faut au moins un domaine', 'domaine invalide', 'cible invalide', 'adresse de redirection invalide', '« garder le chemin »', 'dossier invalide')) return 'site';
     return '';
@@ -285,6 +286,7 @@ export const editor = () => ({
       root: e.spec.kind === 'static' ? e.spec.root.trim() : '',
       streaming: e.spec.kind === 'proxy' && e.spec.streaming,
       insecure_tls: e.spec.kind === 'proxy' && e.spec.insecure_tls,
+      keep_host: e.spec.kind === 'proxy' && e.spec.keep_host,
       max_body: e.spec.kind === 'redirect' ? '' : e.spec.max_body.trim(),
       // Rows left blank are not paths
       locations: e.spec.kind === 'proxy'
