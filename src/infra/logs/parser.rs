@@ -2,7 +2,7 @@
 //! and what is told of an address, a status and a time
 
 use super::Place;
-use crate::util::net::{host_name, unmapped};
+use crate::util::net::unmapped;
 use crate::util::text::cut;
 use crate::util::time::now;
 use serde::{Deserialize, Serialize};
@@ -86,7 +86,7 @@ pub fn parse_line(line: &str) -> Option<Parsed> {
     }
     Some(Parsed {
         path: cut(path, 300),
-        host: host_name(&r.host),
+        host: crate::util::net::host_key(&r.host),
         ua: cut(r.headers.and_then(|h| h.ua).and_then(|v| v.into_iter().next()).unwrap_or_default(), 256),
         method: cut(r.method, 16),
         ip_text,

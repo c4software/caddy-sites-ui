@@ -36,9 +36,25 @@ pub fn authority(address: &str) -> &str {
     without_scheme(address).split('/').next().unwrap_or_default()
 }
 
-/// Host of a site address, as requests name it: no scheme, port nor path
+/// Key of a host in the statistics: its name, with its port when it is not
+/// 80 nor 443 (a site on gitlab.example.com:5050 is not gitlab.example.com)
+pub fn host_key(h: &str) -> String {
+    let h = h.trim();
+    let port = if let Some(rest) = h.strip_prefix('[') {
+        rest.split_once(']').and_then(|(_, p)| p.strip_prefix(':'))
+    } else {
+        h.rsplit_once(':').map(|(_, p)| p)
+    };
+    let name = host_name(h);
+    match port.filter(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) && *p != "80" && *p != "443") {
+        Some(p) => format!("{name}:{p}"),
+        None => name,
+    }
+}
+
+/// Host of a site address, as requests name it (`host_key`): no scheme nor path
 pub fn address_host(address: &str) -> String {
-    host_name(authority(address))
+    host_key(authority(address))
 }
 
 /// Whether a name covers a host, case ignored: itself, or for
@@ -94,7 +110,13 @@ mod tests {
         assert_eq!(host_name("Example.COM:443"), "example.com");
         assert_eq!(host_name("[2001:db8::1]:443"), "2001:db8::1");
         assert_eq!(host_name("a.example.com"), "a.example.com");
-        assert_eq!(address_host("HTTPS://App.example.com:8443/api"), "app.example.com");
+        assert_eq!(address_host("HTTPS://App.example.com:8443/api"), "app.example.com:8443");
+        assert_eq!(address_host("https://app.example.com:443/"), "app.example.com");
+        assert_eq!(address_host("http://app.example.com:80"), "app.example.com");
+        assert_eq!(host_key("Forge.example.com:5050"), "forge.example.com:5050");
+        assert_eq!(host_key("forge.example.com"), "forge.example.com");
+        assert_eq!(host_key("[2001:db8::1]:8443"), "2001:db8::1:8443");
+        assert_eq!(host_key("[2001:db8::1]"), "2001:db8::1");
         assert_eq!(authority("http://example.com:80/x"), "example.com:80");
         let ip = |s: &str| s.parse::<IpAddr>().unwrap();
         assert_eq!(unmapped(ip("::ffff:192.0.2.1")), ip("192.0.2.1"));

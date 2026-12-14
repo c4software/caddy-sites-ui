@@ -23,7 +23,7 @@ pub fn recent_events(app: &App, hosts: &[String]) -> Value {
         .recent
         .iter()
         .rev()
-        .filter(|e| hosts.is_empty() || hosts.iter().any(|h| crate::util::net::host_name(&e.host) == *h))
+        .filter(|e| hosts.is_empty() || hosts.iter().any(|h| crate::util::net::host_key(&e.host) == *h))
         .take(logs::RECENT_SENT)
         .collect();
     events.reverse();

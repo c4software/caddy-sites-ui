@@ -73,7 +73,8 @@ export function countryName(cc) {
 export const num = (n) => Number(n || 0).toLocaleString('fr-FR');
 
 /** Host without scheme nor port, lower case: the key of per-host data */
-export const hostKey = (h) => String(h || '').replace(/^https?:\/\//, '').replace(/:\d+$/, '').toLowerCase();
+/** …with its port when it is not 80 nor 443 (gitlab.example.com:5050 is another site) */
+export const hostKey = (h) => String(h || '').replace(/^https?:\/\//, '').replace(/:(80|443)$/, '').toLowerCase();
 
 /** Saved preferences; private browsing may refuse the storage: then nothing is kept */
 export function stored(key) {
