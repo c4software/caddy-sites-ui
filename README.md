@@ -326,7 +326,9 @@ offers none there.
 
 Nothing runs in the background: the central checks its agents (every 15 s, every 3 s one that is down) only
 while the page is open, or the page, MCP or `/api/status` was used in the last minute; a request after a quiet
-time checks first. The agents read their access log as it is written, check the sites' targets only while
+time checks first. The backups too read each server (what changed outside the page) only while it is used:
+at the first use, then at most every hour; a change made from the page or MCP is saved and pushed as it is
+made. The agents read their access log as it is written, check the sites' targets only while
 someone looks, take out expired blocks, and refresh the geolocation database once a month.
 
 Each agent has its own address and token (the central refuses the same twice) and says its `AGENT_NAME`:

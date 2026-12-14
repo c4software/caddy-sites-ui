@@ -242,9 +242,12 @@ pub async fn put_config(State(c): Shared, Json(f): Json<Forge>) -> ApiResult {
             restore.before = admit(&c, sc)?;
         }
         let saved = save(&c, &cur, &s, &f, staged).await;
-        if let (true, Some(_), Some(sc)) = (saved.is_ok(), restore.before.take(), &scan) {
-            eprintln!("backup: {} trusted on its first connection", crate::util::text::loggable(&sc.token));
-            trusted = json!({ "host": sc.token, "fingerprints": git::fingerprints(&sc.lines) });
+        // Saved: the host stays trusted (failed, `restore` puts it back)
+        if saved.is_ok() {
+            if let (Some(_), Some(sc)) = (restore.before.take(), &scan) {
+                eprintln!("backup: {} trusted on its first connection", crate::util::text::loggable(&sc.token));
+                trusted = json!({ "host": sc.token, "fingerprints": git::fingerprints(&sc.lines) });
+            }
         }
         (saved, pinned)
     };

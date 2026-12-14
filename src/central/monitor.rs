@@ -10,9 +10,9 @@ use std::time::Duration;
 const CHECK_EVERY: u64 = 15;
 /// An agent seen down is checked again this often
 const RETRY_DOWN: Duration = Duration::from_secs(3);
-/// Every server's configuration read for the backups this often (and soon
-/// after the start): its first state, and what changed by hand, kept even
-/// when nobody opens the page; the versions not pushed yet are pushed
+/// Every server's configuration read for the backups at most this often,
+/// while the central is used: its first state, and what changed by hand; the
+/// versions not pushed yet are pushed
 const BACKUP_LOOK: Duration = Duration::from_secs(3600);
 /// After the start: time for git to be checked and the repository made
 const BACKUP_FIRST: Duration = Duration::from_secs(10);
@@ -81,12 +81,17 @@ impl Central {
         }
     }
 
-    /// Each server read for the backups, at the start then every hour
+    /// Each server read for the backups while the central is used (as the
+    /// checks): at its first use, then at most every hour. Nobody uses it:
+    /// nothing read, nothing pushed again
     pub fn spawn_backup_looks(self: &Arc<Self>) {
         let c = self.clone();
         tokio::spawn(async move {
             tokio::time::sleep(BACKUP_FIRST).await;
             loop {
+                while !c.in_use() {
+                    c.used.look.notified().await;
+                }
                 // What is known of the agents may be old: the central unused
                 c.fresh(true, None).await;
                 futures_util::future::join_all(c.servers.iter().map(|s| c.backup.look(&c, s))).await;

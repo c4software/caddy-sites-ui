@@ -62,6 +62,8 @@ pub struct Use {
     last: std::sync::atomic::AtomicI64,
     open: std::sync::atomic::AtomicUsize,
     wake: tokio::sync::Notify,
+    /// The same, for the backups' reading of the servers
+    look: tokio::sync::Notify,
     /// One check of the agents at a time when a request finds them not checked lately
     fresh: tokio::sync::Mutex<()>,
 }
@@ -143,6 +145,7 @@ impl Central {
     pub fn touch(&self) {
         self.used.last.store(crate::util::time::now_secs(), std::sync::atomic::Ordering::Relaxed);
         self.used.wake.notify_one();
+        self.used.look.notify_one();
     }
 
     pub(super) fn in_use(&self) -> bool {
