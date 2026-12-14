@@ -12,9 +12,9 @@ on:
     - cron: "30 5 * * 1"
   workflow_dispatch:
 
+# Read only by default; only the jobs that push the image write packages
 permissions:
   contents: read
-  packages: write
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}
@@ -28,6 +28,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      # The page's CSS compiles (the image is built only on tags)
+      - run: docker build --target css .
 
   # Daily runs build only when the base image digest differs from the one
   # recorded on the published image; every other event builds
@@ -67,6 +69,9 @@ jobs:
           - platform: linux/arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -127,6 +132,9 @@ jobs:
     needs: [check, image]
     if: needs.check.outputs.build == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -164,7 +172,9 @@ jobs:
 
       - working-directory: /tmp/digests
         run: |
-          docker buildx imagetools create $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
-            $(printf '${{ env.IMAGE }}@sha256:%s ' *)
+          args=()
+          while IFS= read -r t; do args+=(-t "$t"); done < <(jq -r '.tags[]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          for d in *; do args+=("$IMAGE@sha256:$d"); done
+          docker buildx imagetools create "${args[@]}"
 
       - run: docker buildx imagetools inspect "${{ env.IMAGE }}:${{ steps.ver.outputs.v }}"

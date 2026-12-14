@@ -2,3 +2,8 @@ target
 .git
 static/css/tailwind.css
 tests/stack/run
+docs
+examples
+tests
+README.md
+plan
