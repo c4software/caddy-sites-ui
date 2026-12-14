@@ -775,6 +775,11 @@ async fn forge_settings() {
     assert_eq!(s, StatusCode::BAD_GATEWAY);
     assert_eq!(std::fs::read_to_string(&token).unwrap(), "secret-for-test");
     assert!(!c.backup.dir.join("token.new").exists() && c.backup.settings.reading().url == url);
+    // A test with another token: tried apart, nothing in use changed
+    let (s, v) = call(&r, "POST", "/api/backup/test", json!({ "url": url, "token": "try" })).await;
+    assert!(s == StatusCode::OK && v["ok"] == true && v["branch_exists"] == true, "{v}");
+    assert_eq!(std::fs::read_to_string(&token).unwrap(), "secret-for-test");
+    assert!(std::fs::read_dir(&c.backup.dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with("token.")));
     for bad in [json!({ "url": url, "email": "a b" }), json!({ "url": url, "name": " " }), json!({ "url": url, "https_user": "a:b" }), json!({ "url": url, "ca": "nope" }), json!({ "url": url, "token": "ok", "ca": "nope" })] {
         assert_eq!(call(&r, "PUT", "/api/backup/config", bad.clone()).await.0, StatusCode::BAD_REQUEST, "{bad}");
     }

@@ -6,6 +6,7 @@
 //! first, and takes the place of the one in use only once the setting is
 //! saved: a test, a refusal or an error leaves the forge in use as it was.
 
+use super::staged::Staged;
 use super::{git, tls, Pending, Settings};
 use crate::central::Central;
 use crate::http::error::{bad, ApiError, ApiResult};
@@ -15,7 +16,6 @@ use axum::http::StatusCode;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -156,73 +156,8 @@ fn wanted(cur: &Settings, f: &Forge) -> Result<Settings, ApiError> {
     Ok(s)
 }
 
-/// A token and an authority as asked, written apart (0600) until kept
-struct Staged {
-    token: PathBuf,
-    ca: Option<PathBuf>,
-    made: Vec<PathBuf>,
-}
-
-impl Staged {
-    /// Checked by `wanted` before
-    fn new(c: &Central, f: &Forge) -> Result<Staged, ApiError> {
-        let dir = &c.backup.dir;
-        let mut st = Staged { token: dir.join("token"), ca: Some(dir.join("ca.pem")).filter(|p| p.is_file()), made: Vec::new() };
-        if let Some(t) = &f.token {
-            let p = dir.join("token.new");
-            let _ = std::fs::remove_file(&p);
-            if !t.trim().is_empty() {
-                crate::util::fs::write_private(&p, t.trim()).map_err(not_saved)?;
-                st.made.push(p.clone());
-            }
-            st.token = p;
-        }
-        if let Some(ca) = &f.ca {
-            let p = dir.join("ca.new.pem");
-            let _ = std::fs::remove_file(&p);
-            st.ca = None;
-            if !ca.trim().is_empty() {
-                if let Err(e) = crate::util::fs::write_private(&p, ca) {
-                    st.discard();
-                    return Err(not_saved(e));
-                }
-                st.made.push(p.clone());
-                st.ca = Some(p);
-            }
-        }
-        Ok(st)
-    }
-
-    /// The repository with these settings and these secrets
-    fn repo(&self, c: &Central, s: &Settings) -> super::repo::Repo {
-        let mut repo = c.backup.repo_for(s);
-        repo.env.token.clone_from(&self.token);
-        repo.env.ca.clone_from(&self.ca);
-        repo
-    }
-
-    fn discard(&self) {
-        for p in &self.made {
-            let _ = std::fs::remove_file(p);
-        }
-    }
-
-    /// In place of those in use
-    fn keep(c: &Central, f: &Forge) -> std::io::Result<()> {
-        let dir = &c.backup.dir;
-        let swap = |new: &std::path::Path, to: &std::path::Path| if new.is_file() { std::fs::rename(new, to) } else { std::fs::remove_file(to).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) };
-        if f.token.is_some() {
-            swap(&dir.join("token.new"), &dir.join("token"))?;
-        }
-        if f.ca.is_some() {
-            swap(&dir.join("ca.new.pem"), &dir.join("ca.pem"))?;
-        }
-        Ok(())
-    }
-}
-
 /// Fingerprints of the certificates of a PEM file
-fn pem_fingerprints(path: &std::path::Path) -> Vec<String> {
+pub fn pem_fingerprints(path: &std::path::Path) -> Vec<String> {
     let Ok(b) = std::fs::read(path) else { return Vec::new() };
     x509_parser::pem::Pem::iter_from_buffer(&b).filter_map(Result::ok).map(|p| tls::fingerprint(&p.contents)).collect()
 }
@@ -283,17 +218,16 @@ pub async fn test(State(c): Shared, Json(f): Json<Forge>) -> ApiResult {
         return Err(bad("Adresse de la forge vide"));
     }
     let remote = git::remote(&s.url).map_err(bad)?;
-    let _g = c.backup.lock.lock().await;
-    let staged = Staged::new(&c, &f)?;
-    let answer = test_with(&c, &s, &remote, &staged).await;
-    staged.discard();
-    answer
+    // Its own files: the backups go on meanwhile, and nothing in use changes
+    let staged = Staged::new(&c.backup.dir, f.token.as_deref(), f.ca.as_deref(), &format!("test{}", c.backup.tests.fetch_add(1, Ordering::Relaxed))).map_err(not_saved)?;
+    test_with(&c, &s, &remote, &staged).await
 }
 
 async fn test_with(c: &Central, s: &Settings, remote: &git::Remote, staged: &Staged) -> ApiResult {
-    let repo = staged.repo(c, s);
+    let repo = staged.repo(&c.backup, s);
     let env = &repo.env;
-    if remote.mode == git::Mode::Ssh {
+    // (no host for a forge in a folder, in tests)
+    if remote.mode == git::Mode::Ssh && !remote.host.is_empty() {
         if git::public_key(env).is_err() {
             return Err(bad("Générez d'abord la clé SSH, puis ajoutez-la à la forge"));
         }
@@ -385,10 +319,8 @@ pub async fn put_config(State(c): Shared, Json(f): Json<Forge>) -> ApiResult {
         let _g = c.backup.lock.lock().await;
         let cur = c.backup.settings.reading().clone();
         let s = wanted(&cur, &f)?;
-        let staged = Staged::new(&c, &f)?;
-        let done = save(&c, &cur, &s, &f, &staged).await;
-        staged.discard();
-        done?
+        let staged = Staged::new(&c.backup.dir, f.token.as_deref(), f.ca.as_deref(), "new").map_err(not_saved)?;
+        save(&c, &cur, &s, &f, staged).await?
     };
     if adopted {
         // What the servers hold now, on top of the forge's history
@@ -402,8 +334,8 @@ pub async fn put_config(State(c): Shared, Json(f): Json<Forge>) -> ApiResult {
 }
 
 /// Under the backups' lock: whether the forge's history was taken
-async fn save(c: &Central, cur: &Settings, s: &Settings, f: &Forge, staged: &Staged) -> Result<bool, ApiError> {
-    let repo = staged.repo(c, s);
+async fn save(c: &Central, cur: &Settings, s: &Settings, f: &Forge, mut staged: Staged) -> Result<bool, ApiError> {
+    let repo = staged.repo(&c.backup, s);
     let mut adopted = false;
     if s.url.is_empty() {
         repo.set_remote("").await.map_err(not_saved)?;
@@ -423,7 +355,7 @@ async fn save(c: &Central, cur: &Settings, s: &Settings, f: &Forge, staged: &Sta
     if !adopted && s.branch != cur.branch {
         repo.name_branch().await.map_err(not_saved)?;
     }
-    Staged::keep(c, f).map_err(not_saved)?;
+    staged.keep().map_err(not_saved)?;
     c.backup.save_settings(s).map_err(not_saved)?;
     let mut st = c.backup.state.writing();
     st.diverged = false;

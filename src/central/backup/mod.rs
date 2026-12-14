@@ -16,6 +16,7 @@ pub mod history;
 pub mod repo;
 pub mod routes;
 pub mod settings;
+mod staged;
 pub mod tls;
 pub mod tree;
 #[cfg(test)]
@@ -117,6 +118,8 @@ pub struct Backup {
     looked: Mutex<HashMap<String, Instant>>,
     /// Host keys and certificates shown by a test, by host
     pub pending: Mutex<HashMap<(git::Mode, String), (Instant, Pending)>>,
+    /// Tests of the forge made: names of their own files
+    pub tests: AtomicU64,
 }
 
 impl Backup {
@@ -136,6 +139,7 @@ impl Backup {
             push: Notify::new(),
             looked: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
+            tests: AtomicU64::new(0),
         }
     }
 

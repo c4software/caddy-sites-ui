@@ -68,11 +68,17 @@ fn presented_within(host: &str, port: u16, limit: Duration) -> Result<Vec<Vec<u8
         .with_custom_certificate_verifier(recorder.clone())
         .with_no_client_auth();
     let name = ServerName::try_from(host.to_string()).map_err(|_| "nom d'hôte invalide".to_string())?;
-    // Each address in turn (an IPv6 one may not be reachable from here)
+    // The whole exchange within the limit, however slowly the server answers;
+    // each address in turn (an IPv6 one may not be reachable from here)
+    let end = std::time::Instant::now() + limit;
+    let left = || end.saturating_duration_since(std::time::Instant::now());
     let mut last = format!("{host} : adresse introuvable");
     let mut tcp = None;
     for addr in (host, port).to_socket_addrs().map_err(|e| format!("{host} : {e}"))? {
-        match std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(10)) {
+        if left().is_zero() {
+            break;
+        }
+        match std::net::TcpStream::connect_timeout(&addr, left().min(Duration::from_secs(5))) {
             Ok(t) => {
                 tcp = Some(t);
                 break;
@@ -81,11 +87,9 @@ fn presented_within(host: &str, port: u16, limit: Duration) -> Result<Vec<Vec<u8
         }
     }
     let mut tcp = tcp.ok_or(last)?;
-    // The whole exchange within the limit, however slowly the server answers
-    let end = std::time::Instant::now() + limit;
     let mut conn = rustls::ClientConnection::new(Arc::new(cfg), name).map_err(|e| e.to_string())?;
     while conn.is_handshaking() {
-        let left = end.saturating_duration_since(std::time::Instant::now());
+        let left = left();
         if left.is_zero() {
             return Err("échange TLS trop lent".into());
         }
