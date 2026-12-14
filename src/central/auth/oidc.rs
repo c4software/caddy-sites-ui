@@ -69,7 +69,7 @@ impl Oidc {
             eprintln!("auth: every user of the OIDC provider is let in (OIDC_ALLOW_ANY=on)");
         }
         for u in &cfg.users {
-            anyhow::ensure!(Allowed::parse(u).is_some(), "OIDC_ALLOWED_USERS : {u:?} n'est ni sub:…, ni email:…, ni username:…, ni une adresse e-mail");
+            anyhow::ensure!(Allowed::parse(u).is_some(), "OIDC_ALLOWED_USERS : {u:?} n'est ni sub:…, ni email:…, ni domain:…, ni username:…, ni une adresse e-mail");
         }
         let agent = ureq::AgentBuilder::new().redirects(0).timeout(HTTP_TIMEOUT).build();
         Ok(Oidc { redirect_uri: format!("{public}/auth/callback"), cfg, agent, meta: tokio::sync::Mutex::new(None) })
@@ -189,10 +189,17 @@ impl Oidc {
         if let (true, Some(url), Some(access)) = (lacks_groups || lacks_email || lacks_name, m.userinfo_endpoint.clone(), tokens["access_token"].as_str()) {
             match self.get_json(url, Some(access.to_string())).await {
                 Ok(info) if info["sub"].as_str().is_some_and(|s| Some(s) == claims["sub"].as_str()) => {
-                    for k in ["preferred_username", "email", "email_verified", self.cfg.groups_claim.as_str()] {
+                    for k in ["preferred_username", self.cfg.groups_claim.as_str()] {
                         if missing(&claims, k) && !missing(&info, k) {
                             claims[k] = info[k].clone();
                         }
+                    }
+                    // The e-mail and whether it is verified go together: both
+                    // from the ID token, or both from userinfo (for the same address)
+                    let same = missing(&claims, "email") || claims["email"] == info["email"];
+                    if same && !missing(&info, "email") && (missing(&claims, "email") || missing(&claims, "email_verified")) {
+                        claims["email"] = info["email"].clone();
+                        claims["email_verified"] = info["email_verified"].clone();
                     }
                 }
                 Ok(_) => eprintln!("auth: OIDC userinfo for another subject, ignored"),
@@ -207,6 +214,7 @@ impl Oidc {
             sub: claims["sub"].as_str().unwrap_or_default(),
             email: claims["email"].as_str().filter(|_| verified),
             username: claims["preferred_username"].as_str(),
+            hd: claims["hd"].as_str(),
         };
         if !self.allowed(&who, &groups) {
             return Err(fail("denied", format!("{name} not allowed")));
@@ -241,25 +249,34 @@ impl Oidc {
     }
 
     fn allowed(&self, who: &Who, groups: &[String]) -> bool {
+        // Google: anyone may open a personal account with an address of the
+        // domain; only the accounts the domain manages have its `hd` claim
+        let google = self.cfg.issuer.trim_end_matches('/') == GOOGLE;
         (self.cfg.users.is_empty() && self.cfg.groups.is_empty() && self.cfg.allow_any)
-            || self.cfg.users.iter().filter_map(|u| Allowed::parse(u)).any(|a| a.matches(who))
+            || self.cfg.users.iter().filter_map(|u| Allowed::parse(u)).any(|a| a.matches(who, google))
             || self.cfg.groups.iter().any(|g| groups.iter().any(|x| x == g))
     }
 }
+
+const GOOGLE: &str = "https://accounts.google.com";
 
 /// The user as the provider names it; `email` only when verified
 struct Who<'a> {
     sub: &'a str,
     email: Option<&'a str>,
     username: Option<&'a str>,
+    /// Google: domain of the Workspace account
+    hd: Option<&'a str>,
 }
 
 /// An entry of `OIDC_ALLOWED_USERS`: `sub:…` (exact), `email:…` or a bare
-/// address with @ (verified e-mail, any case), `username:…` (only safe when
-/// users cannot change their name at the provider)
+/// address with @ (verified e-mail, any case), `domain:…` (a verified e-mail
+/// of that domain exactly, not of its subdomains), `username:…` (only safe
+/// when users cannot change their name at the provider)
 enum Allowed<'a> {
     Sub(&'a str),
     Email(&'a str),
+    Domain(&'a str),
     Username(&'a str),
 }
 
@@ -271,6 +288,10 @@ impl<'a> Allowed<'a> {
             Some(Allowed::Sub(v))
         } else if let Some(v) = typed("email:") {
             Some(Allowed::Email(v))
+        } else if let Some(v) = typed("domain:") {
+            let label = |l: &str| !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-') && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+            let ok = v.contains('.') && v.split('.').all(label);
+            ok.then_some(Allowed::Domain(v))
         } else if let Some(v) = typed("username:") {
             Some(Allowed::Username(v))
         } else {
@@ -278,10 +299,17 @@ impl<'a> Allowed<'a> {
         }
     }
 
-    fn matches(&self, who: &Who) -> bool {
+    /// `google`: a domain also needs the account to be one of the domain (`hd`)
+    fn matches(&self, who: &Who, google: bool) -> bool {
         match self {
             Allowed::Sub(s) => who.sub == *s,
             Allowed::Email(m) => who.email.is_some_and(|e| e.eq_ignore_ascii_case(m)),
+            Allowed::Domain(d) => {
+                let mail = who.email.and_then(|e| e.split_once('@')).is_some_and(|(local, domain)| {
+                    !local.is_empty() && !local.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '<' | '>')) && domain.eq_ignore_ascii_case(d)
+                });
+                mail && (!google || who.hd.is_some_and(|h| h.eq_ignore_ascii_case(d)))
+            }
             Allowed::Username(u) => who.username == Some(*u),
         }
     }
@@ -366,9 +394,9 @@ mod tests {
         // No list: refused unless asked for
         assert!(Oidc::new(cfg.clone(), Some("https://ui")).is_err());
         cfg.allow_any = true;
-        assert!(Oidc::new(cfg.clone(), Some("https://ui")).unwrap().allowed(&Who { sub: "1", email: None, username: None }, &[]));
+        assert!(Oidc::new(cfg.clone(), Some("https://ui")).unwrap().allowed(&Who { sub: "1", email: None, username: None, hd: None }, &[]));
         let o = oidc(&["Me@Example.com", "sub:42", "username:carol"], &["admins"]);
-        let who = |sub, email, username| Who { sub, email, username };
+        let who = |sub, email, username| Who { sub, email, username, hd: None };
         assert!(o.allowed(&who("1", Some("me@example.com"), None), &[]));
         assert!(o.allowed(&who("42", None, None), &[]));
         assert!(o.allowed(&who("7", None, Some("carol")), &[]));
@@ -377,6 +405,25 @@ mod tests {
         assert!(!o.allowed(&who("2", None, Some("me@example.com")), &[]));
         assert!(!o.allowed(&who("2", None, Some("42")), &[]));
         assert!(!o.allowed(&who("2", None, Some("Carol")), &["Admins".into()]));
+        // A domain: verified e-mails of that domain exactly
+        let d = oidc(&["domain:Example.com"], &[]);
+        assert!(d.allowed(&who("3", Some("alice@example.COM"), None), &[]));
+        assert!(!d.allowed(&who("3", Some("alice@mail.example.com"), None), &[]));
+        assert!(!d.allowed(&who("3", Some("alice@example.com.evil.test"), None), &[]));
+        assert!(!d.allowed(&who("3", Some("@example.com"), None), &[]));
+        assert!(!d.allowed(&who("3", None, Some("alice@example.com")), &[]));
+        assert!(!d.allowed(&who("3", Some("evil@test@example.com"), None), &[]));
+        assert!(!d.allowed(&who("3", Some("\"a\"@example.com"), None), &[]));
+        // Google: only an account of the domain (hd), not a personal one with its address
+        let mut g = oidc(&["domain:example.com"], &[]);
+        g.cfg.issuer = GOOGLE.into();
+        let ws = Who { sub: "4", email: Some("alice@example.com"), username: None, hd: Some("example.com") };
+        assert!(g.allowed(&ws, &[]));
+        assert!(!g.allowed(&Who { hd: None, ..ws }, &[]));
+        assert!(!g.allowed(&Who { hd: Some("other.test"), sub: "4", email: Some("alice@example.com"), username: None }, &[]));
+        for bad in ["domain:", "domain:example", "domain:@example.com", "domain:.example.com", "domain:exa mple.com", "domain:example..com", "domain:-example.com", "domain:example-.com"] {
+            assert!(Allowed::parse(bad).is_none(), "{bad}");
+        }
         cfg.users = vec!["bob".into()];
         cfg.allow_any = false;
         assert!(Oidc::new(cfg.clone(), Some("https://ui")).is_err());
