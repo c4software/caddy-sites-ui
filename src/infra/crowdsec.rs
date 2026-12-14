@@ -46,6 +46,9 @@ pub struct AllowItem {
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Ban {
     pub id: i64,
+    /// Every decision on the address (an alert each time the scenario fired
+    /// again): `id` is the one that lasts longest
+    pub ids: Vec<i64>,
     /// Ip or Range
     pub scope: String,
     pub value: String,
@@ -170,6 +173,7 @@ pub fn bans_of(v: &Value) -> Vec<Ban> {
             }
             out.push(Ban {
                 id: d["id"].as_i64().unwrap_or(0),
+                ids: vec![],
                 scope: d["scope"].as_str().unwrap_or_default().to_string(),
                 value: d["value"].as_str().unwrap_or_default().to_string(),
                 kind: d["type"].as_str().unwrap_or_default().to_string(),
@@ -180,6 +184,26 @@ pub fn bans_of(v: &Value) -> Vec<Ban> {
                 as_name: a["source"]["as_name"].as_str().unwrap_or_default().to_string(),
                 created: a["created_at"].as_str().unwrap_or_default().to_string(),
             });
+        }
+    }
+    one_per_address(out)
+}
+
+/// One entry per address and kind of decision: the one that lasts longest
+/// (none: permanent), with the ids of all; in the order first seen
+fn one_per_address(list: Vec<Ban>) -> Vec<Ban> {
+    let mut out: Vec<Ban> = Vec::new();
+    for mut b in list {
+        let id = b.id;
+        if let Some(o) = out.iter_mut().find(|o| o.scope == b.scope && o.value == b.value && o.kind == b.kind) {
+            o.ids.push(id);
+            if b.left.is_none() || o.left.is_some_and(|l| b.left.is_some_and(|n| n > l)) {
+                b.ids = std::mem::take(&mut o.ids);
+                *o = b;
+            }
+        } else {
+            b.ids = vec![id];
+            out.push(b);
         }
     }
     out
@@ -270,5 +294,9 @@ mod tests {
         ] }]));
         assert_eq!((l[0].name.as_str(), l[0].items.len(), l[0].items[0].expires.as_str(), l[0].items[1].expires.as_str()), ("maison", 2, "", "2027-01-01T00:00:00Z"));
         assert!(bans_of(&Value::Array(vec![])).is_empty());
+        // The same address banned again and again: one entry, the longest
+        let again = |id: i64, d: &str| json!({ "scenario": "s", "created_at": "", "source": {}, "decisions": [{ "id": id, "scope": "Ip", "value": "192.0.2.7", "type": "ban", "origin": "crowdsec", "duration": d }] });
+        let b = bans_of(&json!([again(1, "1h"), again(2, "4h"), again(3, "2h")]));
+        assert_eq!((b.len(), b[0].id, b[0].left, b[0].ids.clone()), (1, 2, Some(14400), vec![1, 2, 3]));
     }
 }

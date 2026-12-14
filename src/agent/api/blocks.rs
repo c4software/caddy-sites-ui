@@ -88,6 +88,8 @@ pub async fn allowlists(State(app): Shared) -> ApiResult {
 pub struct UnbanBody {
     /// One decision
     id: Option<i64>,
+    /// Or these decisions (an address banned several times)
+    ids: Option<Vec<i64>>,
     /// Or every decision on an address
     ip: Option<String>,
 }
@@ -96,10 +98,14 @@ pub struct UnbanBody {
 pub async fn unban(State(app): Shared, Json(b): Json<UnbanBody>) -> ApiResult {
     let lapi = app.lapi.clone().ok_or_else(|| bad("CrowdSec non configuré (CROWDSEC_MACHINE_ID et CROWDSEC_MACHINE_PASSWORD)"))?;
     let ip = b.ip.map(|ip| blocks::normalize(&ip)).transpose().map_err(bad)?;
-    let n = tokio::task::spawn_blocking(move || match (b.id, ip) {
-        (Some(id), _) => lapi.lift(id),
-        (None, Some(ip)) => lapi.lift_ip(&ip),
-        (None, None) => Err("ni décision ni adresse".into()),
+    if b.ids.as_ref().is_some_and(|i| i.len() > 1000) {
+        return Err(bad("Trop de décisions à la fois"));
+    }
+    let n = tokio::task::spawn_blocking(move || match (b.id, b.ids, ip) {
+        (Some(id), _, _) => lapi.lift(id),
+        (None, Some(ids), _) => ids.iter().try_fold(0, |n, id| lapi.lift(*id).map(|d| n + d)),
+        (None, None, Some(ip)) => lapi.lift_ip(&ip),
+        (None, None, None) => Err("ni décision ni adresse".into()),
     })
     .await
     .map_err(|e| bad(e.to_string()))?
