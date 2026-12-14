@@ -48,6 +48,16 @@ pub async fn delete(State(app): Shared, Path(name): Path<String>) -> ApiResult {
     ok()
 }
 
+/// Preview of the form: the block of this entry, as written in the file
+pub async fn render(Json(p): Json<Port>) -> ApiResult {
+    let mut p = p.normalized().map_err(bad)?;
+    // Disabled: shown as it would be written once enabled
+    p.disabled = false;
+    let text = crate::domain::ports::render(&[p]);
+    let block: Vec<&str> = text.lines().skip_while(|l| l.starts_with('#')).collect();
+    Ok(Json(json!({ "text": block.join("\n") + "\n" })))
+}
+
 pub async fn setup(State(app): Shared) -> ApiResult {
     service::setup(&app).await?;
     ok()

@@ -35,7 +35,7 @@ pub async fn gate(State(app): State<Arc<App>>, mut req: Request, next: Next) -> 
         return refuse_uncached(StatusCode::UNAUTHORIZED, "Jeton d'agent refusé");
     }
     // A server only watched: reading only (a preview of a site is reading)
-    let reads = matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD) || req.uri().path() == "/api/render";
+    let reads = matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD) || crate::agent::api::preview(&req);
     if app.cfg.agent_read_only && !reads {
         return refuse_uncached(StatusCode::FORBIDDEN, "Serveur en lecture seule (AGENT_READONLY sur son agent) : rien n'y est modifié");
     }

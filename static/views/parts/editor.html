@@ -2,10 +2,11 @@
   <template x-if="ed">
     <div class="mx-auto w-full max-w-5xl rounded-xl border border-neutral-800 bg-neutral-900 shadow-2xl">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 lg:px-6 py-4 border-b border-neutral-800">
-        <h2 class="text-lg font-semibold truncate" x-text="ed.site ? 'Modifier ' + (ed.site.hosts[0] || ed.site.name) : 'Nouveau site'"></h2>
+        <h2 class="text-lg font-semibold truncate" x-text="edTitle()"></h2>
         <span x-show="onServer" class="shrink-0 rounded border border-sky-800 px-1.5 text-xs text-sky-300" x-text="onServer"></span>
         <button x-show="ed.site" @click="openHistory(siteKey(ed.site), ed.site.hosts[0] || ed.site.name)" class="ml-auto btn text-xs text-neutral-300">Historique</button>
-        <div class="flex rounded-md border border-neutral-700 overflow-hidden text-xs" :class="!ed.site && 'ml-auto'">
+        <span x-show="!ed.site && edPort" class="ml-auto"></span>
+        <div x-show="!edPort" class="flex rounded-md border border-neutral-700 overflow-hidden text-xs" :class="!ed.site && 'ml-auto'">
           <button @click="editorMode('form')" class="px-3 py-1.5" :class="ed.mode === 'form' ? 'bg-neutral-200 text-neutral-900' : 'text-neutral-400 hover:bg-neutral-800'">Formulaire</button>
           <button @click="editorMode('text')" class="px-3 py-1.5" :class="ed.mode === 'text' ? 'bg-neutral-200 text-neutral-900' : 'text-neutral-400 hover:bg-neutral-800'">Texte (Caddyfile)</button>
         </div>
@@ -15,10 +16,10 @@
       <div :class="ed.mode === 'form' && 'grid grid-cols-1 lg:grid-cols-[1fr_380px]'">
         <div class="p-6 space-y-4" :class="ed.mode === 'form' && 'lg:border-r border-neutral-800'">
           <div x-show="ed.site" class="text-xs text-neutral-500">Fichier <code class="text-neutral-300" x-text="ed.site && ((info && info.sites_subdir) || 'sites') + '/' + ed.site.name + (ed.site.enabled ? '.caddy' : '.caddy.off')"></code></div>
-          <label x-show="!ed.site" class="block"><span class="text-xs text-neutral-400">Nom du fichier</span>
+          <label x-show="!ed.site" class="block"><span class="text-xs text-neutral-400" x-text="edPort ? 'Nom' : 'Nom du fichier'"></span>
             <div class="mt-1 flex items-center rounded-md border border-neutral-700 bg-neutral-950 focus-within:border-neutral-500">
-              <input x-model="ed.name" @input="nameInput()" class="flex-1 bg-transparent px-3 py-2 text-sm focus:outline-none" placeholder="mon-service" autocomplete="off">
-              <span class="pr-3 text-sm text-neutral-500">.caddy</span></div></label>
+              <input x-model="ed.name" @input="nameInput()" class="flex-1 bg-transparent px-3 py-2 text-sm focus:outline-none" :placeholder="edPort ? 'git-ssh' : 'mon-service'" autocomplete="off">
+              <span x-show="!edPort" class="pr-3 text-sm text-neutral-500">.caddy</span></div></label>
 
           <!-- Text mode -->
           <template x-if="ed.mode === 'text'">
@@ -44,21 +45,39 @@
               <div class="lg:min-h-[22rem]" :class="ed.tab === 'preview' && 'hidden lg:block'">
                 <!-- Site: what it is and where it sends -->
                 <div role="tabpanel" id="edpanel-site" aria-labelledby="edtab-site" x-show="ed.tab === 'site' || ed.tab === 'preview'" class="space-y-4" :class="ed.tab === 'preview' && 'hidden lg:block'">
-                  <label class="block"><span class="text-xs text-neutral-400">Domaines <span class="text-neutral-600">(séparés par des virgules)</span></span>
+                  <label x-show="!edPort" class="block"><span class="text-xs text-neutral-400">Domaines <span class="text-neutral-600">(séparés par des virgules)</span></span>
                     <input x-model="ed.hosts" @input="hostInput()" class="mt-1 w-full inp py-2" :placeholder="'app.' + ((info && info.base_domain) || 'example.com')" autocomplete="off"></label>
-                  <div>
+                  <div x-show="edKinds().length">
                     <span class="text-xs text-neutral-400">Le site</span>
-                    <div class="mt-1 grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <template x-for="k in KINDS" :key="k.key">
+                    <div class="mt-1 grid grid-cols-1 gap-2" :class="edKinds().length === 4 ? 'sm:grid-cols-2' : 'sm:grid-cols-3'">
+                      <template x-for="k in edKinds()" :key="k.key">
                         <button type="button" @click="setKind(k.key)" class="text-left rounded-md border px-3 py-2" :class="ed.spec.kind === k.key ? 'border-emerald-600 bg-emerald-950/30' : 'border-neutral-700 hover:border-neutral-500'">
                           <span class="text-sm" x-text="k.label"></span><span class="block text-[11px] text-neutral-500" x-text="k.help"></span>
                         </button>
                       </template>
                     </div>
                   </div>
-                  <div x-show="ed.spec.kind === 'proxy'">
-                  <label class="block"><span class="text-xs text-neutral-400">Cible <span class="text-neutral-600">(conteneur:port, IP:port ou https://hôte:port)</span></span>
-                    <input x-model="ed.spec.upstream" class="mt-1 w-full inp py-2 font-mono" placeholder="mon-conteneur:8080" autocomplete="off"></label>
+                  <div x-show="edPort" class="space-y-4">
+                    <div x-show="edPortsOff()" class="rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200">
+                      <div class="font-medium">Les ports relayés ne sont pas encore activés sur ce serveur</div>
+                      <p class="mt-1 text-amber-200/90">Le Caddyfile doit importer <code x-text="pt && pt.file"></code> dans ses options globales (module caddy-l4).</p>
+                      <button type="button" @click="askPortsSetup()" class="mt-2 btn-ok px-3 text-sm">Activer…</button>
+                    </div>
+                    <div class="flex flex-wrap gap-3">
+                      <label class="block flex-1 min-w-[10rem]"><span class="text-xs text-neutral-400">Port écouté par Caddy</span>
+                        <input x-model="ed.pf.port" inputmode="numeric" class="mt-1 w-full inp py-2 font-mono" placeholder="2222" autocomplete="off"></label>
+                      <div><span class="text-xs text-neutral-400">Protocole</span>
+                        <div class="mt-1 flex gap-1.5">
+                          <button type="button" @click="setUdp(false)" class="px-3 py-2 rounded-md border text-sm" :class="!ed.pf.udp ? 'border-emerald-600 bg-emerald-950/30 text-neutral-100' : 'border-neutral-700 text-neutral-400'">TCP</button>
+                          <button type="button" @click="setUdp(true)" class="px-3 py-2 rounded-md border text-sm" :class="ed.pf.udp ? 'border-emerald-600 bg-emerald-950/30 text-neutral-100' : 'border-neutral-700 text-neutral-400'">UDP</button>
+                        </div>
+                      </div>
+                    </div>
+                    <p x-show="composeDraft()" class="text-xs text-neutral-500">À publier aussi dans Docker (<code>ports:</code> du service de Caddy) : <code class="text-neutral-300" x-text="composeDraft()"></code></p>
+                  </div>
+                  <div x-show="ed.spec.kind === 'proxy' || edPort">
+                  <label class="block"><span class="text-xs text-neutral-400">Cible <span class="text-neutral-600" x-text="edPort ? '(conteneur:port ou IP:port, sans http://)' : '(conteneur:port, IP:port ou https://hôte:port)'"></span></span>
+                    <input x-model="ed.spec.upstream" class="mt-1 w-full inp py-2 font-mono" :placeholder="edPort ? 'forge:22' : 'mon-conteneur:8080'" autocomplete="off"></label>
                   <div x-show="suggestions.length" class="mt-2">
                     <div class="text-[11px] text-neutral-500 mb-1">Conteneurs en cours d'exécution</div>
                     <div class="mt-1 flex flex-wrap gap-1.5">
@@ -98,7 +117,18 @@
                     <input x-model="ed.spec.description" class="mt-1 w-full inp py-2"></label>
                 </div>
                 <!-- Access: who reaches it -->
-                <div role="tabpanel" id="edpanel-access" aria-labelledby="edtab-access" x-show="ed.tab === 'access'" class="space-y-4">
+                <div role="tabpanel" :id="edPort ? 'edpanel-access' : null" aria-labelledby="edtab-access" x-show="ed.tab === 'access' && edPort" class="space-y-4">
+                  <p class="text-xs text-neutral-500">Caddy relaie le port tel quel, sans HTTP ni certificat : une connexion refusée par un filtre est fermée sans réponse.</p>
+                  <div class="divide-y divide-neutral-800 border-y border-neutral-800">
+                    <label class="flex items-start gap-3 py-2.5 cursor-pointer" :class="(pt && pt.crowdsec) || ed.pf.crowdsec ? '' : 'opacity-50'">
+                      <span class="switch mt-0.5"><input type="checkbox" x-model="ed.pf.crowdsec" @change="crowdsecTouched()" :disabled="!(pt && pt.crowdsec) && !ed.pf.crowdsec"><span></span></span>
+                      <span class="flex-1"><span class="text-sm text-neutral-100">CrowdSec</span><span class="block text-xs text-neutral-500" x-text="(pt && pt.crowdsec) ? 'Refuse les adresses bannies par CrowdSec' : 'CrowdSec absent des options globales du Caddyfile'"></span></span>
+                    </label>
+                    <label class="block py-2.5"><span class="text-sm text-neutral-100">Seulement ces adresses</span><span class="block text-xs text-neutral-500">Facultatif, séparées par des espaces (IP ou plages) ; vide : toutes</span>
+                      <input x-model="ed.pf.allow" class="mt-2 w-full inp py-2 font-mono" placeholder="203.0.113.0/24 198.51.100.7" autocomplete="off"></label>
+                  </div>
+                </div>
+                <div role="tabpanel" :id="edPort ? null : 'edpanel-access'" aria-labelledby="edtab-access" x-show="ed.tab === 'access' && !edPort" class="space-y-4">
                   <div>
                     <span class="text-xs text-neutral-400">Qui peut accéder au site</span>
                     <div class="mt-1 grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -186,14 +216,14 @@
           </template>
         </div>
         <div x-show="ed.mode === 'form'" id="edpanel-preview" :role="ed.tab === 'preview' ? 'tabpanel' : null" :aria-labelledby="ed.tab === 'preview' ? 'edtab-preview' : null" class="p-6 bg-neutral-950/50 rounded-br-xl" :class="ed.tab === 'preview' ? '' : 'hidden lg:block'">
-          <div class="text-xs text-neutral-400 mb-2">Fichier généré</div>
+          <div class="text-xs text-neutral-400 mb-2" x-text="edPort ? 'Bloc écrit dans ' + ((pt && pt.file) || 'layer4.caddy') : 'Fichier généré'"></div>
           <pre class="font-mono text-[12px] leading-relaxed whitespace-pre-wrap break-all" :class="ed.previewErr ? 'text-rose-300' : 'text-neutral-300'" x-text="ed.preview"></pre>
         </div>
       </div>
 
       <!-- Warnings, whatever the tab open -->
-      <div x-show="ed.mode === 'form' && !(ed.spec.access || ed.protectOn || ed.spec.sso)" class="mx-6 mb-4 flex items-start gap-3 rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200">
-        <span class="flex-1">⚠ Ce site sera joignable depuis Internet sans aucune protection. Activez au moins la protection Internet ou la connexion obligatoire.</span>
+      <div x-show="edExposed()" class="mx-6 mb-4 flex items-start gap-3 rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200">
+        <span class="flex-1" x-text="edPort ? '⚠ Ce port sera joignable depuis tout Internet sans filtre. Activez au moins CrowdSec ou limitez les adresses.' : '⚠ Ce site sera joignable depuis Internet sans aucune protection. Activez au moins la protection Internet ou la connexion obligatoire.'"></span>
         <button type="button" x-show="ed.tab !== 'access'" @click="openEdTab('access')" class="btn text-xs">Voir</button>
       </div>
       <div x-show="ed.mode === 'form' && openPaths().length" class="mx-6 mb-4 flex items-start gap-3 rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200">
@@ -207,7 +237,7 @@
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 lg:px-6 py-4 border-t border-neutral-800">
         <span class="text-xs text-neutral-500">Chaque enregistrement est vérifié par <code>caddy validate</code> puis rechargé ; en cas d'erreur, rien ne change.</span>
         <button @click="closeEditor()" class="ml-auto btn">Annuler</button>
-        <button x-show="!noWrite" @click="saveSite()" :disabled="ed.saving" class="btn-ok px-4 font-medium" x-text="ed.saving ? 'Vérification par Caddy…' : 'Enregistrer'"></button>
+        <button x-show="!noWrite" @click="saveSite()" :disabled="ed.saving || edPortsOff()" class="btn-ok px-4 font-medium" x-text="ed.saving ? 'Vérification par Caddy…' : 'Enregistrer'"></button>
       </div>
     </div>
   </template>

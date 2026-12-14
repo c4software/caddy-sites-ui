@@ -148,9 +148,16 @@ impl App {
         Ok(json!({ "sites": c.sites, "roles": c.roles }))
     }
 
-    /// Targets of the enabled sites
+    /// Targets to check: those of the enabled sites, then of the TCP ports relayed
     pub fn upstreams(&self) -> Vec<String> {
-        upstreams_of(&self.site_list().unwrap_or_default())
+        let mut out = upstreams_of(&self.site_list().unwrap_or_default());
+        out.extend(self.port_targets().into_iter().map(|(_, t)| t));
+        out
+    }
+
+    /// (name, target) of the enabled TCP ports relayed: UDP has no connection to check
+    pub fn port_targets(&self) -> Vec<(String, String)> {
+        self.read_saved(|s| s.ports.iter().filter(|p| !p.disabled && !p.udp).map(|p| (p.name.clone(), p.target.clone())).collect())
     }
 
     pub fn site_file(&self, name: &str, enabled: bool) -> PathBuf {

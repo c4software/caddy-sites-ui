@@ -18,7 +18,6 @@ export const NAV = [
   { id: 'flux', path: '/flux', label: 'Flux des requêtes', icon: 'M4 6h16M4 12h16M4 18h10' },
   { id: 'carte', path: '/carte', label: 'Carte et trafic', group: ['direct', 'visu'], icon: 'M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14' },
   { id: 'blocages', path: '/blocages', label: 'Blocages', icon: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8' },
-  { id: 'ports', path: '/ports', label: 'Ports TCP/UDP', icon: 'M4 7h12M12 3l4 4-4 4M20 17H8M12 13l-4 4 4 4' },
   { id: 'certificats', path: '/certificats', label: 'Certificats', icon: 'M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3zM9 12l2 2 4-4' },
   { id: 'reglages', path: '/reglages', label: 'Réglages', icon: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M14 6a2 2 0 1 0 4 0 2 2 0 0 0-4 0M8 12a2 2 0 1 0 4 0 2 2 0 0 0-4 0M16 18a2 2 0 1 0 4 0 2 2 0 0 0-4 0' },
 ];
@@ -157,8 +156,8 @@ export const core = () => ({
   get allMode() { return this.server === ALL; },
   serverNames() { return this.servers.map((s) => s.name); },
   offlineNames() { return this.servers.filter((s) => !s.online).map((s) => s.name).join(', '); },
-  /** Menu: blocks and ports are a server's (all servers: choose one first) */
-  navItems() { return this.allMode ? NAV.filter((n) => n.id !== 'blocages' && n.id !== 'ports') : NAV; },
+  /** Menu: blocks are a server's (all servers: choose one first) */
+  navItems() { return this.allMode ? NAV.filter((n) => n.id !== 'blocages') : NAV; },
   /** The page's info: the first server that answers (its map centre, its
    *  domain); each one's kept for its own sites */
   async loadAllInfo() {
@@ -198,7 +197,7 @@ export const core = () => ({
   /** All servers, on load: a page of one server (an old link) leaves for its own */
   routeAll() {
     const [, first, site] = location.pathname.split('/');
-    if (first === 'blocages' || first === 'ports') location.replace('/?s=' + encodeURIComponent(ALL));
+    if (first === 'blocages') location.replace('/?s=' + encodeURIComponent(ALL));
     else if ((first === 'site' || first === 'flux' || first === 'direct') && site) this.leaveAll(decode(site), location.pathname);
   },
   /** All servers: a change needs one */
@@ -226,7 +225,7 @@ export const core = () => ({
     // A site's page belongs to its server: the list of the other's sites, or the same view without the site
     const path = first === '/site' || first === '/stats' ? '/sites'
       : (first === '/flux' || first === '/direct') ? first
-      : (first === '/blocages' || first === '/ports') && name === ALL ? '/' : location.pathname;
+      : first === '/blocages' && name === ALL ? '/' : first === '/ports' ? '/sites' : location.pathname;
     location.assign(path + '?s=' + encodeURIComponent(name));
   },
   onServerPick(e) { this.switchServer(e.target.value); },
@@ -352,7 +351,8 @@ export const core = () => ({
       if (graph.canvas) graph.rebuild();
       if (geomap.map) geomap.load();
       if (!all) this.loadBlocks();
-      if (!all && this.view === 'ports') this.loadPorts();
+      // Ports relayed: rows of the site list (with what Docker publishes)
+      this.loadPortsSoon();
     });
     on('req', (srv, d) => {
       d.server = srv;
@@ -365,8 +365,8 @@ export const core = () => ({
     });
     // Blocks are a server's: none with all servers
     on('blocks', (srv, d) => { if (!all) this.bl = d; });
-    // Ports: another page changed them, read again (with what Docker publishes)
-    on('ports', () => { if (!all && this.view === 'ports') this.loadPorts(); });
+    // Ports: changed here or elsewhere, read again (with what Docker publishes)
+    on('ports', () => this.loadPortsSoon());
     on('health', (srv, d) => (this.healthBy[srv] = d));
     on('stats', (srv, d) => {
       this.statsBy[srv] = d.stats;

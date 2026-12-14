@@ -60,7 +60,7 @@ pub async fn restore(State(app): Shared, Json(q): Json<VersionQuery>) -> ApiResu
     let h = &app.caddy.history;
     // Written from the saved entries: a restored version would be overwritten at the next change
     if q.file == crate::domain::ports::FILE {
-        return Err(bad("Ce fichier est écrit par la page Ports TCP/UDP : modifiez les ports depuis cette page"));
+        return Err(bad("Ce fichier est écrit à partir des ports relayés : modifiez-les depuis la page Sites"));
     }
     let v = h.get(&q.file, q.id).ok_or_else(|| bad("Version introuvable"))?;
     let current = h.current(&q.file);

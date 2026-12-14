@@ -45,7 +45,7 @@ export const palette = () => ({
   },
   closePalette() { this.pal = null; },
   /** A dialog of the page is open (editor, history, block, confirmation) */
-  get dialogOpen() { return !!(this.ed || this.hist || this.blk || this.ptEd || this.confirm); },
+  get dialogOpen() { return !!(this.ed || this.hist || this.blk || this.confirm); },
 
   /** Window keys: Ctrl+K / ⌘K opens it (or closes it), the others move in it */
   paletteKey(ev) {
@@ -73,7 +73,7 @@ export const palette = () => ({
   get palItems() {
     if (!this.pal) return [];
     const words = this.pal.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const sites = [...this.sites, ...this.palOthers]
+    const sites = [...this.sites, ...this.portRows, ...this.palOthers]
       .map((s) => {
         const text = [s.hosts.join(' '), s.name, s.description, s.features.upstreams.join(' ')].join(' ').toLowerCase();
         return { s, score: words.length ? score(text, words) : this.trafficOf(s).hour || 0 };
@@ -83,7 +83,7 @@ export const palette = () => ({
       .map(({ s }) => ({
         key: `site:${s.key || s.name}`,
         site: s,
-        label: s.hosts[0] || s.name,
+        label: s.port ? `${s.name} · ${this.portLabel(s.port)}` : s.hosts[0] || s.name,
         detail: s.description.split('\n')[0] || s.features.upstreams[0] || this.noTarget(s),
       }));
     const pages = [...this.navItems(), { id: 'new', label: 'Nouveau site' }]
@@ -96,6 +96,7 @@ export const palette = () => ({
 
   palGo(item) {
     this.closePalette();
+    if (item.site && item.site.port) return this.openPortRow(item.site);
     if (item.site) return this.openStats(item.site);
     if (item.page.id === 'new') return this.newSite();
     navigate(item.page.path);

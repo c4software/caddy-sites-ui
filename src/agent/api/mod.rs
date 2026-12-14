@@ -6,6 +6,14 @@ mod containers;
 mod history;
 mod overview;
 mod ports;
+
+/// Previews of the forms (POST): they change nothing
+pub const PREVIEWS: [&str; 2] = ["/api/render", "/api/ports/render"];
+
+/// A preview of a form: read-only, outside the change log
+pub fn preview(req: &axum::extract::Request) -> bool {
+    req.method() == axum::http::Method::POST && PREVIEWS.contains(&req.uri().path())
+}
 mod settings;
 mod sites;
 mod stats;
@@ -54,7 +62,7 @@ async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Respons
         return next.run(req).await;
     }
     // Preview of the form: changes nothing
-    if req.uri().path() == "/api/render" {
+    if preview(&req) {
         return next.run(req).await;
     }
     let (parts, body) = req.into_parts();
@@ -105,6 +113,7 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
         .route("/api/blocks/setup", post(blocks::setup))
         .route("/api/ports", get(ports::list).post(ports::create))
         .route("/api/ports/setup", post(ports::setup))
+        .route("/api/ports/render", post(ports::render))
         .route("/api/ports/{name}", put(ports::update).delete(ports::delete))
         .route("/api/status", get(status::get))
         .route("/api/ips", get(traffic::ips))

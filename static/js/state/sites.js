@@ -11,9 +11,18 @@ export const FILTERS = [
   ['local', 'Accès restreint'],
   ['public', 'Internet'],
   ['unprotected', 'Internet sans protection'],
-  ['advanced', 'Mode texte'],
   ['down', 'Cible injoignable'],
   ['off', 'Désactivés'],
+];
+
+/** What an entry of the list is: the kind of a form site, a site in text, or a port relayed */
+export const KIND_FILTERS = [
+  ['', 'Tous les types'],
+  ['proxy', 'Applications'],
+  ['redirect', 'Redirections'],
+  ['static', 'Fichiers'],
+  ['text', 'Texte (Caddyfile)'],
+  ['port', 'Ports TCP/UDP'],
 ];
 
 export const NO_TRAFFIC = Object.freeze({ total: 0, blocked: 0, errors: 0, hour: 0, spark: new Array(24).fill(0), max: 1 });
@@ -31,7 +40,10 @@ function hostsOf(site, stats, counts) {
 
 export const sites = () => ({
   FILTERS,
+  KIND_FILTERS,
   NO_TRAFFIC,
+  /** Kind shown ('' for all) */
+  kind: '',
   sites: [],
   /** Counters per site name, computed from stats + live requests */
   traffic: {},
@@ -132,32 +144,51 @@ export const sites = () => ({
     const t = this.trafficOf(s);
     return `${this.num(t.hour)} requêtes dans l’heure · ${this.num(t.blocked)} refusées et ${this.num(t.errors)} erreurs serveur sur 24 h`;
   },
+  /** Line under a site's domains: its description, or its file */
+  subOf(s) { return s.description.split('\n')[0] || (s.port ? s.name : s.name + '.caddy'); },
   initial(s) { return this.shortHost(s.hosts[0] || s.name)[0]?.toUpperCase() || '?'; },
   hostsOf(s) { return s.hosts.length ? s.hosts : [s.name]; },
   hrefOf(h) { return /^https?:\/\//i.test(h) ? h : `https://${h}`; },
 
   matchesSearch(s) {
     const q = this.search.trim().toLowerCase();
-    return !q || [s.name, s.description, ...s.hosts, ...s.features.upstreams].some((v) => String(v || '').toLowerCase().includes(q));
+    return !q || [s.name, s.description, ...s.hosts, ...s.features.upstreams, s.port && this.portLabel(s.port)].some((v) => String(v || '').toLowerCase().includes(q));
   },
+  kindOf(s) { return s.port ? 'port' : s.spec ? s.spec.kind : 'text'; },
+  matchesKind(s, k) { return !k || this.kindOf(s) === k; },
   matchesFilter(s, f) {
+    if (s.port) return this.portFilter(s, f);
     const x = s.features;
     switch (f) {
       case 'sso': return x.sso;
       case 'local': return !!x.access;
       case 'public': return (!x.access && !x.http_only) || this.internetPaths(s).length > 0;
       case 'unprotected': return this.exposed(s);
-      case 'advanced': return !s.spec;
       case 'down': return this.siteDown(s);
       case 'off': return !s.enabled;
       default: return true;
     }
   },
-  get shown() { return this.sites.filter((s) => this.matchesSearch(s) && this.matchesFilter(s, this.filter) && this.matchesServer(s)); },
+  /** A port by the same filters, where they mean something for it */
+  portFilter(s, f) {
+    const p = s.port;
+    switch (f) {
+      case 'sso': return false;
+      case 'local': return p.allow.length > 0;
+      case 'public': return !p.allow.length;
+      case 'unprotected': return this.exposed(s);
+      case 'down': return this.siteDown(s);
+      case 'off': return !s.enabled;
+      default: return true;
+    }
+  },
+  /** The list: sites, then ports relayed */
+  get rows() { return this.sites.concat(this.portRows); },
+  get shown() { return this.rows.filter((s) => this.matchesSearch(s) && this.matchesFilter(s, this.filter) && this.matchesKind(s, this.kind) && this.matchesServer(s)); },
   /** All servers: the sites of one only ('' for all) */
   serverFilter: '',
   matchesServer(s) { return !this.serverFilter || s.server === this.serverFilter; },
-  serverCount(name) { return this.sites.filter((s) => s.server === name && this.matchesSearch(s) && this.matchesFilter(s, this.filter)).length; },
+  serverCount(name) { return this.rows.filter((s) => s.server === name && this.matchesSearch(s) && this.matchesFilter(s, this.filter) && this.matchesKind(s, this.kind)).length; },
   get sideSites() { return this.sites.filter((s) => this.matchesSearch(s)); },
   /** Sidebar: sites with requests in the last hour or a target down first; the
    *  others folded (all shown while searching). Order kept: no jumps on each update */
@@ -169,7 +200,11 @@ export const sites = () => ({
     this.sideQuietOpen = !this.sideQuietOpen;
     store('side-quiet', this.sideQuietOpen ? 'open' : 'closed');
   },
-  filterCount(f) { return this.sites.filter((s) => this.matchesSearch(s) && this.matchesFilter(s, f) && this.matchesServer(s)).length; },
+  filterCount(f) { return this.rows.filter((s) => this.matchesSearch(s) && this.matchesFilter(s, f) && this.matchesKind(s, this.kind) && this.matchesServer(s)).length; },
+  kindCount(k) { return this.rows.filter((s) => this.matchesSearch(s) && this.matchesFilter(s, this.filter) && this.matchesKind(s, k) && this.matchesServer(s)).length; },
+  /** Kinds in the selector: those of some entry, and the one chosen */
+  kindOptions() { return KIND_FILTERS.filter(([k]) => !k || k === this.kind || this.rows.some((s) => this.kindOf(s) === k)); },
+  kindOptionLabel(k, l) { return l + ' (' + this.kindCount(k) + ')'; },
   setLayout(l) {
     this.layout = l;
     store('sites-layout', l);
@@ -178,12 +213,14 @@ export const sites = () => ({
   /** Checks of the targets of a site's server */
   healthOf(s) { return this.healthBy[(s && s.server) || ''] || {}; },
   /** Check of a target, if it was checked */
-  upHealth(u, s) { return this.healthOf(s)[u]; },
+  upHealth(u, s) { return s && s.port && (s.port.udp || !s.enabled) ? undefined : this.healthOf(s)[u]; },
   /** An enabled site with a target that does not answer */
-  siteDown(s) { return s.enabled && s.features.upstreams.some((u) => this.healthOf(s)[u]?.ok === false); },
+  siteDown(s) { return s.enabled && s.features.upstreams.some((u) => this.upHealth(u, s)?.ok === false); },
   upstreamsTitle(s) { return s.features.upstreams.map((u) => u + ' · ' + this.healthTitle(u, s)).join('\n'); },
 
   healthTitle(u, s) {
+    if (s && s.port && s.port.udp) return 'Non vérifiée (UDP : pas de connexion à tester)';
+    if (s && s.port && !s.enabled) return 'Non vérifiée (port désactivé)';
     const h = this.healthOf(s)[u];
     if (!h) return this.infoOf(s)?.health_checks === false ? 'Non vérifiée (HEALTH_INTERVAL=0)' : 'Non vérifiée (adresse locale, socket ou valeur variable)';
     return `${h.ok ? 'Répond' : `Injoignable : ${h.error}`} depuis ${new Date(h.since * 1000).toLocaleString('fr-FR')}`;
@@ -197,6 +234,7 @@ export const sites = () => ({
   },
 
   exposed(s) {
+    if (s.port) return !s.port.crowdsec && !s.port.allow.length;
     const f = s.features;
     return (!f.access && !f.http_only && !f.crowdsec && !f.sso) || this.internetPaths(s).some((l) => !l.access.sso && !l.access.protect);
   },
@@ -205,6 +243,7 @@ export const sites = () => ({
     return ((s.spec && s.spec.locations) || []).filter((l) => l.access && !l.access.access);
   },
   badges(s) {
+    if (s.port) return this.portBadges(s);
     const f = s.features;
     const b = [];
     const access = (this.infoOf(s).snippets?.access || []).find((a) => a.snippet === f.access);
@@ -227,7 +266,25 @@ export const sites = () => ({
     return b;
   },
 
+  portBadges(s) {
+    const p = s.port;
+    const b = [];
+    if (p.allow.length) b.push(['bg-sky-950 text-sky-300 border-sky-800', p.allow.length === 1 ? p.allow[0] : `${p.allow.length} adresses`]);
+    else b.push(['bg-amber-950 text-amber-300 border-amber-800', 'Internet']);
+    if (p.crowdsec) b.push(['bg-rose-950 text-rose-300 border-rose-900', 'CrowdSec']);
+    b.push(['bg-neutral-900 text-neutral-300 border-neutral-700', 'Port ' + this.portProto(p)]);
+    if (s.enabled && this.portPublished(s) === false) b.push(['bg-amber-950 text-amber-300 border-amber-800', 'Non publié par Docker']);
+    return b;
+  },
+  /** Actions of a row in the list: a port's are only its own */
+  rowActions(s) {
+    if (!s.port) return this.menuActions();
+    if (this.noWrite) return [];
+    return this.siteActions.filter((a) => a.id === 'edit' || a.id === 'delete');
+  },
+
   async toggle(s, box) {
+    if (s.port) return this.togglePort(s, box);
     box.disabled = true;
     try {
       const r = await api('POST', `/api/sites/${encodeURIComponent(s.name)}/toggle`);
@@ -243,6 +300,7 @@ export const sites = () => ({
 
   /** `then`: page to show once deleted (the site's own page is gone) */
   askDelete(s, then) {
+    if (s.port) return this.askDeletePort(s);
     this.confirm = {
       title: `Supprimer ${s.hosts[0] || s.name} ?`,
       server: this.onServer,

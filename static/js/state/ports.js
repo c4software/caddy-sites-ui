@@ -1,114 +1,106 @@
-// TCP/UDP ports relayed by Caddy (module caddy-l4): the /ports page and its dialog.
+// TCP/UDP ports relayed by Caddy (module caddy-l4): rows of the site list,
+// and the editor's « Port TCP/UDP » kind. Saved by the server in its
+// settings and written to layer4.caddy (not one file each, as sites are).
 
-import { api } from '../lib/api.js';
+import { api, apiAll } from '../lib/api.js';
 import { navigate } from './core.js';
 
-const EMPTY = { name: '', port: '', udp: false, target: '', crowdsec: false, allow: '', disabled: false, description: '' };
+/** Several changes at once (stream, return to the page): one read */
+let loadTimer = 0;
 
 export const ports = () => ({
-  /** Server state: { entries, file, imported, crowdsec, published: { known, error, container, ports } } */
-  pt: null,
-  /** Dialog: { old, form, busy, error } */
-  ptEd: null,
+  /** Each server's ports ('' for the server shown, its name with all servers):
+   *  { entries, file, imported, crowdsec, published: { known, error, container, ports } } */
+  ptBy: {},
+
+  /** The server shown: its ports' state, null until read (and with all servers) */
+  get pt() { return this.allMode ? null : this.ptBy[''] || null; },
 
   async loadPorts() {
-    if (this.allMode) return;
     try {
-      this.pt = await api('GET', '/api/ports');
+      if (this.allMode) {
+        // A server that does not answer keeps the ports last read
+        const by = { ...this.ptBy };
+        delete by[''];
+        for (const r of await apiAll('/api/ports', this.serverNames())) if (r.ok) by[r.server] = r.data;
+        this.ptBy = by;
+      } else {
+        this.ptBy = { '': await api('GET', '/api/ports') };
+      }
     } catch (e) {
       this.toast('Ports relayés illisibles', e);
     }
   },
+  loadPortsSoon() {
+    clearTimeout(loadTimer);
+    loadTimer = setTimeout(() => this.loadPorts(), 300);
+  },
 
-  async portsEnter() {
-    // Ports are a server's: all servers, the dashboard
-    if (this.allMode) return navigate('/');
-    this.ptEd = null;
-    try {
-      await this.ready;
-    } catch {
-      return; // server unreachable: already shown
-    }
-    this.loadPorts();
-    this.loadContainers();
+  /** Old address of the ports page: the site list, showing its ports */
+  portsEnter() {
+    this.kind = 'port';
+    return navigate('/sites');
+  },
+
+  /** One row of the site list per port, shaped as a site where it can be */
+  get portRows() {
+    const names = this.allMode ? this.serverNames() : [''];
+    return names.flatMap((n) => ((this.ptBy[n] && this.ptBy[n].entries) || []).map((p) => ({
+      port: p,
+      server: n,
+      name: p.name,
+      key: (n ? n + '/' : '') + 'port:' + p.name,
+      enabled: !p.disabled,
+      hosts: [],
+      description: p.description || '',
+      features: { upstreams: [p.target] },
+      spec: null,
+    })));
+  },
+
+  /** A port chosen elsewhere (palette): its form, or the list showing it */
+  openPortRow(s) {
+    if (!this.noWrite && !s.server) return this.openEditor(s);
+    this.kind = 'port';
+    this.search = s.name;
+    navigate('/sites');
   },
 
   portProto(p) { return p.udp ? 'UDP' : 'TCP'; },
-  portFilters(p) {
-    const f = [];
-    if (p.crowdsec) f.push('CrowdSec');
-    if (p.allow.length) f.push(p.allow.join(', '));
-    return f.length ? f.join(' · ') : 'tout Internet';
-  },
+  portLabel(p) { return `${this.portProto(p)} ${p.port}`; },
+  ptOf(s) { return this.ptBy[(s && s.server) || ''] || null; },
   /** Published by Caddy's container: true, false, or null when Docker does not say */
-  portPublished(p) {
-    const pub = this.pt && this.pt.published;
+  portPublished(s) {
+    const st = this.ptOf(s);
+    const pub = st && st.published;
     if (!pub || !pub.known) return null;
-    return pub.ports.some((x) => x[0] === p.port && x[1] === p.udp);
+    return pub.ports.some((x) => x[0] === s.port.port && x[1] === s.port.udp);
   },
-  /** The line for the port being typed in the dialog */
-  composeDraft() { const f = this.ptEd && this.ptEd.form; return f ? this.composeLine({ port: f.port, udp: f.udp }) : ''; },
   composeLine(p) { return `- "${p.port}:${p.port}${p.udp ? '/udp' : ''}"`; },
-  /** Entries Docker does not publish yet */
-  unpublished() { return ((this.pt && this.pt.entries) || []).filter((p) => !p.disabled && this.portPublished(p) === false); },
-  publishedNote() {
-    const pub = this.pt && this.pt.published;
-    if (!pub) return '';
-    return pub.known ? `Conteneur de Caddy : ${pub.container}` : `Publication des ports non vérifiée : ${pub.error}`;
-  },
+  /** Ports of the server shown that Docker does not publish yet */
+  unpublished() { return this.portRows.filter((s) => s.enabled && !s.server && this.portPublished(s) === false).map((s) => s.port); },
+  /** Ports not set up on the server shown, when the list shows them or some are saved */
+  portsSetupNeeded() { return !!(this.pt && !this.pt.imported && (this.kind === 'port' || this.pt.entries.length)); },
 
-  /** Container suggestions for the target: name:port of each port it listens on */
-  portTargets() {
-    const d = this.dockers;
-    if (!d || !d.available) return [];
-    const out = [];
-    for (const c of d.containers) for (const p of c.ports) out.push(`${c.name}:${p}`);
-    return out;
-  },
-
-  newPort() {
+  async togglePort(s, box) {
     if (this.noWrite) return this.needServer();
-    this.ptEd = { old: null, form: { ...EMPTY, crowdsec: !!(this.pt && this.pt.crowdsec) }, busy: false, error: '' };
-  },
-  editPort(p) {
-    if (this.noWrite) return this.needServer();
-    this.ptEd = { old: p.name, form: { ...EMPTY, ...p, port: String(p.port), allow: p.allow.join(' ') }, busy: false, error: '' };
-  },
-  closePort() { if (!(this.ptEd && this.ptEd.busy)) this.ptEd = null; },
-
-  async savePort() {
-    const e = this.ptEd;
-    const f = e.form;
-    const body = {
-      name: f.name.trim(),
-      port: Number(f.port),
-      udp: !!f.udp,
-      target: f.target.trim(),
-      crowdsec: !!f.crowdsec,
-      allow: f.allow.split(/[\s,]+/).filter(Boolean),
-      disabled: !!f.disabled,
-      description: f.description.trim(),
-    };
-    if (!Number.isInteger(body.port) || body.port < 1 || body.port > 65535) {
-      e.error = 'Port d’écoute invalide (1 à 65535)';
-      return;
-    }
-    e.busy = true;
-    e.error = '';
+    if (box) box.disabled = true;
+    const p = s.port;
     try {
-      if (e.old) await api('PUT', '/api/ports/' + encodeURIComponent(e.old), body);
-      else await api('POST', '/api/ports', body);
-      this.toast(`${body.name} : port ${body.port} enregistré · Caddy rechargé`);
-      if (this.ptEd === e) this.ptEd = null;
-      if (this.conn !== 'on') await this.loadPorts();
-    } catch (err) {
-      e.error = err.message;
-      e.busy = false;
+      await api('PUT', '/api/ports/' + encodeURIComponent(p.name), { ...p, disabled: !p.disabled });
+      this.toast(`${p.name} ${p.disabled ? 'activé' : 'désactivé'} · Caddy rechargé`);
+    } catch (e) {
+      if (box) box.checked = s.enabled;
+      this.toast(e.message, e);
+    } finally {
+      if (box) box.disabled = false;
     }
+    if (this.conn !== 'on') await this.loadPorts();
   },
 
-  askDeletePort(p) {
+  askDeletePort(s) {
     if (this.noWrite) return this.needServer();
+    const p = s.port;
     this.confirm = {
       title: `Supprimer ${p.name} ?`,
       server: this.onServer,
@@ -122,17 +114,6 @@ export const ports = () => ({
     };
   },
 
-  async togglePort(p) {
-    if (this.noWrite) return this.needServer();
-    try {
-      await api('PUT', '/api/ports/' + encodeURIComponent(p.name), { ...p, disabled: !p.disabled });
-      this.toast(`${p.name} ${p.disabled ? 'activé' : 'désactivé'} · Caddy rechargé`);
-      if (this.conn !== 'on') await this.loadPorts();
-    } catch (e) {
-      this.toast(e.message, e);
-    }
-  },
-
   askPortsSetup() {
     if (this.noWrite) return this.needServer();
     const file = this.pt.file;
@@ -144,7 +125,7 @@ export const ports = () => ({
       action: async () => {
         await api('POST', '/api/ports/setup');
         this.toast('Ports relayés activés · Caddy rechargé');
-        if (this.conn !== 'on') await this.loadPorts();
+        await this.loadPorts();
       },
     };
   },

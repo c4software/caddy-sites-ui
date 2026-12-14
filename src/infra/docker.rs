@@ -1,5 +1,5 @@
 //! Running containers, to suggest a target when creating a site, and the
-//! ports Caddy's container publishes (page Ports). Read-only:
+//! ports Caddy's container publishes (ports relayed). Read-only:
 //! one GET /containers/json on the Docker API, through its socket
 //! (<unix:///var/run/docker.sock>) or a socket proxy (<tcp://docker-proxy:2375>)
 //! that only allows reading containers. Off when neither is reachable.

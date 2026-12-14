@@ -66,6 +66,11 @@ pub async fn get(State(app): Shared, Query(p): Query<Period>) -> ApiResult {
             }
         }
     }
+    for (name, u) in app.port_targets() {
+        if let Some(h) = health.get(&u).filter(|h| !h.ok) {
+            down.push(json!({ "site": format!("port {name}"), "upstream": u, "error": h.error, "since": h.since }));
+        }
+    }
     let checked = health.len();
 
     let certs = Some(crate::agent::service::certs::certs_view(&app, &list));

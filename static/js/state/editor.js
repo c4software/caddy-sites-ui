@@ -7,6 +7,7 @@ export const KINDS = [
   { key: 'proxy', label: 'Application', help: 'Relaie vers un conteneur ou un service' },
   { key: 'redirect', label: 'Redirection', help: 'Renvoie vers une autre adresse' },
   { key: 'static', label: 'Fichiers', help: "Sert les fichiers d'un dossier" },
+  { key: 'port', label: 'Port TCP/UDP', help: 'Relaie un port tel quel (SSH, base de données…)' },
 ];
 
 /** Container suggestions shown at once */
@@ -34,17 +35,26 @@ export const editor = () => ({
 
   openEditor(site) {
     if (!this.info) return;
+    // A port relayed: its own fields, the target in spec.upstream (container suggestions)
+    const port = site && site.port;
+    if (port) site = null;
     const sn = this.info.snippets;
     const spec = site?.spec
       ? JSON.parse(JSON.stringify(site.spec))
       : { kind: 'proxy', hosts: [], description: '', upstream: '', redirect_to: '', keep_path: true, temporary: false, root: '', browse: false, hsts: true, access: sn.access[0]?.snippet || '', sso: false, protect: null, streaming: false, insecure_tls: false, max_body: '', locations: [] };
     // Each row keyed for x-for; the key is not sent
+    if (port) Object.assign(spec, { kind: 'port', upstream: port.target, description: port.description || '' });
     spec.locations = (spec.locations || []).map((l) => ({ path: l.path, upstream: l.upstream || '', access: l.access || null, _id: ++locSeq }));
     this.ed = {
       site: site || null,
       mode: site && !site.spec ? 'text' : 'form',
-      name: '',
-      nameTouched: !!site,
+      name: port ? port.name : '',
+      nameTouched: !!(site || port),
+      // Port relayed: the one changed (its name), and the fields of the kind
+      portOld: port ? port.name : '',
+      pf: port
+        ? { port: String(port.port), udp: port.udp, crowdsec: port.crowdsec, allow: port.allow.join(' '), disabled: port.disabled, touched: true }
+        : { port: '', udp: false, crowdsec: false, allow: '', disabled: false, touched: false },
       hostTouched: !!site,
       hosts: spec.hosts.join(', '),
       spec,
@@ -98,7 +108,8 @@ export const editor = () => ({
     const e = this.ed;
     e.spec.upstream = s.target;
     if (!e.site && !e.nameTouched) {
-      e.name = (s.service || s.name).toLowerCase().replace(/[^a-z0-9_.-]/g, '-').replace(/^[^a-z0-9]+/, '');
+      // A port's name: letters, digits and - only
+      e.name = (s.service || s.name).toLowerCase().replace(this.edPort ? /[^a-z0-9-]/g : /[^a-z0-9_.-]/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 40);
       this.nameToHost();
     }
     this.previewSoon();
@@ -154,10 +165,45 @@ export const editor = () => ({
     this.previewSoon();
   },
 
+  /** Kinds offered: all for a new site; a site stays a site, a port a port */
+  edKinds() {
+    const e = this.ed;
+    if (!e) return [];
+    if (e.portOld) return [];
+    return e.site ? KINDS.filter((k) => k.key !== 'port') : KINDS;
+  },
+  get edPort() { return !!this.ed && this.ed.spec.kind === 'port'; },
+  edTitle() {
+    const e = this.ed;
+    if (e.portOld) return 'Modifier ' + e.portOld;
+    if (e.site) return 'Modifier ' + (e.site.hosts[0] || e.site.name);
+    return this.edPort ? 'Nouveau port relayé' : 'Nouveau site';
+  },
+  /** The line for the port typed, in the ports: of Caddy's service */
+  composeDraft() { const f = this.ed && this.ed.pf; return f && f.port ? this.composeLine({ port: f.port, udp: f.udp }) : ''; },
+  /** Ports relayed not set up on this server: nothing can be saved */
+  edPortsOff() { return this.edPort && !!this.pt && !this.pt.imported; },
+
   setKind(k) {
     this.ed.spec.kind = k;
+    if (k === 'port') {
+      if (!this.pt) this.loadPorts().then(() => this.portDefaults());
+      else this.portDefaults();
+    }
     if (!this.hasEdTab(this.ed.tab)) this.ed.tab = 'site';
     if (!this.hasEdTab(this.ed.errTab)) this.ed.errTab = '';
+    this.previewSoon();
+  },
+
+  setUdp(on) {
+    this.ed.pf.udp = on;
+    this.previewSoon();
+  },
+  crowdsecTouched() { this.ed.pf.touched = true; },
+  /** CrowdSec on a new port when the server has it */
+  portDefaults() {
+    const f = this.ed && this.ed.pf;
+    if (f && !f.touched) f.crowdsec = !!(this.pt && this.pt.crowdsec);
     this.previewSoon();
   },
 
@@ -166,9 +212,9 @@ export const editor = () => ({
     const e = this.ed;
     if (!e) return [];
     const kind = e.spec.kind;
-    const tabs = [{ id: 'site', label: 'Site' }, { id: 'access', label: 'Accès' }];
+    const tabs = [{ id: 'site', label: kind === 'port' ? 'Port' : 'Site' }, { id: 'access', label: 'Accès' }];
     if (kind === 'proxy') tabs.push({ id: 'paths', label: 'Chemins', count: e.spec.locations.length });
-    if (kind !== 'redirect') tabs.push({ id: 'options', label: 'Options' });
+    if (kind !== 'redirect' && kind !== 'port') tabs.push({ id: 'options', label: 'Options' });
     tabs.push({ id: 'preview', label: 'Aperçu', err: e.previewErr && !e.errTab });
     for (const t of tabs) if (t.id === e.errTab) t.err = true;
     return tabs;
@@ -193,6 +239,12 @@ export const editor = () => ({
   errorTab(msg) {
     const m = String(msg || '');
     const starts = (...p) => p.some((x) => m.startsWith(x));
+    // ports.rs: the name is above the tabs; the filters in Accès
+    if (this.edPort) {
+      if (starts('Port', 'Cible ', 'Le Caddyfile n')) return 'site';
+      if (starts('CrowdSec ') || /adresse|plage|IP/i.test(m.split(':')[0])) return 'access';
+      return '';
+    }
     // A path's own errors start with it: « /mcp : accès inconnu »
     if (m.startsWith('/') || starts('chemin ', 'cible invalide pour ', 'les chemins ') || /^\d+ chemins /.test(m)) return 'paths';
     if (starts('taille invalide', 'streaming et ')) return 'options';
@@ -210,7 +262,8 @@ export const editor = () => ({
   toggleHelp(k) { return TOGGLES.find((t) => t.key === k).help; },
 
   closeEditor() {
-    if (!this.ed || this.ed.saving) return;
+    // Escape with a confirmation above it (activation of the ports): that one only
+    if (!this.ed || this.ed.saving || this.confirm) return;
     previewAbort?.abort();
     clearTimeout(previewTimer);
     this.ed = null;
@@ -251,6 +304,29 @@ export const editor = () => ({
       sso: !!(this.info.snippets.sso && e.spec.sso),
       protect: this.info.snippets.public && e.protectOn ? { zone: e.zone.trim() || this.defaultZone(), rate: +e.rate || 600 } : null,
     };
+  },
+
+  /** The port relayed, as the server takes it */
+  readPort() {
+    const e = this.ed;
+    const f = e.pf;
+    return {
+      name: e.name.trim(),
+      port: /^\d+$/.test(f.port.trim()) ? Number(f.port.trim()) : 0,
+      udp: !!f.udp,
+      target: e.spec.upstream.trim(),
+      crowdsec: !!f.crowdsec,
+      allow: f.allow.split(/[\s,]+/).filter(Boolean),
+      disabled: !!f.disabled,
+      description: e.spec.description.trim(),
+    };
+  },
+  /** A port reachable from the whole Internet, with no filter */
+  edExposed() {
+    const e = this.ed;
+    if (!e || e.mode !== 'form') return false;
+    if (this.edPort) return !e.pf.crowdsec && !e.pf.allow.trim();
+    return !(e.spec.access || e.protectOn || e.spec.sso);
   },
 
   /** The name typed: the host follows it until typed itself */
@@ -297,7 +373,9 @@ export const editor = () => ({
     previewAbort?.abort();
     const ctl = (previewAbort = new AbortController());
     try {
-      const r = await api('POST', '/api/render', this.readSpec(), ctl.signal);
+      const r = this.edPort
+        ? await api('POST', '/api/ports/render', this.readPort(), ctl.signal)
+        : await api('POST', '/api/render', this.readSpec(), ctl.signal);
       if (this.ed !== e) return;
       e.preview = r.text;
       e.previewErr = false;
@@ -335,6 +413,7 @@ export const editor = () => ({
   },
 
   async saveSite() {
+    if (this.edPort) return this.savePort();
     const e = this.ed;
     const body = e.mode === 'form' ? { spec: this.readSpec() } : { raw: e.raw };
     e.saving = true;
@@ -354,6 +433,36 @@ export const editor = () => ({
       // The field refused shown, wherever it is
       const tab = this.errorTab(err.message);
       if (e.mode === 'form' && this.hasEdTab(tab)) {
+        e.errTab = tab;
+        this.openEdTab(tab);
+      }
+    }
+  },
+
+  async savePort() {
+    const e = this.ed;
+    const body = this.readPort();
+    e.error = '';
+    e.detail = '';
+    if (!Number.isInteger(body.port) || body.port < 1 || body.port > 65535) {
+      e.error = 'Port d’écoute invalide (1 à 65535)';
+      e.errTab = 'site';
+      return this.openEdTab('site');
+    }
+    e.saving = true;
+    try {
+      if (e.portOld) await api('PUT', '/api/ports/' + encodeURIComponent(e.portOld), body);
+      else await api('POST', '/api/ports', body);
+      this.toast(`${body.name} : port ${body.port}/${this.portProto(body)} enregistré · Caddy rechargé`);
+      e.saving = false;
+      if (this.ed === e) this.closeEditor();
+      if (this.conn !== 'on') await this.loadPorts();
+    } catch (err) {
+      e.error = err.message;
+      e.detail = err.detail;
+      e.saving = false;
+      const tab = this.errorTab(err.message);
+      if (this.hasEdTab(tab)) {
         e.errTab = tab;
         this.openEdTab(tab);
       }

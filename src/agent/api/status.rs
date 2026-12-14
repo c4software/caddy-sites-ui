@@ -21,7 +21,7 @@ pub async fn get(State(app): Shared) -> ApiResult {
     // now when nobody asked for a while (the checks had stopped)
     app.health.asked();
     if let Some(every) = app.cfg.health_interval {
-        if app.health.refresh(every.saturating_mul(2), || crate::agent::app::upstreams_of(&list)).await {
+        if app.health.refresh(every.saturating_mul(2), || app.upstreams()).await {
             app.push("health", &json!(app.health.snapshot()));
         }
     }
@@ -31,6 +31,10 @@ pub async fn get(State(app): Shared) -> ApiResult {
         for u in &site.features.upstreams {
             by_target.entry(u.as_str()).or_default().push(site.name.clone());
         }
+    }
+    let ports = app.port_targets();
+    for (name, target) in &ports {
+        by_target.entry(target.as_str()).or_default().push(format!("port {name}"));
     }
     let mut down: Vec<(&str, Vec<String>, i64, String)> = by_target
         .into_iter()

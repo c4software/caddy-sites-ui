@@ -76,10 +76,11 @@ agent (see [Several servers](#several-servers)). Coming from 0.x: [Migrating to 
     server errors, response time percentiles, volume, most requested paths, clients and countries (enough to
     do without a separate log analyser such as GoAccess);
   - animated graph clients → Caddy → sites.
-- **TCP/UDP ports** (page *Ports TCP/UDP*): Caddy relays a port as is (SSH, a database…) with the
-  [caddy-l4](https://github.com/mholt/caddy-l4) module, optionally only for some addresses and refusing those
-  CrowdSec bans. The entries are written to `layer4.caddy`, imported in the global options; the page says
-  whether Docker publishes each port on Caddy's container, and gives the line to add when it does not.
+- **TCP/UDP ports** (a kind of site, *Port TCP/UDP* in the form, in the site list with a filter by kind):
+  Caddy relays a port as is (SSH, a database…) with the [caddy-l4](https://github.com/mholt/caddy-l4) module,
+  optionally only for some addresses and refusing those CrowdSec bans; TCP targets are checked like the sites'.
+  The entries are written to `layer4.caddy`, imported in the global options; the list says whether Docker
+  publishes each port on Caddy's container, and gives the line to add when it does not.
 - **Login, if you want one**: OpenID Connect (code flow with PKCE, users or groups let in), or one user and
   password from the environment; or none, behind Caddy's own protection as before (see *Login*).
 - **MCP server** for an agent: the state, sites, traffic, logs and certificates, and for a token with that right
@@ -204,7 +205,7 @@ conf/
 ├── Caddyfile              global options (admin socket, ACME e-mail), imports the rest
 ├── snippets.caddy         (base): JSON access log + headers; (local): private networks only
 ├── caddy-sites-ui.json    settings edited from the page
-├── layer4.caddy           TCP/UDP ports relayed by Caddy (page Ports TCP/UDP), imported by the global options
+├── layer4.caddy           TCP/UDP ports relayed by Caddy (Sites, kind Port TCP/UDP), imported by the global options
 └── sites/
     └── caddy-ui.caddy     the page itself, when UI_HOST is set
 ```
@@ -232,8 +233,8 @@ Then run the agent and the central as in the compose file above, and for the age
    Blocking addresses needs the block snippet imported by your base snippets and `order abort first` in
    the global options (otherwise Caddy aborts after redirections and `forward_auth`): the **Blocages**
    page does both in one checked change. New installations have them already.
-   Relayed TCP/UDP ports need `import layer4.caddy` in the global options (the **Ports TCP/UDP** page adds
-   it) and a Caddy with caddy-l4 (the published image has it); publish each port on Caddy's container.
+   Relayed TCP/UDP ports need `import layer4.caddy` in the global options (the **Sites** page adds it,
+   the first time a port is relayed) and a Caddy with caddy-l4 (the published image has it); publish each port on Caddy's container.
    For container suggestions in the form, give read access to the Docker API: preferably a socket proxy
    that only allows listing containers (`DOCKER_HOST=tcp://docker-proxy:2375`, e.g. `CONTAINERS=1` with
    tecnativa/docker-socket-proxy), or the socket itself mounted read-only (`/var/run/docker.sock:ro`,

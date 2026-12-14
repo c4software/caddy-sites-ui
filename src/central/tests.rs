@@ -36,6 +36,7 @@ async fn agent_read_only() {
     assert_eq!(send("POST", "/api/reload").await.status(), StatusCode::FORBIDDEN);
     assert_eq!(send("DELETE", "/api/sites/x").await.status(), StatusCode::FORBIDDEN);
     assert_ne!(send("POST", "/api/render").await.status(), StatusCode::FORBIDDEN);
+    assert_ne!(send("POST", "/api/ports/render").await.status(), StatusCode::FORBIDDEN);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

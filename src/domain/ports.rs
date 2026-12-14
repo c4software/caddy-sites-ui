@@ -51,11 +51,11 @@ pub struct Port {
     pub description: String,
 }
 
-/// The setup route takes this one
-const RESERVED: &str = "setup";
+/// Routes under /api/ports take these
+const RESERVED: [&str; 2] = ["setup", "render"];
 
 pub fn ok_name(n: &str) -> bool {
-    n != RESERVED
+    !RESERVED.contains(&n)
         && !n.is_empty() && n.len() <= 40 && n.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit()) && n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
@@ -144,7 +144,7 @@ pub fn ours(text: &str) -> bool {
 }
 
 pub fn render(list: &[Port]) -> String {
-    let mut out = format!("{HEADER}# du Caddyfile. Écrit par caddy-sites-ui (page Ports) : ne pas modifier à la main.\n");
+    let mut out = format!("{HEADER}# du Caddyfile. Écrit par caddy-sites-ui (ports relayés de la page Sites) : ne pas modifier à la main.\n");
     let on: Vec<&Port> = list.iter().filter(|p| !p.disabled).collect();
     if on.is_empty() {
         return out;
@@ -205,7 +205,7 @@ pub fn with_import(caddyfile: &str) -> Result<String, String> {
         return Ok(caddyfile.to_string());
     }
     let nodes = parse(caddyfile)?;
-    let line = format!("\t# Ports TCP/UDP (page Ports)\n\timport {FILE}\n");
+    let line = format!("\t# Ports TCP/UDP relayés (page Sites)\n\timport {FILE}\n");
     let Some(g) = global(&nodes) else {
         return Ok(format!("{{\n{line}}}\n\n{caddyfile}"));
     };
@@ -269,7 +269,7 @@ mod tests {
         let cf = "# options\n{\n\tadmin off\n\tcrowdsec {\n\t\tapi_key x\n\t}\n}\n\nimport snippets.caddy\n";
         assert!(!imported(cf) && has_crowdsec(cf));
         let new = with_import(cf).unwrap();
-        assert!(new.contains("\t}\n\t# Ports TCP/UDP (page Ports)\n\timport layer4.caddy\n}\n\nimport snippets.caddy"), "{new}");
+        assert!(new.contains("\t}\n\t# Ports TCP/UDP relayés (page Sites)\n\timport layer4.caddy\n}\n\nimport snippets.caddy"), "{new}");
         assert!(imported(&new));
         assert_eq!(with_import(&new).unwrap(), new);
         let bare = with_import("import sites/*.caddy\n").unwrap();

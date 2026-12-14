@@ -23,7 +23,7 @@ pub fn bootstrap(admin: &str, email: &str, log_path: &str, sites_subdir: &str) -
     let caddyfile = format!(
         "# Options globales de Caddy. Créé par caddy-sites-ui ; les sites sont dans {sites_subdir}/,\n\
          # les briques communes dans snippets.caddy.\n\
-         {{\n\torder abort first\n\tadmin {admin}\n{email}\t# Ports TCP/UDP (page Ports)\n\timport {l4}\n}}\n\n\
+         {{\n\torder abort first\n\tadmin {admin}\n{email}\t# Ports TCP/UDP relayés (page Sites)\n\timport {l4}\n}}\n\n\
          import snippets.caddy\n\
          import {sites_subdir}/*.caddy\n",
         l4 = crate::domain::ports::FILE,
