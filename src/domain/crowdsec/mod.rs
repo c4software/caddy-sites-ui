@@ -5,6 +5,8 @@
 //! of headers, arguments, bodies; secrets were seen there). Only named fields
 //! are read here, and the path loses its query string: nothing else leaves.
 
+pub mod hub;
+
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;

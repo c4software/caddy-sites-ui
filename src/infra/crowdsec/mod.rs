@@ -5,6 +5,8 @@
 //! `cscli machines add caddy-sites-ui --password …` on the `CrowdSec` side.
 //! The bouncer in Caddy drops a lifted ban at its next pull.
 
+pub mod hub;
+
 use crate::config::LapiCfg;
 use serde::Serialize;
 use serde_json::{json, Value};

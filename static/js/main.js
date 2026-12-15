@@ -17,6 +17,7 @@ import { stats } from './state/stats.js';
 import { palette } from './state/palette.js';
 import { blocks } from './state/blocks.js';
 import { crowdsec } from './state/crowdsec.js';
+import { rules } from './state/rules.js';
 import { ports } from './state/ports.js';
 import { dashboard } from './state/dashboard.js';
 import { visual } from './state/visual.js';
@@ -24,7 +25,7 @@ import { geomap } from './views/geomap.js';
 import { graph } from './views/graph.js';
 
 // Parts of every page and of list rows: fetched at once, before Alpine starts
-preload(['sidebar', 'editor', 'confirm', 'toasts', 'site-traffic', 'site-actions', 'feed-filters', 'map-legend', 'history', 'restore', 'traffic-tabs', 'block-dialog', 'alert-dialog', 'palette', 'site-log'].map((p) => `/views/parts/${p}.html`));
+preload(['sidebar', 'editor', 'confirm', 'toasts', 'site-traffic', 'site-actions', 'feed-filters', 'map-legend', 'history', 'restore', 'traffic-tabs', 'block-dialog', 'alert-dialog', 'rule-dialog', 'palette', 'site-log'].map((p) => `/views/parts/${p}.html`));
 
 document.addEventListener('alpine:init', () => {
   const Alpine = window.Alpine;
@@ -32,5 +33,5 @@ document.addEventListener('alpine:init', () => {
   mountDirective(Alpine, { map: geomap, graph });
   // A row's traffic, under its name (the CSP build takes no getter in x-data)
   Alpine.data('siteTraffic', () => ({ get st() { return this.trafficOf(this.s); } }));
-  Alpine.data('ui', () => compose(core(), sites(), feed(), visual(), editor(), history(), backups(), certs(), stats(), blocks(), crowdsec(), ports(), dashboard(), settings(), palette()));
+  Alpine.data('ui', () => compose(core(), sites(), feed(), visual(), editor(), history(), backups(), certs(), stats(), blocks(), crowdsec(), rules(), ports(), dashboard(), settings(), palette()));
 });

@@ -119,6 +119,8 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
         .route("/api/crowdsec/unban", post(crowdsec::unban))
         .route("/api/crowdsec/waf", get(crowdsec::waf))
         .route("/api/crowdsec/alerts/{id}", get(crowdsec::alert))
+        .route("/api/crowdsec/rules", get(crowdsec::rules))
+        .route("/api/crowdsec/rule", get(crowdsec::rule))
         .route("/api/ports", get(ports::list).post(ports::create))
         .route("/api/ports/setup", post(ports::setup))
         .route("/api/ports/render", post(ports::render))

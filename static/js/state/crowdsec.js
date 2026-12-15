@@ -10,6 +10,7 @@ export const BLOCK_TABS = [
   ['manuel', 'Mes blocages'],
   ['bans', 'Bans CrowdSec'],
   ['appsec', 'Requêtes AppSec'],
+  ['regles', 'Règles'],
   ['liste', 'Liste blanche'],
 ];
 
@@ -53,10 +54,15 @@ export const crowdsec = () => ({
   alIp: '',
   alWhy: '',
 
-  /** CrowdSec's tabs, when the agent reaches it */
-  blTabs() { return this.cs && this.cs.configured ? BLOCK_TABS : BLOCK_TABS.slice(0, 1); },
+  /** CrowdSec's tabs, when the agent reaches it; its rules alone, when only its files are mounted */
+  blTabs() {
+    const cs = this.cs;
+    if (cs && cs.configured) return BLOCK_TABS;
+    return BLOCK_TABS.filter((t) => t[0] === 'manuel' || (cs && cs.files && t[0] === 'regles'));
+  },
   openBlTab(id) {
     this.blTab = id;
+    if (id === 'regles') this.rulesTab();
     this.$nextTick(() => this.centerTab(this.$refs.blTabs));
   },
   /** Arrows, Home and End move between the tabs */
@@ -154,7 +160,7 @@ export const crowdsec = () => ({
     if (from && from.isConnected) from.focus();
   },
   /** Escape closes it, unless a dialog above it is open */
-  alertEscape() { if (!this.confirm && !this.pal) this.closeAlert(); },
+  alertEscape(e) { if (!e.csDone && !this.confirm && !this.pal && !this.csRule) this.closeAlert(); },
   alertD() { return (this.csAlert && this.csAlert.d) || null; },
   /** Out of band: only seen, the scenario is a score and the rules say more */
   alertOob() { const d = this.alertD(); return !!d && d.kind === 'waf' && !d.inband; },
@@ -194,6 +200,13 @@ export const crowdsec = () => ({
     if (!d || !d.capacity) return '';
     return `se déclenche au-delà de ${d.capacity} événement${d.capacity > 1 ? 's' : ''}` + (d.leakspeed ? `, un s’effaçant toutes les ${d.leakspeed}` : '');
   },
+  /** A card to open: the scenario, or the rule (an out-of-band match: its rules) */
+  alertCanOpen() {
+    const d = this.alertD();
+    if (!d || !d.scenario) return false;
+    if (d.kind === 'waf') return !this.alertOob() || d.rules.length > 0;
+    return d.kind === 'crowdsec';
+  },
   /** The rule's page (AppSec) or the scenario's on the hub */
   alertHub() {
     const d = this.alertD();
@@ -229,7 +242,7 @@ export const crowdsec = () => ({
     const [b, a] = await Promise.allSettled([api('GET', '/api/crowdsec/bans'), api('GET', '/api/crowdsec/allowlists')]);
     this.cs = b.status === 'fulfilled' ? b.value : { configured: true, error: b.reason.message, bans: [] };
     this.al = a.status === 'fulfilled' ? a.value : { configured: true, error: a.reason.message, lists: [] };
-    if (!this.cs.configured) this.blTab = 'manuel';
+    if (!this.blTabs().some((t) => t[0] === this.blTab)) this.blTab = 'manuel';
   },
   /** Every allowlisted address, with its list */
   get alItems() { return ((this.al && this.al.lists) || []).flatMap((l) => l.items.map((i) => ({ ...i, list: l.name, key: l.name + ' ' + i.value }))); },

@@ -1,5 +1,5 @@
 <!-- A CrowdSec alert in detail: why an address was banned, why a request was refused -->
-<div x-show="csAlert" x-transition.opacity class="fixed inset-0 z-[1040] bg-black/70 backdrop-blur-sm py-10 px-4 overflow-y-auto" @mousedown.self="closeAlert()" @keydown.escape.window="alertEscape()">
+<div x-show="csAlert" x-transition.opacity class="fixed inset-0 z-[1040] bg-black/70 backdrop-blur-sm py-10 px-4 overflow-y-auto" @mousedown.self="closeAlert()" @keydown.escape.window="alertEscape($event)">
   <template x-if="csAlert">
     <div role="dialog" aria-modal="true" aria-labelledby="alert-title" class="mx-auto max-w-4xl rounded-xl border border-neutral-800 bg-neutral-900 shadow-2xl p-6 space-y-4">
       <div class="flex items-start gap-3">
@@ -23,18 +23,15 @@
             <dd class="text-neutral-300" x-text="alertWhen()"></dd>
             <dt x-show="csAlert.d.capacity" class="text-neutral-500">Seuil</dt>
             <dd x-show="csAlert.d.capacity" class="text-neutral-300" x-text="alertThreshold()"></dd>
-            <dt x-show="alertHub()" class="text-neutral-500">Fiche</dt>
-            <dd x-show="alertHub()"><a :href="alertHub()" target="_blank" rel="noopener noreferrer" class="text-emerald-400 hover:underline">Hub CrowdSec ↗</a> <span class="text-xs text-neutral-500" x-show="csAlert.d.version" x-text="'version ' + csAlert.d.version"></span></dd>
+            <dt x-show="alertCanOpen() || alertHub()" class="text-neutral-500">Fiche</dt>
+            <dd x-show="alertCanOpen() || alertHub()"><button type="button" x-show="alertCanOpen()" @click="alertOpenRule()" class="text-emerald-400 hover:underline" x-text="csAlert.d.kind === 'waf' ? 'Voir la règle' : 'Voir le scénario'"></button> <a x-show="alertHub()" :href="alertHub()" target="_blank" rel="noopener noreferrer" class="ml-2 text-neutral-400 hover:text-emerald-400 hover:underline">Hub CrowdSec ↗</a> <span class="text-xs text-neutral-500" x-show="csAlert.d.version" x-text="'version ' + csAlert.d.version"></span></dd>
           </dl>
 
           <div x-show="csAlert.d.rules.length && (csAlert.d.kind !== 'waf' || alertOob())" class="space-y-1">
             <div class="text-sm text-neutral-300">Règles AppSec en cause</div>
             <div class="flex flex-wrap gap-2">
               <template x-for="r in csAlert.d.rules" :key="r">
-                <span class="rounded-full border border-neutral-700 px-3 py-1 text-xs">
-                  <a x-show="ruleHub(r)" :href="ruleHub(r)" target="_blank" rel="noopener noreferrer" class="text-neutral-300 hover:text-emerald-400 hover:underline" title="Fiche de la règle sur le hub CrowdSec" x-text="ruleName(r)"></a>
-                  <span x-show="!ruleHub(r)" class="text-neutral-300" x-text="ruleName(r)"></span>
-                </span>
+                <button type="button" @click="openRule('appsec', r)" class="rounded-full border border-neutral-700 px-3 py-1 text-xs text-neutral-300 hover:border-neutral-500 hover:text-emerald-400" title="Fiche de la règle" x-text="ruleName(r)"></button>
               </template>
             </div>
           </div>

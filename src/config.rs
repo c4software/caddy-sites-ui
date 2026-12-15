@@ -122,6 +122,8 @@ pub struct Config {
     pub caddy_container: String,
     /// `CrowdSec`'s local API as a machine, for its bans; none without its credentials
     pub crowdsec: Option<LapiCfg>,
+    /// `CrowdSec`'s files mounted read only, for the rules it loads; none: not listed
+    pub crowdsec_dir: Option<PathBuf>,
     /// Seconds between two checks of the targets; none: not checked
     pub health_interval: Option<i64>,
     pub base_domain: String,
@@ -364,6 +366,7 @@ impl Config {
                 }),
                 _ => None,
             },
+            crowdsec_dir: opt("CROWDSEC_CONFIG_DIR").map(PathBuf::from),
             health_interval: match env("HEALTH_INTERVAL", "30").parse::<u64>() {
                 Ok(0) => None,
                 Ok(s) => Some(i64::try_from(s.max(5)).unwrap_or(i64::MAX)),

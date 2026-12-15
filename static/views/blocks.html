@@ -136,6 +136,58 @@
       <p x-show="waf && !waf.error && !waf.blocks.length" class="text-sm text-neutral-500" x-text="wafIp ? 'Aucune requête de cette adresse vue par le pare-feu applicatif sur la période.' : 'Aucune requête vue par le pare-feu applicatif sur la période.'"></p>
     </section>
 
+    <section role="tabpanel" id="panel-regles" aria-labelledby="tab-regles" x-show="blTab === 'regles'" class="max-w-6xl space-y-3">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <h2 class="font-semibold">Règles chargées par CrowdSec</h2>
+        <span class="text-sm text-neutral-500" x-show="rl && rl.rules.length" x-text="rlSummary()"></span>
+        <button @click="loadRules()" class="btn text-xs text-neutral-300" :disabled="rlBusy">Actualiser</button>
+        <div x-show="rl && rl.rules.length" class="ml-auto flex flex-wrap items-center gap-2">
+          <select x-model="rlGroup" class="inp py-1.5 text-sm" aria-label="Groupe de règles">
+            <template x-for="[id, label] in RULE_GROUPS" :key="id">
+              <option :value="id" x-text="label + ' (' + rlCount(id) + ')'"></option>
+            </template>
+          </select>
+          <input x-model="rlQ" class="inp w-56" placeholder="Filtrer : nom, CVE, description" autocomplete="off" aria-label="Filtrer les règles">
+        </div>
+      </div>
+      <p x-show="rlBusy && !rl" class="text-sm text-neutral-500">Lecture des règles…</p>
+      <div x-show="rl && !rl.configured" class="rounded-md border border-neutral-800 bg-neutral-900/50 px-4 py-3 text-sm text-neutral-400 space-y-2">
+        <div class="font-medium text-neutral-200">Fichiers de CrowdSec non montés</div>
+        <p>Pour lister les règles AppSec et les scénarios installés, et lire leurs fiches, montez en lecture seule ces dossiers de CrowdSec dans l'agent (ses identifiants restent hors de portée), puis indiquez <code class="text-neutral-300">CROWDSEC_CONFIG_DIR=/crowdsec</code> :</p>
+        <pre class="rounded bg-neutral-950 px-3 py-2 font-mono text-xs text-neutral-200 whitespace-pre overflow-x-auto">- ./crowdsec/config/hub:/crowdsec/hub:ro
+- ./crowdsec/config/appsec-rules:/crowdsec/appsec-rules:ro
+- ./crowdsec/config/appsec-configs:/crowdsec/appsec-configs:ro
+- ./crowdsec/config/scenarios:/crowdsec/scenarios:ro
+- ./crowdsec/acquis.yaml:/crowdsec/acquis.yaml:ro</pre>
+        <p>Sans ces fichiers, chaque règle reste consultable sur le hub CrowdSec depuis les autres onglets.</p>
+      </div>
+      <div x-show="rlProblem()" class="rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200" x-text="rlProblem()"></div>
+      <div x-show="rl && rl.error" class="rounded-md border border-rose-800 bg-rose-950/60 px-4 py-3 text-sm text-rose-200" x-text="rl && rl.error"></div>
+
+      <div x-show="rlConfigs().length" class="text-sm text-neutral-400">
+        <span class="text-neutral-500">Configurations AppSec :</span>
+        <template x-for="c in rlConfigs()" :key="c.name">
+          <span class="mr-3"><span :class="c.loaded ? 'text-neutral-200' : 'text-neutral-500'" x-text="ruleName(c.name)"></span> <span class="text-xs" :class="c.loaded ? 'text-emerald-400' : 'text-neutral-600'" x-text="c.loaded ? '(chargée)' : '(installée)'"></span></span>
+        </template>
+      </div>
+      <p x-show="rl && rl.skipped" class="text-xs text-neutral-500" x-text="(rl && rl.skipped) + ' fichier(s) ignoré(s) : lien hors du hub, cassé ou fichier trop gros.'"></p>
+
+      <table x-show="rl && rl.rules.length" class="w-full text-sm">
+        <thead><tr class="text-left text-[11px] uppercase tracking-wider text-neutral-500"><th class="py-2 pr-3 font-medium">Règle</th><th class="py-2 pr-3 font-medium">Ce qu'elle détecte</th><th class="py-2 pr-3 font-medium">Effet</th><th class="py-2 pr-3 font-medium text-right" title="Requêtes (AppSec, période de l'onglet Requêtes AppSec) ou bans en cours (scénarios)">Ici</th></tr></thead>
+        <tbody>
+          <template x-for="r in rlShown()" :key="r.kind + ':' + r.name + (r.local ? ':local' : '')">
+            <tr class="border-t border-neutral-900 align-top">
+              <td class="py-1.5 pr-3"><button type="button" @click="openRule(r.kind, r.name)" class="text-left text-neutral-200 hover:text-emerald-400 hover:underline break-all" title="Fiche de la règle" x-text="ruleName(r.name)"></button> <span x-show="r.local" class="text-[11px] text-neutral-500">locale</span></td>
+              <td class="py-1.5 pr-3 text-neutral-400"><span x-text="r.label || r.description"></span> <span class="text-xs text-neutral-500" x-text="r.cves.join(' ')"></span></td>
+              <td class="py-1.5 pr-3 whitespace-nowrap"><span class="rounded px-1.5 py-0.5 text-[11px]" :class="modeClass(r.mode)" x-text="modeLabel(r.mode)"></span></td>
+              <td class="py-1.5 pr-3 text-right tabular-nums text-neutral-400" x-text="ruleHits(r) || ''"></td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+      <p x-show="rl && rl.configured && !rl.code && !rl.error && rl.rules.length && !rlRows().length" class="text-sm text-neutral-500">Aucune règle ne correspond au filtre.</p>
+    </section>
+
     <section role="tabpanel" id="panel-liste" aria-labelledby="tab-liste" x-show="blTab === 'liste' && al && al.configured" class="max-w-5xl space-y-3">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h2 class="font-semibold">Liste blanche CrowdSec</h2>

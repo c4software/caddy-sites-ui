@@ -83,6 +83,8 @@ agent (see [Several servers](#several-servers)). Coming from 0.x: [Migrating to 
       arguments, bodies) that may hold secrets;
     - its allowlist (`cscli allowlists`), read only: CrowdSec's API cannot change it yet, so the page
       gives the `cscli` command to run;
+    - the rules it loads (AppSec rules and scenarios, see [CrowdSec](#crowdsec)), whether each refuses,
+      only sees, bans or is not loaded, with a card for each: description, CVE, threshold, its file;
     - why, in a dialog opened from a ban's reason or a request's rule: the scenario (its threshold) or
       the AppSec rule, the AppSec rules behind an AppSec ban, and the requests behind the alert (method,
       host and path only, the first 50), with a link to the hub;
@@ -704,6 +706,7 @@ claude mcp add --transport http caddy https://caddy.example.com/mcp --header "Au
 | `CADDY_CONTAINER` | `caddy` | Caddy's container (name or Compose service), for the ports it publishes |
 | `CROWDSEC_MACHINE_ID`, `CROWDSEC_MACHINE_PASSWORD` | — | A machine of CrowdSec's local API (`cscli machines add caddy-sites-ui --password … -f /dev/null`): its bans, AppSec's refused requests and its allowlist in tabs of the Blocages page; off without them |
 | `CROWDSEC_LAPI_URL` | `http://crowdsec:8080` | CrowdSec's local API, reached by the agent |
+| `CROWDSEC_CONFIG_DIR` | — | CrowdSec's files mounted read only (see [CrowdSec](#crowdsec)): the rules and scenarios it loads in the Blocages page; off without it |
 | `BASE_DOMAIN` | `example.com` | suggested suffix for new sites |
 | `HOME_NAME`, `HOME_LAT`, `HOME_LON` | `Caddy`, Paris | server position on the map |
 | `LISTEN` | `0.0.0.0:8080` | |
@@ -740,6 +743,40 @@ put back if Caddy refuses it. Files are written atomically and keep the owner of
 the agent runs as root for that `chown` and to reach Caddy's admin socket; the central leaves root for user
 10001 at its start. On `docker stop`, a change
 being applied is finished first. The container's healthcheck reads `/healthz`.
+
+## CrowdSec
+
+The Blocages page reads CrowdSec in two ways, both optional:
+
+- its local API, as a machine (`CROWDSEC_MACHINE_ID`, `CROWDSEC_MACHINE_PASSWORD`, made with
+  `cscli machines add caddy-sites-ui --password … -f /dev/null`): bans, lifting them, the requests AppSec
+  refused or saw, the detail of an alert, the allowlist;
+- its files, mounted read only, for the **Règles** tab: every AppSec rule and scenario installed, whether
+  each refuses requests (in band), only sees them (out of band), bans (scenarios) or is not loaded, and each
+  one's card (description, CVE, ATT&CK techniques, threshold, the file as written). With CrowdSec's
+  configuration in `./crowdsec/config` and its `acquis.yaml` next to it:
+
+```yaml
+  caddy-agent:
+    environment:
+      CROWDSEC_CONFIG_DIR: /crowdsec
+    volumes:
+      - ./crowdsec/config/hub:/crowdsec/hub:ro
+      - ./crowdsec/config/appsec-rules:/crowdsec/appsec-rules:ro
+      - ./crowdsec/config/appsec-configs:/crowdsec/appsec-configs:ro
+      - ./crowdsec/config/scenarios:/crowdsec/scenarios:ro
+      - ./crowdsec/acquis.yaml:/crowdsec/acquis.yaml:ro
+```
+
+Only these are mounted: CrowdSec's credentials (`local_api_credentials.yaml`, `online_api_credentials.yaml`)
+stay out of the agent's reach. The links CrowdSec writes in `appsec-rules/` and the others point to absolute
+paths of its own container: the agent reads them again under the `hub/` mounted, and never outside it. The
+hub's files are root's (mode 600): the agent, which runs as root, reads them. A file not linked to the hub is
+shown as a local rule, with its text.
+
+CrowdSec's alerts keep pieces of the request that fired them (headers, arguments, bodies, user agent), where
+secrets were seen. The page, its API and the MCP tools never show them: only the method, host, path without
+its query string, status and the names of the zones that matched.
 
 ## Build
 

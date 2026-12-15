@@ -3,7 +3,9 @@
 
 use super::Shared;
 use crate::domain::blocks;
+use crate::domain::crowdsec::hub::Kind;
 use crate::domain::crowdsec::{alert_detail_of, rule_counts, waf_blocks_of};
+use crate::infra::crowdsec::hub;
 use crate::http::error::{bad, ApiError, ApiResult};
 use axum::http::StatusCode;
 use axum::extract::{Path, Query, State};
@@ -16,14 +18,16 @@ const WAF_HOURS: [u32; 2] = [24, 168];
 /// Alerts read at most
 const WAF_MAX: usize = 1000;
 
-/// `CrowdSec`'s bans: { configured, error, bans }
+/// `CrowdSec`'s bans: { configured, files, error, bans } (files: its files
+/// are mounted, for the rules, with or without the local API)
 pub async fn bans(State(app): Shared) -> ApiResult {
+    let files = app.cfg.crowdsec_dir.is_some();
     let Some(lapi) = app.lapi.clone() else {
-        return Ok(Json(json!({ "configured": false, "bans": [] })));
+        return Ok(Json(json!({ "configured": false, "files": files, "bans": [] })));
     };
     match tokio::task::spawn_blocking(move || lapi.bans()).await.map_err(|e| bad(e.to_string()))? {
-        Ok(b) => Ok(Json(json!({ "configured": true, "bans": b }))),
-        Err(e) => Ok(Json(json!({ "configured": true, "error": e, "bans": [] }))),
+        Ok(b) => Ok(Json(json!({ "configured": true, "files": files, "bans": b }))),
+        Err(e) => Ok(Json(json!({ "configured": true, "files": files, "error": e, "bans": [] }))),
     }
 }
 
@@ -111,5 +115,37 @@ pub async fn alert(State(app): Shared, Path(id): Path<i64>) -> ApiResult {
     match read {
         Some(a) => Ok(Json(json!(alert_detail_of(&a)))),
         None => Err(ApiError::new(StatusCode::NOT_FOUND, "Alerte inconnue : CrowdSec ne garde ses alertes que quelques jours", "").coded("alert_gone", None)),
+    }
+}
+
+/// The rules and scenarios `CrowdSec` has installed, and how each runs:
+/// { configured, code, configs, rules, skipped }
+pub async fn rules(State(app): Shared) -> ApiResult {
+    let Some(dir) = app.cfg.crowdsec_dir.clone() else {
+        return Ok(Json(json!({ "configured": false, "configs": [], "rules": [] })));
+    };
+    match tokio::task::spawn_blocking(move || hub::installed(&dir)).await.map_err(|e| bad(e.to_string()))? {
+        Ok(i) => Ok(Json(json!({ "configured": true, "configs": i.configs, "rules": i.rules, "skipped": i.skipped }))),
+        Err(code) => Ok(Json(json!({ "configured": true, "code": code, "configs": [], "rules": [] }))),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct RuleQuery {
+    kind: String,
+    name: String,
+}
+
+/// One rule or scenario: what the list says of it, and its file as written
+pub async fn rule(State(app): Shared, Query(q): Query<RuleQuery>) -> ApiResult {
+    let kind = Kind::parse(&q.kind).ok_or_else(|| bad("Type de règle inconnu (appsec ou scenario)"))?;
+    let dir = app.cfg.crowdsec_dir.clone().ok_or_else(|| bad("Fichiers de CrowdSec non montés (CROWDSEC_CONFIG_DIR)").coded("no_config_dir", None))?;
+    let name = q.name;
+    let found = tokio::task::spawn_blocking(move || hub::rule(&dir, kind, &name)).await.map_err(|e| bad(e.to_string()))?;
+    match found {
+        Ok(Some((rule, content))) => Ok(Json(json!({ "rule": rule, "content": content }))),
+        Ok(None) => Err(ApiError::new(StatusCode::NOT_FOUND, "Règle non installée sur ce serveur", "").coded("rule_unknown", None)),
+        Err(hub::Problem::Unreadable) => Err(bad("Fichiers de CrowdSec illisibles par l'agent").coded("unreadable", None)),
+        Err(hub::Problem::Missing) => Err(bad("Fichiers de CrowdSec non montés (CROWDSEC_CONFIG_DIR)").coded("no_config_dir", None)),
     }
 }
