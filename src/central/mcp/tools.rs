@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 /// Every tool, those that change included (checked against `tools` by a test)
-pub(super) const NAMES: [&str; 21] = [
+pub(super) const NAMES: [&str; 25] = [
     "list_servers",
     "status",
     "overview",
@@ -20,6 +20,10 @@ pub(super) const NAMES: [&str; 21] = [
     "list_blocks",
     "list_crowdsec_bans",
     "list_crowdsec_allowlists",
+    "list_appsec_blocks",
+    "crowdsec_alert",
+    "list_crowdsec_rules",
+    "crowdsec_rule",
     "list_ports",
     "history",
     "recent_requests",
@@ -57,7 +61,7 @@ fn location_schema() -> Value {
     json!({ "type": "array", "description": "proxy: paths with their own target and/or access (e.g. one path reachable from the Internet), the site's options; path /api covers /api and /api/…, not /apiv2; no trailing /", "items": { "type": "object", "properties": { "path": { "type": "string" }, "upstream": { "type": "string", "description": "empty: the site's target" }, "access": { "type": ["object", "null"], "description": "absent or null: the site's access; else access (snippet, empty for the Internet), sso, protect", "properties": { "access": { "type": "string" }, "sso": { "type": "boolean" }, "protect": { "type": ["object", "null"], "properties": { "zone": { "type": "string" }, "rate": { "type": "integer" } }, "required": ["zone", "rate"] } } } }, "required": ["path"] } })
 }
 
-fn tool(name: &str, title: &str, description: &str, props: Value, required: &[&str], write: bool) -> Value {
+pub(super) fn tool(name: &str, title: &str, description: &str, props: Value, required: &[&str], write: bool) -> Value {
     let mut t = json!({
         "name": name,
         "title": title,
@@ -103,11 +107,10 @@ pub(super) fn tools(write: bool, raw: bool) -> Vec<Value> {
         ),
         tool("list_certificates", "Certificates", "Certificates Caddy holds, the sites they serve, and hosts without one.", json!({}), &[], false),
         tool("list_blocks", "Blocked addresses", "Addresses and ranges refused by Caddy, with reason and end.", json!({}), &[], false),
-        tool("list_crowdsec_bans", "CrowdSec bans", "Active bans decided by this server's CrowdSec (community lists left out), with scenario and time left; when the agent has CrowdSec credentials.", json!({}), &[], false),
-        tool("list_crowdsec_allowlists", "CrowdSec allowlists", "Addresses this server's CrowdSec never bans (cscli allowlists); when the agent has CrowdSec credentials.", json!({}), &[], false),
         tool("list_ports", "Relayed TCP/UDP ports", "Ports Caddy relays as is (caddy-l4), their targets and filters, and whether Docker publishes them.", json!({}), &[], false),
         tool("history", "Change history", "Files with a history, or the versions of one file.", json!({ "file": { "type": "string", "description": "e.g. sites/app.caddy" } }), &[], false),
     ];
+    list.extend(super::crowdsec::read_tools());
     if write {
         let spec = json!({
             "type": "object",
@@ -154,8 +157,8 @@ pub(super) fn tools(write: bool, raw: bool) -> Vec<Value> {
                 true,
             ),
             tool("unblock_ip", "Unblock an address", "Takes an address or range out of the blocks.", json!({ "ip": { "type": "string" } }), &["ip"], true),
-            tool("lift_crowdsec_ban", "Lift a CrowdSec ban", "Takes out every CrowdSec decision on an address (community lists included); Caddy drops it at its next pull.", json!({ "ip": { "type": "string" } }), &["ip"], true),
         ]);
+        list.extend(super::crowdsec::write_tools());
     }
     list
 }
@@ -196,11 +199,11 @@ fn server_of(app: &App, grant: &Grant, args: &Value) -> Result<String, Fail> {
     }
 }
 
-fn arg_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+pub(super) fn arg_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key).and_then(Value::as_str)
 }
 
-fn need<'a>(args: &'a Value, key: &str) -> Result<&'a str, Fail> {
+pub(super) fn need<'a>(args: &'a Value, key: &str) -> Result<&'a str, Fail> {
     arg_str(args, key).filter(|s| !s.is_empty()).ok_or_else(|| Fail::Params(format!("argument {key} attendu")))
 }
 
@@ -325,8 +328,6 @@ async fn on_server(app: &Arc<App>, grant: &Grant, tool: &str, args: &Value, srv:
         "list_certificates" => api(app, grant, &srv, Method::GET, "/api/certs", None).await,
         "list_blocks" => api(app, grant, &srv, Method::GET, "/api/blocks", None).await,
         "list_ports" => api(app, grant, &srv, Method::GET, "/api/ports", None).await,
-        "list_crowdsec_bans" => api(app, grant, &srv, Method::GET, "/api/crowdsec/bans", None).await,
-        "list_crowdsec_allowlists" => api(app, grant, &srv, Method::GET, "/api/crowdsec/allowlists", None).await,
         "history" => history(app, &srv, arg_str(args, "file")).await,
         "create_site" => {
             let enabled = args.get("enabled").and_then(Value::as_bool).unwrap_or(true);
@@ -351,7 +352,7 @@ async fn on_server(app: &Arc<App>, grant: &Grant, tool: &str, args: &Value, srv:
             api(app, grant, &srv, Method::POST, "/api/blocks", Some(body)).await
         }
         "unblock_ip" => api(app, grant, &srv, Method::POST, "/api/blocks/remove", Some(json!({ "ip": need(args, "ip")? }))).await,
-        "lift_crowdsec_ban" => api(app, grant, &srv, Method::POST, "/api/crowdsec/unban", Some(json!({ "ip": need(args, "ip")? }))).await,
+        t if super::crowdsec::READS.contains(&t) || super::crowdsec::WRITES.contains(&t) => super::crowdsec::call(app, grant, t, args, &srv).await,
         _ => Err(Fail::Params(format!("outil inconnu : {tool}"))),
     }
 }

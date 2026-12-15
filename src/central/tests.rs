@@ -303,6 +303,16 @@ async fn mcp_client_flow() {
     assert!(v["result"]["prompts"].as_array().unwrap().is_empty());
     let (_, v) = rpc(agent.clone(), Some("2025-11-25"), r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"delete_site","arguments":{"name":"x"}}}"#).await;
     assert_eq!(v["error"]["code"], -32602);
+    // CrowdSec: its files not mounted, said as such; an alert needs its id
+    let (_, v) = rpc(agent.clone(), Some("2025-11-25"), r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"list_crowdsec_rules","arguments":{"q":"env"}}}"#).await;
+    let text = v["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(v["result"]["isError"] == false && text.contains("\"configured\":false"), "{v}");
+    let (_, v) = rpc(agent.clone(), Some("2025-11-25"), r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"crowdsec_alert","arguments":{"id":"x"}}}"#).await;
+    assert_eq!(v["error"]["code"], -32602);
+    let (_, v) = rpc(agent.clone(), Some("2025-11-25"), r#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"crowdsec_rule","arguments":{"kind":"appsec"}}}"#).await;
+    assert_eq!(v["error"]["code"], -32602);
+    let (_, v) = rpc(agent.clone(), Some("2025-11-25"), r#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"crowdsec_rule","arguments":{"kind":"x","name":"a"}}}"#).await;
+    assert_eq!(v["error"]["code"], -32602);
     // Refusals say why
     let (s, v) = rpc(kuma, None, r#"{"jsonrpc":"2.0","id":6,"method":"ping"}"#).await;
     assert!(s == StatusCode::UNAUTHORIZED && v["error"]["message"].as_str().unwrap().contains("/api/status"));

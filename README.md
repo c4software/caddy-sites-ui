@@ -657,7 +657,9 @@ token opens it, `/mcp` does not exist.
 
 Read tools: `status`, `overview`, `list_sites`, `get_site` (with its Caddyfile text), `site_stats`,
 `recent_requests`, `search_logs`, `list_certificates`, `list_blocks`, `list_ports`, `list_crowdsec_bans`,
-`list_crowdsec_allowlists`, `history`. With the `write` right, also:
+`list_crowdsec_allowlists`, `list_appsec_blocks` (requests AppSec refused or saw, with their rules),
+`crowdsec_alert` (why a ban or a refused request), `list_crowdsec_rules` and `crowdsec_rule` (the rules and
+scenarios CrowdSec loads, see [CrowdSec](#crowdsec)), `history`. With the `write` right, also:
 `create_site`, `update_site`, `set_site_enabled`, `delete_site`, `block_ip`, `unblock_ip`, `lift_crowdsec_ban`; sites are given with the
 form's fields (`spec`), and with `raw` also as Caddyfile text. With several servers, `list_servers` gives them and each other tool takes
 a `server` argument (required when the token opens more than one). Each tool is a request to the API, with

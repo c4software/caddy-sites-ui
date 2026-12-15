@@ -9,6 +9,7 @@
 //! API (tokens) is within reach. Tools that change something exist only for a
 //! token with those rights.
 
+mod crowdsec;
 pub mod log;
 mod tools;
 
