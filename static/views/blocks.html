@@ -116,37 +116,54 @@
         <span class="text-amber-300/90">Laissée passer</span> : une règle hors bande l'a seulement signalée, le site l'a reçue ; répétées, ces requêtes peuvent faire bannir l'adresse.
         Seuls la méthode, le site et le chemin (sans paramètres) sont affichés, jamais le contenu de la requête.</p>
 
-      <div x-show="wafRulesRefusing().length" class="space-y-1.5">
-        <div class="text-xs text-neutral-400">Règles qui ont <span class="text-rose-300">refusé</span> des requêtes (nombre de requêtes)</div>
-        <div class="flex flex-wrap gap-2">
-          <template x-for="r in wafChips(wafRulesRefusing())" :key="r.rule">
-            <span class="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs border-rose-900/70 text-rose-200">
-              <a x-show="ruleHub(r.rule)" :href="ruleHub(r.rule)" target="_blank" rel="noopener noreferrer" class="hover:underline" title="Fiche sur le hub CrowdSec" x-text="ruleName(r.rule)"></a>
-              <span x-show="!ruleHub(r.rule)" x-text="ruleName(r.rule)"></span>
-              <span class="tabular-nums rounded-full bg-neutral-800 px-1.5 text-neutral-300" x-text="r.count"></span>
-            </span>
-          </template>
+      <div x-show="wafRulesRefusing().length || wafRulesReporting().length" class="space-y-2">
+        <div class="grid gap-x-8 gap-y-4 sm:grid-cols-2">
+        <section x-show="wafRulesRefusing().length" class="min-w-0">
+          <h3 class="mb-1.5 text-xs text-neutral-400">Règles qui ont <span class="text-rose-300">refusé</span> des requêtes</h3>
+          <ul class="space-y-1">
+            <template x-for="r in wafTop(wafRulesRefusing())" :key="r.rule">
+              <li class="flex items-center gap-1">
+                <button type="button" @click="wafPick(r.rule)" :aria-pressed="wafRule === r.rule ? 'true' : 'false'" class="relative flex min-w-0 flex-1 items-center gap-3 overflow-hidden rounded px-2 py-1 text-left text-sm hover:bg-neutral-800/60" :class="wafRule === r.rule ? 'ring-1 ring-neutral-500' : ''" title="Ne montrer que ses requêtes">
+                  <span class="absolute inset-y-0 left-0 bg-rose-500/15" :style="{ width: wafBar(r, wafRulesRefusing()) + '%' }" aria-hidden="true"></span>
+                  <span class="relative min-w-0 flex-1 truncate text-rose-200" x-text="ruleName(r.rule)"></span>
+                  <span class="relative tabular-nums text-xs text-neutral-300" x-text="r.count"></span>
+                </button>
+                <a x-show="ruleHub(r.rule)" :href="ruleHub(r.rule)" target="_blank" rel="noopener noreferrer" class="shrink-0 px-1 text-xs text-neutral-500 hover:text-emerald-400" title="Fiche sur le hub CrowdSec" :aria-label="'Fiche de ' + ruleName(r.rule) + ' sur le hub CrowdSec'">↗</a>
+                <span x-show="!ruleHub(r.rule)" class="w-5 shrink-0" aria-hidden="true"></span>
+              </li>
+            </template>
+          </ul>
+        </section>
+        <section x-show="wafRulesReporting().length" class="min-w-0">
+          <h3 class="mb-1.5 text-xs text-neutral-400">Règles qui ont seulement <span class="text-amber-300/90">signalé</span> des requêtes</h3>
+          <ul class="space-y-1">
+            <template x-for="r in wafTop(wafRulesReporting())" :key="r.rule">
+              <li class="flex items-center gap-1">
+                <button type="button" @click="wafPick(r.rule)" :aria-pressed="wafRule === r.rule ? 'true' : 'false'" class="relative flex min-w-0 flex-1 items-center gap-3 overflow-hidden rounded px-2 py-1 text-left text-sm hover:bg-neutral-800/60" :class="wafRule === r.rule ? 'ring-1 ring-neutral-500' : ''" title="Ne montrer que ses requêtes">
+                  <span class="absolute inset-y-0 left-0 bg-amber-500/15" :style="{ width: wafBar(r, wafRulesReporting()) + '%' }" aria-hidden="true"></span>
+                  <span class="relative min-w-0 flex-1 truncate text-amber-200/90" x-text="ruleName(r.rule)"></span>
+                  <span class="relative tabular-nums text-xs text-neutral-300" x-text="r.count"></span>
+                </button>
+                <a x-show="ruleHub(r.rule)" :href="ruleHub(r.rule)" target="_blank" rel="noopener noreferrer" class="shrink-0 px-1 text-xs text-neutral-500 hover:text-emerald-400" title="Fiche sur le hub CrowdSec" :aria-label="'Fiche de ' + ruleName(r.rule) + ' sur le hub CrowdSec'">↗</a>
+                <span x-show="!ruleHub(r.rule)" class="w-5 shrink-0" aria-hidden="true"></span>
+              </li>
+            </template>
+          </ul>
+        </section>
         </div>
-      </div>
-      <div x-show="wafRulesReporting().length" class="space-y-1.5">
-        <div class="text-xs text-neutral-400">Règles qui ont seulement <span class="text-amber-300/90">signalé</span> des requêtes, laissées passer (nombre de requêtes)</div>
-        <div class="flex flex-wrap gap-2">
-          <template x-for="r in wafChips(wafRulesReporting())" :key="r.rule">
-            <span class="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs border-amber-800/70 text-amber-300/90">
-              <a x-show="ruleHub(r.rule)" :href="ruleHub(r.rule)" target="_blank" rel="noopener noreferrer" class="hover:underline" title="Fiche sur le hub CrowdSec" x-text="ruleName(r.rule)"></a>
-              <span x-show="!ruleHub(r.rule)" x-text="ruleName(r.rule)"></span>
-              <span class="tabular-nums rounded-full bg-neutral-800 px-1.5 text-neutral-300" x-text="r.count"></span>
-            </span>
-          </template>
-        </div>
+        <p class="text-xs text-neutral-500">Nombre de requêtes par règle ; une règle choisie ne montre que ses requêtes.
+          <button type="button" x-show="wafRulesHidden()" @click="wafAllRules = !wafAllRules" class="ml-1 text-neutral-400 hover:text-emerald-400 hover:underline" :aria-expanded="wafAllRules ? 'true' : 'false'" x-text="wafRulesToggle()"></button></p>
       </div>
 
-      <button type="button" x-show="wafChipsHidden()" @click="wafAllRules = !wafAllRules" class="block text-xs text-neutral-400 hover:text-emerald-400 hover:underline" :aria-expanded="wafAllRules ? 'true' : 'false'" x-text="wafChipsToggle()"></button>
-
-      <div x-show="wafBlocks().length" class="range" role="group" aria-label="Requêtes montrées">
-        <template x-for="[id, label] in WAF_SHOW" :key="id">
-          <button type="button" :aria-pressed="wafShow === id ? 'true' : 'false'" @click="wafShow = id" x-text="wafShowLabel(id, label)"></button>
-        </template>
+      <div x-show="wafBlocks().length" class="flex flex-wrap items-center gap-2">
+        <div class="range" role="group" aria-label="Requêtes montrées">
+          <template x-for="[id, label] in WAF_SHOW" :key="id">
+            <button type="button" :aria-pressed="wafShow === id ? 'true' : 'false'" @click="wafShow = id" x-text="wafShowLabel(id, label)"></button>
+          </template>
+        </div>
+        <button type="button" x-show="wafRule" @click="wafPick(wafRule)" class="inline-flex max-w-full items-center gap-2 rounded-full border border-neutral-700 px-3 py-1 text-xs text-neutral-300 hover:border-neutral-500" title="Montrer les requêtes de toutes les règles" :aria-label="'Retirer le filtre sur la règle ' + ruleName(wafRule)">
+          <span class="truncate" x-text="'Règle : ' + ruleName(wafRule)"></span><span aria-hidden="true">✕</span>
+        </button>
       </div>
 
       <table x-show="wafRows().length" role="table" class="relative block sm:table w-full text-sm">
@@ -169,7 +186,7 @@
           </template>
         </tbody>
       </table>
-      <p x-show="wafBlocks().length && !wafRows().length" class="text-sm text-neutral-500" x-text="wafShow === 'refused' ? 'Aucune requête refusée sur la période.' : 'Aucune requête laissée passer sur la période.'"></p>
+      <p x-show="wafBlocks().length && !wafRows().length" class="text-sm text-neutral-500" x-text="wafNone()"></p>
       <p x-show="waf && !waf.error && !wafBlocks().length" class="text-sm text-neutral-500" x-text="wafIp ? 'Aucune requête de cette adresse vue par le pare-feu applicatif sur la période.' : 'Aucune requête vue par le pare-feu applicatif sur la période.'"></p>
     </section>
 

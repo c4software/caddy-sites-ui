@@ -101,6 +101,7 @@ export const crowdsec = () => ({
     if (seq !== this.wafSeq) return;
     this.waf = waf;
     // A choice left with nothing to show (another period, another address): all again
+    if (this.wafRule && !this.wafOfRule().length) this.wafRule = '';
     if (this.wafShow && !this.wafRows().length) this.wafShow = '';
     this.wafBusy = false;
     // Failed: CrowdSec may have stopped, its tabs then go
@@ -114,6 +115,8 @@ export const crowdsec = () => ({
   wafOf(ip) {
     this.wafIp = ip;
     this.wafShow = '';
+    this.wafRule = '';
+    this.wafAllRules = false;
     this.openBlTab('appsec');
     this.loadWaf();
   },
