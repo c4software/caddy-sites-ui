@@ -1,0 +1,20 @@
+# What CrowdSec reads. Mounted read only over /etc/crowdsec/acquis.yaml, and
+# in caddy-sites-ui's agent (which run, for the Blocages page's Règles tab).
+
+# Caddy's JSON access log: reputation and scans (crowdsecurity/caddy)
+filenames:
+  - /var/log/caddy/access.log
+labels:
+  type: caddy
+---
+# The AppSec firewall Caddy asks on each request (Docker network only, port not published).
+#   appsec-default: known flaws (CVE virtual patching) and generic rules, the request refused
+# The OWASP CRS can be added (collection crowdsecurity/appsec-crs, config
+# crowdsecurity/crs): it also matches legitimate traffic of some applications
+# (APIs, GraphQL); watch the Requêtes AppSec tab before letting it ban.
+source: appsec
+listen_addr: 0.0.0.0:7422
+appsec_configs:
+  - crowdsecurity/appsec-default
+labels:
+  type: appsec

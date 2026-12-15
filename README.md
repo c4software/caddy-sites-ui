@@ -750,6 +750,37 @@ being applied is finished first. The container's healthcheck reads `/healthz`.
 
 ## CrowdSec
 
+`examples/docker-compose.crowdsec.yml` adds CrowdSec to the example above: its container (Caddy's log
+read, its AppSec firewall listening for Caddy), Caddy with CrowdSec's modules, and the agent's account and
+mounts. Its first lines say how to start it; `examples/crowdsec/acquis.yaml` goes to `./crowdsec/acquis.yaml`
+before the first start (Docker would otherwise make a directory of it). Caddy then asks CrowdSec: these
+lines go into the global options block the agent wrote at the top of the Caddyfile, next to what it holds
+(`admin`, `order abort first`, the imports), and the snippet after it:
+
+```caddyfile
+{
+	# … admin, order abort first, imports: kept
+	crowdsec {
+		api_url http://crowdsec:8080
+		api_key {$CROWDSEC_BOUNCER_KEY}
+		ticker_interval 15s
+		appsec_url http://crowdsec:7422
+		appsec_fail_open
+	}
+	order crowdsec after abort
+	order appsec after crowdsec
+}
+
+(protection) {
+	crowdsec
+	appsec
+}
+```
+
+and each site to protect imports `protection`. CrowdSec comes after `abort`: an address blocked from the
+page is cut off before CrowdSec is asked. `appsec_fail_open` lets requests through while CrowdSec
+does not answer: a stopped CrowdSec does not take the sites down.
+
 The Blocages page reads CrowdSec in two ways, both optional:
 
 - its local API, as a machine (`CROWDSEC_MACHINE_ID`, `CROWDSEC_MACHINE_PASSWORD`, made with

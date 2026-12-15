@@ -1,0 +1,59 @@
+# CrowdSec next to Caddy and caddy-sites-ui, on top of docker-compose.yml:
+# bans (addresses' reputation, scans read in Caddy's log), its AppSec firewall
+# Caddy asks on each request, and their tabs in the page (Blocages).
+#
+#   mkdir -p crowdsec/data crowdsec/config/hub crowdsec/config/appsec-rules \
+#     crowdsec/config/appsec-configs crowdsec/config/scenarios
+#   curl -fsSL -o crowdsec/acquis.yaml <examples/crowdsec/acquis.yaml>
+#   curl -fsSLO <this file>
+#   echo "COMPOSE_FILE=docker-compose.yml:docker-compose.crowdsec.yml" >> .env
+#   echo "CROWDSEC_BOUNCER_KEY=$(openssl rand -hex 32)" >> .env
+#   echo "CROWDSEC_MACHINE_PASSWORD=$(openssl rand -hex 24)" >> .env
+#   docker compose up -d
+#   # the page's account on CrowdSec's local API (bans, alerts, allowlist),
+#   # once CrowdSec has installed its collections (first start: some seconds)
+#   until docker compose exec crowdsec cscli lapi status >/dev/null 2>&1; do sleep 2; done
+#   docker compose exec crowdsec cscli machines add caddy-sites-ui -f /dev/null \
+#     --password "$(sed -n 's/^CROWDSEC_MACHINE_PASSWORD=//p' .env | tail -n1)"
+#
+# Then Caddy's global options and a snippet that uses them: README, section « CrowdSec ».
+#
+# crowdsec/acquis.yaml must exist before the first start: Docker would make a
+# directory of a missing file.
+services:
+  caddy:
+    # Caddy with CrowdSec's bouncer and AppSec, rate limiting, caddy-l4, OVH and Cloudflare DNS
+    image: ghcr.io/c4software/caddy-ovh-crowdsec:latest
+    environment:
+      CROWDSEC_BOUNCER_KEY: ${CROWDSEC_BOUNCER_KEY:?CROWDSEC_BOUNCER_KEY in .env}
+
+  crowdsec:
+    image: crowdsecurity/crowdsec:latest
+    restart: unless-stopped
+    environment:
+      COLLECTIONS: crowdsecurity/caddy crowdsecurity/appsec-virtual-patching crowdsecurity/appsec-generic-rules
+      # The key Caddy's bouncer uses (the same in Caddy's environment)
+      BOUNCER_KEY_caddy: ${CROWDSEC_BOUNCER_KEY:?CROWDSEC_BOUNCER_KEY in .env}
+    volumes:
+      - ./crowdsec/acquis.yaml:/etc/crowdsec/acquis.yaml:ro
+      - ./crowdsec/config:/etc/crowdsec
+      - ./crowdsec/data:/var/lib/crowdsec/data
+      - ./logs:/var/log/caddy:ro
+
+  caddy-agent:
+    environment:
+      # Its machine account (made above): bans, AppSec's requests, alerts, allowlist.
+      # CROWDSEC_LAPI_URL is http://crowdsec:8080 by default.
+      CROWDSEC_MACHINE_ID: caddy-sites-ui
+      CROWDSEC_MACHINE_PASSWORD: ${CROWDSEC_MACHINE_PASSWORD:?CROWDSEC_MACHINE_PASSWORD in .env}
+      # Caddy's environment too: `caddy validate` reads {$CROWDSEC_BOUNCER_KEY}
+      CROWDSEC_BOUNCER_KEY: ${CROWDSEC_BOUNCER_KEY:?CROWDSEC_BOUNCER_KEY in .env}
+      # Its files, read only: the rules and scenarios it loads (tab Règles).
+      # Its credentials stay out of reach; the agent, root, reads the hub's files (mode 600).
+      CROWDSEC_CONFIG_DIR: /crowdsec
+    volumes:
+      - ./crowdsec/config/hub:/crowdsec/hub:ro
+      - ./crowdsec/config/appsec-rules:/crowdsec/appsec-rules:ro
+      - ./crowdsec/config/appsec-configs:/crowdsec/appsec-configs:ro
+      - ./crowdsec/config/scenarios:/crowdsec/scenarios:ro
+      - ./crowdsec/acquis.yaml:/crowdsec/acquis.yaml:ro
