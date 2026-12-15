@@ -32,6 +32,8 @@ export const crowdsec = () => ({
   blTab: 'manuel',
   /** CrowdSec's bans: { configured, error, bans } */
   cs: null,
+  /** The last reading of CrowdSec asked (an older answer is dropped) */
+  csSeq: 0,
   /** CrowdSec's allowlists (read only): { configured, error, lists } */
   al: null,
   /** AppSec's requests: { configured, error, hours, limit, full, blocks, rules } */
@@ -54,11 +56,16 @@ export const crowdsec = () => ({
   alIp: '',
   alWhy: '',
 
-  /** CrowdSec's tabs, when the agent reaches it; its rules alone, when only its files are mounted */
+  /** The agent reaches CrowdSec's local API */
+  csUp() { return !!(this.cs && this.cs.configured && !this.cs.error); },
+  /** Configured, but CrowdSec does not answer (stopped, password changed…) */
+  csDown() { return !!(this.cs && this.cs.configured && this.cs.error); },
+  csRetry() { this.loadCrowdsec(true); },
+  /** CrowdSec's tabs while it answers; its rules alone when only its files are read */
   blTabs() {
-    const cs = this.cs;
-    if (cs && cs.configured) return BLOCK_TABS;
-    return BLOCK_TABS.filter((t) => t[0] === 'manuel' || (cs && cs.files && t[0] === 'regles'));
+    if (this.csUp()) return BLOCK_TABS;
+    const files = !!(this.cs && this.cs.files);
+    return BLOCK_TABS.filter((t) => t[0] === 'manuel' || (files && t[0] === 'regles'));
   },
   openBlTab(id) {
     this.blTab = id;
@@ -94,6 +101,8 @@ export const crowdsec = () => ({
     if (seq !== this.wafSeq) return;
     this.waf = waf;
     this.wafBusy = false;
+    // Failed: CrowdSec may have stopped, its tabs then go
+    if (waf.error) this.loadCrowdsec();
   },
   setWafHours(h) {
     this.wafHours = h;
@@ -157,7 +166,8 @@ export const crowdsec = () => ({
     this.csAlert = null;
     const from = this.alertFrom;
     this.alertFrom = null;
-    if (from && from.isConnected) from.focus();
+    if (from && from.isConnected && from.offsetParent) from.focus();
+    else this.csFocus();
   },
   /** Escape closes it, unless a dialog above it is open */
   alertEscape(e) { if (!e.csDone && !this.confirm && !this.pal && !this.csRule) this.closeAlert(); },
@@ -237,12 +247,36 @@ export const crowdsec = () => ({
   eventRule(e) { return [...e.rules.map((r) => this.ruleName(r)), ...e.zones].join(' · ') || '—'; },
 
   /** CrowdSec's bans and allowlists, through the agent's machine account */
-  async loadCrowdsec() {
+  /** withWaf: AppSec's requests read again too (entering the page, Retry); else
+   *  only when there are none yet (a failed reading stays: no loop with loadWaf) */
+  async loadCrowdsec(withWaf = false) {
     if (this.allMode) return;
+    const seq = ++this.csSeq;
     const [b, a] = await Promise.allSettled([api('GET', '/api/crowdsec/bans'), api('GET', '/api/crowdsec/allowlists')]);
-    this.cs = b.status === 'fulfilled' ? b.value : { configured: true, error: b.reason.message, bans: [] };
-    this.al = a.status === 'fulfilled' ? a.value : { configured: true, error: a.reason.message, lists: [] };
-    if (!this.blTabs().some((t) => t[0] === this.blTab)) this.blTab = 'manuel';
+    if (seq !== this.csSeq) return;
+    // An agent older than these routes: nothing of CrowdSec, rather than « it does not answer »
+    const gone = (r) => r.status === 'rejected' && r.reason && r.reason.status === 404;
+    this.cs = b.status === 'fulfilled' ? b.value : gone(b) ? null : { configured: true, error: b.reason.message, bans: [] };
+    this.al = a.status === 'fulfilled' ? a.value : gone(a) ? null : { configured: true, error: a.reason.message, lists: [] };
+    if (!this.blTabs().some((t) => t[0] === this.blTab)) {
+      // The tab shown is gone (CrowdSec stopped): back to the first, the focus with it
+      this.blTab = 'manuel';
+      // Not from under an open dialog: closing it moves the focus
+      this.$nextTick(() => { if (!this.dialogOpen && !this.pal) this.csFocus(); });
+    }
+    // AppSec's requests come from the same API: read once it answers, forgotten when it stops
+    if (!this.csUp()) {
+      // A reading under way is dropped too
+      this.wafSeq++;
+      this.wafBusy = false;
+      this.waf = null;
+    } else if (withWaf || !this.waf) this.loadWaf();
+  },
+  /** Where the focus goes when what held it is gone: the tab shown, else Retry */
+  csFocus() {
+    const tab = document.getElementById('tab-' + this.blTab);
+    const el = tab && tab.offsetParent ? tab : document.getElementById('cs-retry');
+    if (el && el.offsetParent) el.focus();
   },
   /** Every allowlisted address, with its list */
   get alItems() { return ((this.al && this.al.lists) || []).flatMap((l) => l.items.map((i) => ({ ...i, list: l.name, key: l.name + ' ' + i.value }))); },

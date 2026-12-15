@@ -73,7 +73,8 @@ agent (see [Several servers](#several-servers)). Coming from 0.x: [Migrating to 
   - blocked addresses: block one from the feed, the map or the statistics, for an hour to a month or
     without limit, with a reason; Caddy closes its connections on every site, and an expired block is
     taken out by itself;
-  - CrowdSec, in tabs of the same page (with a machine account on its local API, see `CROWDSEC_MACHINE_ID`):
+  - CrowdSec, in tabs of the same page (with a machine account on its local API, see `CROWDSEC_MACHINE_ID`;
+    shown only while CrowdSec answers, the rules alone staying when its files are mounted):
     - the bans this server's CrowdSec decided, lifted one by one or all those on an address (community
       lists included), each scenario linked to its page on CrowdSec's hub;
     - the requests its AppSec firewall refused (403, the address not banned) or only saw (out-of-band

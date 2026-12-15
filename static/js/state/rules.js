@@ -121,7 +121,8 @@ export const rules = () => ({
     this.csRule = null;
     const from = this.ruleFrom;
     this.ruleFrom = null;
-    if (from && from.isConnected) from.focus();
+    if (from && from.isConnected && from.offsetParent) from.focus();
+    else this.csFocus();
   },
   /** Escape closes it, unless a dialog above it is open; the key is then
    *  spent (the alert below, listening to the same key, stays open) */
@@ -167,7 +168,7 @@ export const rules = () => ({
   ruleHitsText() {
     const r = this.ruleR();
     // Without the local API, neither bans nor requests are known
-    if (!r || r.mode === 'unused' || !(this.cs && this.cs.configured)) return '';
+    if (!r || r.mode === 'unused' || !this.csUp()) return '';
     const n = this.ruleHits(r);
     if (r.kind === 'scenario') return n ? `${n} ban${n > 1 ? 's' : ''} en cours` : 'aucun ban en cours';
     return n ? `${n} requête${n > 1 ? 's' : ''} sur la période de l’onglet AppSec` : 'aucune requête sur la période de l’onglet AppSec';

@@ -42,6 +42,14 @@
     </table>
     <p x-show="bl && !bl.entries.length" class="text-sm text-neutral-500">Aucune adresse bloquée. Bloquez-en une depuis le flux des requêtes, la carte ou les statistiques d'un site.</p>
 
+    <div x-show="csDown()" role="status" class="max-w-5xl rounded-md border border-amber-800 bg-amber-950/50 px-4 py-3 text-sm text-amber-200">
+      <div class="flex flex-wrap items-center gap-3">
+        <span class="font-medium">CrowdSec ne répond pas : ses onglets reviendront quand il répondra</span>
+        <button type="button" id="cs-retry" @click="csRetry()" class="btn text-xs text-neutral-300">Réessayer</button>
+      </div>
+      <div class="mt-1 text-amber-200/80 break-words" x-text="(cs && cs.error) || ''"></div>
+    </div>
+
     <div x-show="cs && !cs.configured" class="max-w-5xl rounded-md border border-neutral-800 bg-neutral-900/50 px-4 py-3 text-sm text-neutral-400">
       <div class="font-medium text-neutral-200">CrowdSec non configuré</div>
       Pour voir et lever ses bans, voir les requêtes refusées par son pare-feu applicatif et sa liste blanche, donnez à l'agent un accès machine à l'API locale de CrowdSec :
@@ -86,7 +94,7 @@
       <p x-show="cs && !cs.error && !cs.bans.length" class="text-sm text-neutral-500">Aucun ban en cours décidé par ce serveur.</p>
     </section>
 
-    <section role="tabpanel" id="panel-appsec" aria-labelledby="tab-appsec" x-show="blTab === 'appsec' && waf && waf.configured" class="max-w-6xl space-y-3">
+    <section role="tabpanel" id="panel-appsec" aria-labelledby="tab-appsec" x-show="blTab === 'appsec' && csUp()" class="max-w-6xl space-y-3">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h2 class="font-semibold">Requêtes vues par le pare-feu applicatif</h2>
         <div class="range" role="group" aria-label="Période">
@@ -101,6 +109,7 @@
           <button x-show="wafIp" type="button" @click="clearWafIp()" class="btn text-xs text-neutral-300">Toutes</button>
         </form>
       </div>
+      <p x-show="wafBusy && !waf" class="text-sm text-neutral-500">Lecture des requêtes...</p>
       <div x-show="waf && waf.error" class="rounded-md border border-rose-800 bg-rose-950/60 px-4 py-3 text-sm text-rose-200" x-text="waf && waf.error"></div>
       <p class="text-sm text-neutral-500">Requêtes refusées (403) une par une par le pare-feu applicatif de CrowdSec, sans bannir l'adresse : il n'y a rien à lever. Les requêtes <span class="text-amber-300/90">observées</span> ont seulement été signalées par une règle hors bande, sans être refusées. Seuls la méthode, le site et le chemin (sans paramètres) sont affichés, jamais le contenu qui a déclenché la règle.</p>
 
@@ -180,7 +189,7 @@
               <td class="py-1.5 pr-3"><button type="button" @click="openRule(r.kind, r.name)" class="text-left text-neutral-200 hover:text-emerald-400 hover:underline break-all" title="Fiche de la règle" x-text="ruleName(r.name)"></button> <span x-show="r.local" class="text-[11px] text-neutral-500">locale</span></td>
               <td class="py-1.5 pr-3 text-neutral-400"><span x-text="r.label || r.description"></span> <span class="text-xs text-neutral-500" x-text="r.cves.join(' ')"></span></td>
               <td class="py-1.5 pr-3 whitespace-nowrap"><span class="rounded px-1.5 py-0.5 text-[11px]" :class="modeClass(r.mode)" x-text="modeLabel(r.mode)"></span></td>
-              <td class="py-1.5 pr-3 text-right tabular-nums text-neutral-400" x-text="ruleHits(r) || ''"></td>
+              <td class="py-1.5 pr-3 text-right tabular-nums text-neutral-400" x-text="csUp() ? (ruleHits(r) || '') : ''"></td>
             </tr>
           </template>
         </tbody>
