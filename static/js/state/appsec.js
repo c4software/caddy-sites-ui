@@ -10,11 +10,15 @@ export const WAF_SHOW = [
 
 /** Rules shown on a request's line; the others are counted, and in its detail */
 const LINE_RULES = 2;
+/** Rules shown in each group above the table until all are asked for */
+const CHIPS = 8;
 
 export const appsec = () => ({
   WAF_SHOW,
   /** '' all, 'refused' (in band, 403), 'seen' (out of band, let through) */
   wafShow: '',
+  /** Every rule shown above the table, not only the first of each group */
+  wafAllRules: false,
 
   wafBlocks() { return (this.waf && this.waf.blocks) || []; },
   wafRows() {
@@ -28,6 +32,17 @@ export const appsec = () => ({
   /** Rules that refused requests, and rules that only reported some */
   wafRulesRefusing() { return ((this.waf && this.waf.rules) || []).filter((r) => r.inband); },
   wafRulesReporting() { return ((this.waf && this.waf.rules) || []).filter((r) => !r.inband); },
+  wafChips(list) { return this.wafAllRules ? list : list.slice(0, CHIPS); },
+  /** How many rules the two groups leave out */
+  wafChipsHidden() {
+    const more = (n) => Math.max(0, n - CHIPS);
+    return more(this.wafRulesRefusing().length) + more(this.wafRulesReporting().length);
+  },
+  wafChipsToggle() {
+    if (this.wafAllRules) return 'Moins de règles';
+    const n = this.wafChipsHidden();
+    return `Voir ${n > 1 ? `les ${n} autres règles` : 'l’autre règle'}`;
+  },
 
   wafResult(b) { return b.inband ? 'Refusée (403)' : 'Laissée passer'; },
   wafResultClass(b) { return b.inband ? 'bg-rose-950/60 text-rose-300' : 'bg-amber-950/60 text-amber-300/90'; },

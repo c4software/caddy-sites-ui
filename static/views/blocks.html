@@ -103,15 +103,15 @@
           </template>
         </div>
         <button @click="loadWaf()" class="btn text-xs text-neutral-300" :disabled="wafBusy">Actualiser</button>
-        <form class="ml-auto flex items-center gap-2" @submit.prevent="loadWaf()">
-          <input x-model="wafIp" class="inp w-56 font-mono" placeholder="Filtrer par adresse" autocomplete="off" aria-label="Adresse dont voir les requêtes">
-          <button x-show="wafIp" type="button" @click="clearWafIp()" class="btn text-xs text-neutral-300">Toutes</button>
+        <form class="w-full sm:w-auto sm:ml-auto flex items-center gap-2" @submit.prevent="loadWaf()">
+          <input x-model="wafIp" class="inp flex-1 min-w-0 sm:flex-none sm:w-56 font-mono" placeholder="Filtrer par adresse" autocomplete="off" aria-label="Adresse dont voir les requêtes">
+          <button x-show="wafIp" type="button" @click="clearWafIp()" class="btn shrink-0 text-xs text-neutral-300">Toutes</button>
         </form>
       </div>
       <p x-show="wafSummary()" class="text-sm text-neutral-300" x-text="wafSummary()"></p>
       <p x-show="wafBusy && !waf" class="text-sm text-neutral-500">Lecture des requêtes...</p>
       <div x-show="waf && waf.error" class="rounded-md border border-rose-800 bg-rose-950/60 px-4 py-3 text-sm text-rose-200" x-text="waf && waf.error"></div>
-      <p class="text-sm text-neutral-500 max-w-4xl">Le pare-feu applicatif (AppSec) inspecte chaque requête faite aux sites protégés.
+      <p class="text-xs sm:text-sm text-neutral-500 max-w-4xl">Le pare-feu applicatif (AppSec) inspecte chaque requête faite aux sites protégés.
         <span class="text-rose-300">Refusée</span> : une règle en ligne l'a arrêtée (réponse 403), le site ne l'a pas reçue ; l'adresse n'est pas bannie, il n'y a rien à lever.
         <span class="text-amber-300/90">Laissée passer</span> : une règle hors bande l'a seulement signalée, le site l'a reçue ; répétées, ces requêtes peuvent faire bannir l'adresse.
         Seuls la méthode, le site et le chemin (sans paramètres) sont affichés, jamais le contenu de la requête.</p>
@@ -119,7 +119,7 @@
       <div x-show="wafRulesRefusing().length" class="space-y-1.5">
         <div class="text-xs text-neutral-400">Règles qui ont <span class="text-rose-300">refusé</span> des requêtes (nombre de requêtes)</div>
         <div class="flex flex-wrap gap-2">
-          <template x-for="r in wafRulesRefusing()" :key="r.rule">
+          <template x-for="r in wafChips(wafRulesRefusing())" :key="r.rule">
             <span class="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs border-rose-900/70 text-rose-200">
               <a x-show="ruleHub(r.rule)" :href="ruleHub(r.rule)" target="_blank" rel="noopener noreferrer" class="hover:underline" title="Fiche sur le hub CrowdSec" x-text="ruleName(r.rule)"></a>
               <span x-show="!ruleHub(r.rule)" x-text="ruleName(r.rule)"></span>
@@ -131,7 +131,7 @@
       <div x-show="wafRulesReporting().length" class="space-y-1.5">
         <div class="text-xs text-neutral-400">Règles qui ont seulement <span class="text-amber-300/90">signalé</span> des requêtes, laissées passer (nombre de requêtes)</div>
         <div class="flex flex-wrap gap-2">
-          <template x-for="r in wafRulesReporting()" :key="r.rule">
+          <template x-for="r in wafChips(wafRulesReporting())" :key="r.rule">
             <span class="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs border-amber-800/70 text-amber-300/90">
               <a x-show="ruleHub(r.rule)" :href="ruleHub(r.rule)" target="_blank" rel="noopener noreferrer" class="hover:underline" title="Fiche sur le hub CrowdSec" x-text="ruleName(r.rule)"></a>
               <span x-show="!ruleHub(r.rule)" x-text="ruleName(r.rule)"></span>
@@ -141,22 +141,24 @@
         </div>
       </div>
 
+      <button type="button" x-show="wafChipsHidden()" @click="wafAllRules = !wafAllRules" class="block text-xs text-neutral-400 hover:text-emerald-400 hover:underline" :aria-expanded="wafAllRules ? 'true' : 'false'" x-text="wafChipsToggle()"></button>
+
       <div x-show="wafBlocks().length" class="range" role="group" aria-label="Requêtes montrées">
         <template x-for="[id, label] in WAF_SHOW" :key="id">
           <button type="button" :aria-pressed="wafShow === id ? 'true' : 'false'" @click="wafShow = id" x-text="wafShowLabel(id, label)"></button>
         </template>
       </div>
 
-      <table x-show="wafRows().length" class="w-full text-sm">
-        <thead><tr class="text-left text-[11px] uppercase tracking-wider text-neutral-500"><th class="py-2 pr-3 font-medium">Heure</th><th class="py-2 pr-3 font-medium">Adresse</th><th class="py-2 pr-3 font-medium">Requête</th><th class="py-2 pr-3 font-medium">Résultat</th><th class="py-2 pr-3 font-medium">Règle en cause</th></tr></thead>
-        <tbody>
+      <table x-show="wafRows().length" role="table" class="relative block sm:table w-full text-sm">
+        <thead role="rowgroup" class="sr-only sm:not-sr-only"><tr role="row" class="text-left text-[11px] uppercase tracking-wider text-neutral-500"><th role="columnheader" class="py-2 pr-3 font-medium">Heure</th><th role="columnheader" class="py-2 pr-3 font-medium">Adresse</th><th role="columnheader" class="py-2 pr-3 font-medium">Requête</th><th role="columnheader" class="py-2 pr-3 font-medium">Résultat</th><th role="columnheader" class="py-2 pr-3 font-medium">Règle en cause</th></tr></thead>
+        <tbody role="rowgroup" class="block sm:table-row-group">
           <template x-for="b in wafRows()" :key="b.id">
-            <tr class="border-t border-neutral-900 align-top">
-              <td class="py-2 pr-3 text-neutral-500 whitespace-nowrap tabular-nums" x-text="wafWhen(b)"></td>
-              <td class="py-2 pr-3 whitespace-nowrap"><button @click="showIp(b.ip)" class="font-mono text-neutral-200 hover:text-emerald-400" title="Voir ses requêtes" x-text="b.ip"></button> <span class="text-xs text-neutral-500" x-text="b.country"></span></td>
-              <td class="py-2 pr-3 font-mono text-xs text-neutral-300 break-all" x-text="wafWhere(b)"></td>
-              <td class="py-2 pr-3 whitespace-nowrap"><span class="rounded px-1.5 py-0.5 text-xs" :class="wafResultClass(b)" :title="wafResultTitle(b)" x-text="wafResult(b)"></span></td>
-              <td class="py-2 pr-3">
+            <tr role="row" class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 sm:table-row sm:py-0 border-t border-neutral-900 align-top">
+              <td role="cell" class="sm:py-2 sm:pr-3 text-xs sm:text-sm text-neutral-500 whitespace-nowrap tabular-nums" x-text="wafWhen(b)"></td>
+              <td role="cell" class="sm:py-2 sm:pr-3 whitespace-nowrap"><button @click="showIp(b.ip)" class="font-mono text-neutral-200 hover:text-emerald-400" title="Voir ses requêtes" x-text="b.ip"></button> <span class="text-xs text-neutral-500" x-text="b.country"></span></td>
+              <td role="cell" class="basis-full sm:basis-auto sm:py-2 sm:pr-3 font-mono text-xs text-neutral-300 break-all" x-text="wafWhere(b)"></td>
+              <td role="cell" class="order-first sm:order-none sm:py-2 sm:pr-3 whitespace-nowrap"><span class="rounded px-1.5 py-0.5 text-xs" :class="wafResultClass(b)" :title="wafResultTitle(b)" x-text="wafResult(b)"></span></td>
+              <td role="cell" class="basis-full sm:basis-auto sm:py-2 sm:pr-3 text-xs sm:text-sm">
                 <template x-for="r in wafLineRules(b)" :key="r">
                   <button type="button" @click="openAlert(b.id)" class="mr-2 text-left text-neutral-300 hover:text-emerald-400 hover:underline" title="Détail : les règles et la requête en cause" x-text="ruleName(r)"></button>
                 </template>
