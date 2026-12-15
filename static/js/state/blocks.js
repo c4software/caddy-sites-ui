@@ -90,6 +90,8 @@ export const blocks = () => ({
       return; // server unreachable: already shown
     }
     this.loadBlocks();
+    this.loadCrowdsec();
+    this.loadWaf();
   },
 
   blockedBy(ip) { return ip && this.bl?.entries.find((e) => covers(e.ip, ip)); },

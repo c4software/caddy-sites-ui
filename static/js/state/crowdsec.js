@@ -1,15 +1,15 @@
-// The /crowdsec page: CrowdSec's bans (and lifting them), the requests
-// AppSec refused, its allowlist. Read through the agent's machine account
-// on CrowdSec's local API.
+// The CrowdSec tabs of the /blocages page: its bans (and lifting them), the
+// requests AppSec refused, its allowlist. Read through the agent's machine
+// account on CrowdSec's local API.
 
 import { api } from '../lib/api.js';
 import { covers } from './blocks.js';
-import { navigate } from './core.js';
 
-/** Tabs: id, label */
-export const CROWDSEC_TABS = [
-  ['bans', 'Bans'],
-  ['appsec', 'Requêtes bloquées (AppSec)'],
+/** Tabs of the /blocages page: id, label (all but the first are CrowdSec's) */
+export const BLOCK_TABS = [
+  ['manuel', 'Mes blocages'],
+  ['bans', 'Bans CrowdSec'],
+  ['appsec', 'Requêtes AppSec'],
   ['liste', 'Liste blanche'],
 ];
 
@@ -27,9 +27,8 @@ export function hubUrl(kind, name) {
 }
 
 export const crowdsec = () => ({
-  CROWDSEC_TABS,
   WAF_PERIODS,
-  csTab: 'bans',
+  blTab: 'manuel',
   /** CrowdSec's bans: { configured, error, bans } */
   cs: null,
   /** CrowdSec's allowlists (read only): { configured, error, lists } */
@@ -48,30 +47,22 @@ export const crowdsec = () => ({
   alIp: '',
   alWhy: '',
 
-  async crowdsecEnter() {
-    // CrowdSec is a server's: all servers, the dashboard
-    if (this.allMode) return navigate('/');
-    try {
-      await this.ready;
-    } catch {
-      return; // server unreachable: already shown
-    }
-    this.loadCrowdsec();
-    this.loadWaf();
-  },
-  openCsTab(id) {
-    this.csTab = id;
-    this.$nextTick(() => this.centerTab(this.$refs.csTabs));
+  /** CrowdSec's tabs, when the agent reaches it */
+  blTabs() { return this.cs && this.cs.configured ? BLOCK_TABS : BLOCK_TABS.slice(0, 1); },
+  openBlTab(id) {
+    this.blTab = id;
+    this.$nextTick(() => this.centerTab(this.$refs.blTabs));
   },
   /** Arrows, Home and End move between the tabs */
-  csTabKey(e) {
-    const n = CROWDSEC_TABS.length;
-    const i = CROWDSEC_TABS.findIndex((x) => x[0] === this.csTab);
+  blTabKey(e) {
+    const tabs = this.blTabs();
+    const n = tabs.length;
+    const i = tabs.findIndex((x) => x[0] === this.blTab);
     const next = { ArrowRight: (i + 1) % n, ArrowLeft: (i - 1 + n) % n, Home: 0, End: n - 1 }[e.key];
     if (next === undefined) return;
     e.preventDefault();
-    this.openCsTab(CROWDSEC_TABS[next][0]);
-    this.$nextTick(() => this.$refs.csTabs?.querySelector('[aria-selected="true"]')?.focus());
+    this.openBlTab(tabs[next][0]);
+    this.$nextTick(() => this.$refs.blTabs?.querySelector('[aria-selected="true"]')?.focus());
   },
 
   /** The requests AppSec saw over the period chosen */
@@ -99,7 +90,7 @@ export const crowdsec = () => ({
   /** One address's requests (from a ban, a typed address) */
   wafOf(ip) {
     this.wafIp = ip;
-    this.openCsTab('appsec');
+    this.openBlTab('appsec');
     this.loadWaf();
   },
   clearWafIp() {
@@ -133,6 +124,7 @@ export const crowdsec = () => ({
     const [b, a] = await Promise.allSettled([api('GET', '/api/crowdsec/bans'), api('GET', '/api/crowdsec/allowlists')]);
     this.cs = b.status === 'fulfilled' ? b.value : { configured: true, error: b.reason.message, bans: [] };
     this.al = a.status === 'fulfilled' ? a.value : { configured: true, error: a.reason.message, lists: [] };
+    if (!this.cs.configured) this.blTab = 'manuel';
   },
   /** Every allowlisted address, with its list */
   get alItems() { return ((this.al && this.al.lists) || []).flatMap((l) => l.items.map((i) => ({ ...i, list: l.name, key: l.name + ' ' + i.value }))); },
@@ -155,7 +147,7 @@ export const crowdsec = () => ({
   allowBan(b) {
     this.alIp = b.value;
     this.alWhy = `Ban levé (${this.banScenario(b)})`;
-    this.openCsTab('liste');
+    this.openBlTab('liste');
   },
   alExpires(i) { return i.expires ? 'jusqu’au ' + new Date(i.expires).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) : 'sans limite'; },
   banLeft(b) {

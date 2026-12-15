@@ -18,14 +18,13 @@ export const NAV = [
   { id: 'flux', path: '/flux', label: 'Flux des requêtes', icon: 'M4 6h16M4 12h16M4 18h10' },
   { id: 'carte', path: '/carte', label: 'Carte et trafic', group: ['direct', 'visu'], icon: 'M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14' },
   { id: 'blocages', path: '/blocages', label: 'Blocages', icon: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8' },
-  { id: 'crowdsec', path: '/crowdsec', label: 'CrowdSec', icon: 'M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3zM12 8v5M12 16h.01' },
   { id: 'sauvegardes', path: '/sauvegardes', label: 'Sauvegardes', icon: 'M12 3v12M7 10l5 5 5-5M4 17v3h16v-3' },
   { id: 'certificats', path: '/certificats', label: 'Certificats', icon: 'M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3zM9 12l2 2 4-4' },
   { id: 'reglages', path: '/reglages', label: 'Réglages', icon: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M14 6a2 2 0 1 0 4 0 2 2 0 0 0-4 0M8 12a2 2 0 1 0 4 0 2 2 0 0 0-4 0M16 18a2 2 0 1 0 4 0 2 2 0 0 0-4 0' },
 ];
 
 /** Pages of one server only (not shown for all servers) */
-const SERVER_PAGES = ['blocages', 'crowdsec'];
+const SERVER_PAGES = ['blocages'];
 
 /** Views of the traffic, one page with tabs: id, path, label */
 export const TRAFFIC_TABS = [
@@ -169,7 +168,7 @@ export const core = () => ({
   get allMode() { return this.server === ALL; },
   serverNames() { return this.servers.map((s) => s.name); },
   offlineNames() { return this.servers.filter((s) => !s.online).map((s) => s.name).join(', '); },
-  /** Menu: blocks and CrowdSec are a server's (all servers: choose one first) */
+  /** Menu: blocks (CrowdSec's included) are a server's (all servers: choose one first) */
   navItems() { return this.allMode ? NAV.filter((n) => !SERVER_PAGES.includes(n.id)) : NAV; },
   /** The page's info: the first server that answers (its map centre, its
    *  domain); each one's kept for its own sites */

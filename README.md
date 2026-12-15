@@ -73,7 +73,7 @@ agent (see [Several servers](#several-servers)). Coming from 0.x: [Migrating to 
   - blocked addresses: block one from the feed, the map or the statistics, for an hour to a month or
     without limit, with a reason; Caddy closes its connections on every site, and an expired block is
     taken out by itself;
-  - CrowdSec, a page of its own (with a machine account on its local API, see `CROWDSEC_MACHINE_ID`):
+  - CrowdSec, in tabs of the same page (with a machine account on its local API, see `CROWDSEC_MACHINE_ID`):
     - the bans this server's CrowdSec decided, lifted one by one or all those on an address (community
       lists included), each scenario linked to its page on CrowdSec's hub;
     - the requests its AppSec firewall refused (403, the address not banned) or only saw (out-of-band
@@ -699,7 +699,7 @@ claude mcp add --transport http caddy https://caddy.example.com/mcp --header "Au
 | `HEALTH_INTERVAL` | `30` | Seconds between two TCP checks of the targets (at least 5); `0` turns the checks off |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker API for container suggestions and the ports Caddy publishes (`unix://` or `tcp://`, one GET of the containers); off when unreachable |
 | `CADDY_CONTAINER` | `caddy` | Caddy's container (name or Compose service), for the ports it publishes |
-| `CROWDSEC_MACHINE_ID`, `CROWDSEC_MACHINE_PASSWORD` | — | A machine of CrowdSec's local API (`cscli machines add caddy-sites-ui --password … -f /dev/null`): its bans, AppSec's refused requests and its allowlist on the CrowdSec page; off without them |
+| `CROWDSEC_MACHINE_ID`, `CROWDSEC_MACHINE_PASSWORD` | — | A machine of CrowdSec's local API (`cscli machines add caddy-sites-ui --password … -f /dev/null`): its bans, AppSec's refused requests and its allowlist in tabs of the Blocages page; off without them |
 | `CROWDSEC_LAPI_URL` | `http://crowdsec:8080` | CrowdSec's local API, reached by the agent |
 | `BASE_DOMAIN` | `example.com` | suggested suffix for new sites |
 | `HOME_NAME`, `HOME_LAT`, `HOME_LON` | `Caddy`, Paris | server position on the map |
