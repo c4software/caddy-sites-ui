@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="800" viewBox="0 0 1600 800" font-family="Inter, 'DejaVu Sans', sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#27272a"/>
+    </marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#059669"/>
+    </marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#be123c"/>
+    </marker>
+    <style>
+      .t { font-size: 20px; fill: #18181b; font-weight: 600; }
+      .t2 { font-size: 17px; fill: #18181b; font-weight: 600; }
+      .s { font-size: 15px; fill: #52525b; }
+      .l { font-size: 14px; fill: #3f3f46; }
+      .lg { font-size: 14px; fill: #047857; font-weight: 600; }
+      .lr { font-size: 14px; fill: #be123c; font-weight: 600; }
+      .h { font-size: 17px; fill: #3f3f46; font-weight: 700; letter-spacing: .5px; }
+      .box { fill: #fff; stroke: #a1a1aa; stroke-width: 1.5; }
+      .key { fill: #ecfdf5; stroke: #10b981; stroke-width: 2; }
+      .line { stroke: #27272a; stroke-width: 2; fill: none; }
+      .priv { stroke: #059669; stroke-width: 3; fill: none; }
+      .deny { stroke: #be123c; stroke-width: 2; fill: none; stroke-dasharray: 6 4; }
+    </style>
+  </defs>
+  <rect width="1600" height="800" fill="#fafafa"/>
+
+  <!-- Outside -->
+  <rect x="30" y="120" width="190" height="80" rx="40" class="box"/>
+  <text x="125" y="156" text-anchor="middle" class="t">Client</text>
+  <text x="125" y="178" text-anchor="middle" class="s">from the Internet</text>
+  <rect x="30" y="675" width="190" height="80" rx="40" class="box"/>
+  <text x="125" y="711" text-anchor="middle" class="t">caddy-ui</text>
+  <text x="125" y="733" text-anchor="middle" class="s">MODE=central</text>
+
+  <!-- The server -->
+  <rect x="270" y="40" width="1300" height="720" rx="16" fill="#f4f4f5" stroke="#d4d4d8" stroke-width="1.5"/>
+  <text x="290" y="74" class="h">ONE SERVER · its Caddy, its CrowdSec, its agent</text>
+
+  <!-- Caddy -->
+  <rect x="320" y="95" width="520" height="195" rx="10" class="box"/>
+  <text x="580" y="132" text-anchor="middle" class="t">Caddy :443 · caddy-ovh-crowdsec</text>
+  <text x="345" y="166" class="s">1. abort: an address blocked from the page</text>
+  <text x="345" y="192" class="s">2. crowdsec: a banned address → 403</text>
+  <text x="345" y="218" class="s">3. appsec: CrowdSec reads the request</text>
+  <text x="370" y="244" class="s">in band → 403 · out of band → let through</text>
+  <text x="345" y="270" class="s">sites that import (protection) only</text>
+
+  <!-- Application -->
+  <rect x="1060" y="120" width="460" height="80" rx="10" class="box"/>
+  <text x="1290" y="156" text-anchor="middle" class="t">the site's application</text>
+  <text x="1290" y="180" text-anchor="middle" class="s">gets what was let through</text>
+
+  <!-- Access log -->
+  <rect x="320" y="380" width="250" height="80" rx="10" class="box"/>
+  <text x="445" y="414" text-anchor="middle" class="t2">access.log</text>
+  <text x="445" y="438" text-anchor="middle" class="s">JSON, every request</text>
+
+  <!-- CrowdSec -->
+  <rect x="660" y="340" width="520" height="300" rx="10" class="key"/>
+  <text x="920" y="372" text-anchor="middle" class="t">crowdsec</text>
+  <rect x="690" y="400" width="220" height="125" rx="8" class="box"/>
+  <text x="800" y="430" text-anchor="middle" class="t2">local API :8080</text>
+  <text x="800" y="456" text-anchor="middle" class="s">bans (decisions)</text>
+  <text x="800" y="480" text-anchor="middle" class="s">alerts</text>
+  <text x="800" y="504" text-anchor="middle" class="s">allowlist</text>
+  <rect x="930" y="400" width="220" height="125" rx="8" class="box"/>
+  <text x="1040" y="430" text-anchor="middle" class="t2">AppSec :7422</text>
+  <text x="1040" y="456" text-anchor="middle" class="s">in band: refuses</text>
+  <text x="1040" y="480" text-anchor="middle" class="s">out of band: reports</text>
+  <text x="1040" y="504" text-anchor="middle" class="s">each one an alert</text>
+
+  <text x="920" y="584" text-anchor="middle" class="s">its scenarios read the log</text>
+  <text x="920" y="608" text-anchor="middle" class="s">and ban the addresses at fault</text>
+
+  <!-- CrowdSec's files -->
+  <rect x="1240" y="380" width="290" height="160" rx="10" class="box"/>
+  <text x="1385" y="414" text-anchor="middle" class="t2">./crowdsec</text>
+  <text x="1385" y="440" text-anchor="middle" class="s">config: hub, appsec-rules,</text>
+  <text x="1385" y="462" text-anchor="middle" class="s">appsec-configs, scenarios; acquis</text>
+  <text x="1385" y="488" text-anchor="middle" class="s">mounted read only</text>
+  <text x="1385" y="512" text-anchor="middle" class="s">credentials left out</text>
+
+  <!-- Agent -->
+  <rect x="320" y="680" width="520" height="70" rx="10" class="box"/>
+  <text x="580" y="710" text-anchor="middle" class="t">caddy-agent</text>
+  <text x="580" y="734" text-anchor="middle" class="s">machine account (CROWDSEC_MACHINE_ID)</text>
+
+  <!-- Client -> Caddy -> app -->
+  <path d="M220 160 H316" class="line" marker-end="url(#a)"/>
+  <text x="232" y="150" class="l">HTTPS</text>
+  <path d="M840 160 H1056" class="line" marker-end="url(#a)"/>
+  <text x="852" y="150" class="l">let through</text>
+  <path d="M840 230 H900" class="deny" marker-end="url(#r)"/>
+  <text x="910" y="235" class="lr">403 to the client</text>
+
+  <!-- Caddy -> log -> CrowdSec -->
+  <path d="M445 290 V376" class="line" marker-end="url(#a)"/>
+  <text x="455" y="338" class="l">writes</text>
+  <path d="M570 420 H656" class="line" marker-end="url(#a)"/>
+  <text x="583" y="410" class="l">reads</text>
+
+  <!-- Caddy -> local API and AppSec -->
+  <path d="M760 290 V396" class="line" marker-end="url(#a)"/>
+  <text x="750" y="316" text-anchor="end" class="l">bans, every 15 s</text>
+  <path d="M820 290 V320 H1040 V396" class="line" marker-end="url(#a)"/>
+  <text x="1050" y="314" class="l">each request</text>
+
+  <!-- Agent -> local API, files -->
+  <path d="M760 680 V529" class="line" marker-end="url(#a)"/>
+  <text x="750" y="670" text-anchor="end" class="l">bans, alerts, allowlist; lifts a ban</text>
+  <path d="M840 715 H1385 V544" class="line" marker-end="url(#a)"/>
+  <text x="1000" y="705" class="l">reads the rules (Blocages, tab Règles)</text>
+
+  <!-- central -> agent -->
+  <path d="M220 715 H316" class="priv" marker-end="url(#g)"/>
+  <text x="232" y="705" class="lg">token</text>
+
+  <!-- Legend -->
+  <line x1="40" y1="460" x2="90" y2="460" class="line" marker-end="url(#a)"/>
+  <text x="100" y="465" class="l">opens the connection</text>
+  <line x1="40" y1="490" x2="90" y2="490" class="deny" marker-end="url(#r)"/>
+  <text x="100" y="495" class="l">refused</text>
+</svg>

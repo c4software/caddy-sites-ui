@@ -15,104 +15,47 @@ agent (see [Several servers](#several-servers)). Coming from 0.x: [Migrating to 
 
 ![Sites](docs/sites.png)
 
-- **Sites**: list or grid, with a search box and filters, access, protections and 24 h traffic
-  for each site. You can create, edit, enable/disable and delete sites, and open a site's requests in one click.
-  Simple sites are edited with a form, with a live preview of the generated file. The form has tabs, only
-  those the kind of site uses:
-  - **Site**: domains; what the site does: forward to an application (target picked among the running
-    containers when the Docker API is reachable), redirect to another address (path kept or not, 301 or
-    302), or serve the files of a folder; description;
-  - **Accès**: who may reach the site, login, Internet protection (rate and zone, and paths AppSec skips:
-    git transfers, a CI's API…), HSTS;
-  - **Chemins** (applications): specific paths, like Nginx Proxy Manager's custom locations. A path such
-    as `/api` (it covers `/api` and `/api/…`, not `/apiv2`) is sent to another target, and/or has its own
-    access (another access profile, the Internet, login, protection). Each path becomes a `handle` block
-    with its own imports, longest first, the site's own access going in a last `handle`: for example
-    `/mcp` reachable from the Internet while the rest of the site stays local;
-  - **Options**: streaming, self-signed target, name asked for passed to the target (`header_up Host {host}`), upload size.
+- **Sites**: list or grid, with search, filters, access, protections and 24 h traffic. Simple sites are
+  edited with a form and a live preview of the file, in tabs:
+  - **Site**: domains; forward to an application (target picked among the running containers when the
+    Docker API is reachable), redirect (path kept or not, 301 or 302), or serve a folder;
+  - **Accès**: who may reach it, login, Internet protection (rate, zone, paths AppSec skips), HSTS;
+  - **Chemins**: paths such as `/api` (not `/apiv2`) sent to another target or with their own access, like
+    Nginx Proxy Manager's custom locations: for example `/mcp` reachable from the Internet while the rest of
+    the site stays local;
+  - **Options**: streaming, self-signed target, `header_up Host {host}`, upload size.
 
-  A refusal marks the tab of the field at fault and opens it on save; the warning about a site or a
-  path reachable from the Internet without protection stays in view. On a phone the preview is a tab too.
-
-  Other files are edited as text.
-- **Safe changes**: every change is checked with `caddy validate`, then applied with
-  `caddy reload`. When either fails, the files are put back as they were and the error is shown.
-- **Target health**: every 30 s (and right after a change), a TCP connection to each target of the enabled
-  sites, while a page is open or a monitoring tool reads `/api/status` (nothing runs when nobody looks); a target that does not answer shows red in the list and the sidebar, with the reason and since when,
-  and a filter lists those sites. Loopback addresses, Unix sockets and placeholders are not checked (they are
-  Caddy's, not the agent's): the agent must reach the targets, e.g. on Caddy's Docker network.
-- **Certificates**: the certificates Caddy obtained (read from its data directory, mounted read-only),
-  with the sites each one serves and the time left. A certificate whose renewal is late (less than a third of
-  its validity left, when Caddy renews) shows amber, then red; domains without a certificate are listed.
-- **History and backups**: the central keeps every server's configuration in a git repository, one version
-  per change made from the page or by MCP (with its author), plus what was changed by hand. Any version of
-  a file, or of a whole server, can be compared with the current state and restored, with the same checks;
-  the repository can be pushed to a forge (Forgejo, GitLab, GitHub…) over SSH or HTTPS. See *Backups*.
-- **Settings page**: everything specific to an installation is managed from the page:
-  - which snippet the form imports for each option;
-  - the access restrictions (allowed IP ranges);
-  - the snippets themselves.
-- **A page per site** (`/site/<name>`), reached from the list, the sidebar or **Ctrl+K** (⌘K), which jumps to
-  any site or page by typing part of its address, name, description or target. It gathers every action
-  (requests, live map, open, edit, history, enable, delete), the configuration (addresses, targets and their
-  health, certificate, file and its text), the statistics, and its last requests live in a side panel
-  that its requests icon opens and closes.
-- **Live traffic**: the JSON access log is followed (rotated files are read at startup: Caddy's
-  `access-<date>.log[.gz]` and logrotate's `access.log.1[.gz]`) and pushed to the
-  page in real time over a single Server-Sent Events stream (`/api/events`), which also carries the site
-  list when it changes and the traffic statistics every minute: the page does not poll. Views:
-  - dashboard, the home page: requests, refused, server errors, response time and volume over a day or
-    the days kept, with their trend and hourly bars; targets that do not answer, certificates, blocks,
-    countries; sites by traffic;
-  - request feed, filterable per site, live or over a period (1 h to the days kept, or dates typed)
-    read from the log files, rotated ones included, with the same filters;
-  - traffic, one page with three tabs: clients on the world map; live, the map and the feed together
-    with arcs for the requests the filters keep; graph of clients → Caddy → sites;
-  - a JSON status for monitoring tools, `/api/status` (see [Monitoring](#monitoring)): this tool sends
-    no alerts itself;
-  - blocked addresses: block one from the feed, the map or the statistics, for an hour to a month or
-    without limit, with a reason; Caddy closes its connections on every site, and an expired block is
-    taken out by itself;
-  - CrowdSec, in tabs of the same page (with a machine account on its local API, see `CROWDSEC_MACHINE_ID`;
-    shown only while CrowdSec answers, the rules alone staying when its files are mounted):
-    - the bans this server's CrowdSec decided, lifted one by one or all those on an address (community
-      lists included), each scenario linked to its page on CrowdSec's hub;
-    - the requests its AppSec firewall refused (403, the address not banned) or let through after
-      reporting them (out-of-band rules, which may lead to a ban), each one said as such, over a day or a
-      week, filtered by result or address; the rules that refused and those that only reported, with their
-      counts (OWASP CRS rules shown as `CRS 920540`). Only the method, host and path (query string left
-      out) are shown, and the zones in an alert's detail: never what matched, since CrowdSec's alerts keep
-      pieces of the request (headers, arguments, bodies) that may hold secrets;
-    - its allowlist (`cscli allowlists`), read only: CrowdSec's API cannot change it yet, so the page
-      gives the `cscli` command to run;
-    - the rules it loads (AppSec rules and scenarios, see [CrowdSec](#crowdsec)), whether each refuses,
-      only sees, bans or is not loaded, with a card for each: description, CVE, threshold, its file;
-    - why, in a dialog opened from a ban's reason or a request's rule: the scenario (its threshold) or
-      the AppSec rule, the AppSec rules behind an AppSec ban, and the requests behind the alert (method,
-      host and path only, the first 50), with a link to the hub;
-  - statistics of a site (on its page) over a day or the history kept: requests per hour by response class, refused and
-    server errors, response time percentiles, volume, most requested paths, clients and countries (enough to
-    do without a separate log analyser such as GoAccess);
-  - animated graph clients → Caddy → sites.
-- **TCP/UDP ports** (a kind of site, *Port TCP/UDP* in the form, in the site list with a filter by kind):
-  Caddy relays a port as is (SSH, a database…) with the [caddy-l4](https://github.com/mholt/caddy-l4) module,
-  optionally only for some addresses and refusing those CrowdSec bans; TCP targets are checked like the sites'.
-  The entries are written to `layer4.caddy`, imported in the global options; the list says whether Docker
-  publishes each port on Caddy's container, and gives the line to add when it does not. caddy-l4 tells of
-  its connections at the DEBUG level only: `layer4.caddy` also sends them to `layer4.log`, next to the access
-  log (rotated at 10 MiB, 5 kept), and each port shows its connections like a site its requests (list,
-  feed, map): relayed, refused (CrowdSec, addresses allowed) or failed (target unreachable).
-- **Login, if you want one**: OpenID Connect (code flow with PKCE, users or groups let in), or one user and
-  password from the environment; or none, behind Caddy's own protection as before (see *Login*).
-- **MCP server** for an agent: the state, sites, traffic, logs and certificates, and for a token with that right
-  sites and blocks changed through the same checks (see *MCP server*).
-- **Access tokens** made, changed and revoked on the settings page, one per tool or agent, for every server
-  or only some (see *Access tokens*).
-- **Several servers** from one page: a server selector, and an « all servers » view that puts the
-  dashboard, sites, request feed, certificates and map of every server together (see *Several servers*).
-- **Starts from nothing**: on an empty directory it writes a working `Caddyfile`, a
-  `snippets.caddy` with a base snippet (JSON access log, headers) and a “private networks only”
-  restriction.
+  Other files are edited as text. Every change is checked with `caddy validate`, then applied with
+  `caddy reload`; when either fails, the files are put back and the error is shown.
+- **A page per site** (`/site/<name>`), reached from anywhere with **Ctrl+K** (⌘K): its actions, configuration,
+  target health, certificate, statistics and live requests.
+- **TCP/UDP ports**: Caddy relays a port as is (SSH, a database…) with
+  [caddy-l4](https://github.com/mholt/caddy-l4), for some addresses only and refusing CrowdSec's bans, with
+  its connections shown like a site's requests. The entries go to `layer4.caddy`, imported in the global
+  options; the list says whether Docker publishes each port on Caddy's container, and gives the line to add.
+  caddy-l4 logs its connections at DEBUG only, so `layer4.caddy` sends them to `layer4.log`, next to the
+  access log (10 MiB, 5 kept).
+- **Target health**: a TCP connection to each target every 30 s, only while someone looks. Loopback
+  addresses, Unix sockets and placeholders are not checked: the agent must reach the targets, e.g. on Caddy's
+  Docker network.
+- **Certificates** read from Caddy's data (read only): time left, amber then red when a renewal is late
+  (less than a third of its validity left), domains without one.
+- **Live traffic**, from the JSON access log (rotated files included) over one Server-Sent Events stream, the
+  page never polls: dashboard, request feed (live or over a period), map, live map with arcs, graph clients →
+  Caddy → sites, statistics per site (enough to do without GoAccess).
+- **Blocages**: block an address from the feed, the map or the statistics, for a while or for good; and, with
+  [CrowdSec and AppSec](#crowdsec-and-appsec), its bans (lifted from the page), the requests AppSec refused
+  or let through and the rule behind each, its allowlist and the rules it loads. What matched in a request is
+  never shown: it may hold secrets.
+- **History and backups**: every server's configuration in a git repository, one version per change with its
+  author, compared and restored with the same checks, pushed to a forge if you want (see [Backups](#backups)).
+- **Settings page**: the snippets the form uses, the access restrictions, the snippets themselves.
+- **Monitoring**: a JSON status, `/api/status`, for your tools (see [Monitoring](#monitoring)); this tool sends
+  no alerts itself.
+- **Login, if you want one**: OpenID Connect, or one user and password, or none (see [Login](#login)).
+- **MCP server** for an agent, with **access tokens** per tool and per server (see [MCP server](#mcp-server)).
+- **Several servers** from one page, with an « all servers » view (see [Several servers](#several-servers)).
+- **Starts from nothing**: on an empty directory it writes a working `Caddyfile` and its snippets.
 
 | | |
 |---|---|
@@ -208,7 +151,7 @@ services:
       # Direct access before UI_HOST works; keep it on localhost
       - "127.0.0.1:8080:8080"
     volumes:
-      - ./state:/state           # tokens, session key, logouts, MCP journal
+      - ./state:/state           # tokens, session key, logouts, MCP journal, backups
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
       interval: 10s
@@ -260,7 +203,7 @@ Then run the agent and the central as in the compose file above, and for the age
    that only allows listing containers (`DOCKER_HOST=tcp://docker-proxy:2375`, e.g. `CONTAINERS=1` with
    tecnativa/docker-socket-proxy), or the socket itself mounted read-only (`/var/run/docker.sock:ro`,
    which still gives full control of Docker to whoever controls this container).
-5. In **Réglages**, pick which of your snippets the form uses. A site file is shown with the form when it only holds what the form writes: the chosen snippets, `request_body`, and a single `reverse_proxy`, `redir`, or `root` + `file_server`. Other files open in the text editor.
+5. In **Réglages**, pick which of your snippets the form uses. A site file is shown with the form when it only holds what the form writes: the chosen snippets, `request_body`, an HSTS header, a single `reverse_proxy`, `redir`, or `root` + `file_server`, and the `handle` blocks of its paths. Other files open in the text editor.
 
 The agent runs `caddy validate` with its own Caddy binary: the published image's has the OVH and Cloudflare DNS,
 CrowdSec, rate limiting and caddy-l4 modules besides the standard ones. A configuration that uses a module your Caddy lacks passes the
@@ -290,7 +233,9 @@ Flows between the servers (arrows point from who opens the connection):
   live events of every agent are merged into one stream (`/api/all/events`).
 - An agent never opens a connection to the central or to another agent; allow only central → agent port on
   the private network.
-- Each agent reaches only its own Caddy: admin socket, `conf/` files, access log, certificates read-only.
+- Each agent reaches only its own server: its Caddy (admin socket, `conf/` files, logs, certificates
+  read-only), its sites' targets and, when set, its Docker API and CrowdSec (see
+  [CrowdSec and AppSec](#crowdsec-and-appsec)).
 
 On each other server, the compose file above without `caddy-ui`,
 the agent's port published on the private address only:
@@ -330,22 +275,18 @@ Mind what trusts what:
 
 `SERVER_TOKEN_<NAME>` is the name in upper case, `-` as `_`. The central speaks plain HTTP to the agents,
 with the agent's token as a bearer and the user's name for the agents' change log: use a network that is
-encrypted and private, never the Internet. An agent answers only with its token (`/healthz` aside), the
-central checks each one every 15 s (`/api/ping`, version included) and shows one that does not answer.
+encrypted and private, never the Internet. An agent answers only with its token (`/healthz` aside). Each
+agent has its own address and token (the central refuses the same twice) and says its `AGENT_NAME`: the
+central logs a server that answers under another name.
 
 A server only watched (traffic, certificates, state, never a change) has `AGENT_READONLY: on` on its agent:
 the agent itself refuses changes and makes none (no first Caddyfile, expired blocks left in place), the page
 offers none there.
 
-Nothing runs in the background: the central checks its agents (every 15 s, every 3 s one that is down) only
-while the page is open, or the page, MCP or `/api/status` was used in the last minute; a request after a quiet
-time checks first. The backups too read each server (what changed outside the page) only while it is used:
-at the first use, then at most every hour; a change made from the page or MCP is saved and pushed as it is
-made. The agents read their access log as it is written, check the sites' targets only while
-someone looks, take out expired blocks, and refresh the geolocation database once a month.
-
-Each agent has its own address and token (the central refuses the same twice) and says its `AGENT_NAME`:
-the central logs a server that answers under another name.
+Nothing runs while nobody looks: the central checks its agents (`/api/ping`, every 15 s, every 3 s one that
+is down) and the backups read each server (at most every hour) only while the page, MCP or `/api/status` is
+used. The agents follow their access log, take out expired blocks and refresh the geolocation database
+once a month.
 
 **Upgrading**: give the central and every agent the same version (pin a tag, `:1.0.0`, rather than
 `:latest` on machines updated apart). The central shows an agent of another protocol as incompatible and
@@ -375,12 +316,10 @@ With the compose file of 0.x (`caddy` and `caddy-ui`):
    `SERVER_TOKEN_LOCAL` (the same token), the `./state:/state` volume, the published port, and a
    `depends_on` on `caddy-agent` (healthy), as in the compose file above. Keeping the
    name `caddy-ui` keeps the site of the page (`UI_UPSTREAM`, `caddy-ui:8080`) as it is.
-3. Move the page's settings to the central: `OIDC_*`, `AUTH_*`, `PUBLIC_URL`, `SESSION_*`, `TRUSTED_PROXIES`,
-   `MCP_TOKEN`, `MCP_WRITE`, `STATUS_TOKEN`, `ALLOWED_HOSTS` (add the page's own name to it: the central does
-   not read the sites' hosts). Everything about Caddy stays on the agent (`CONF_DIR`, `CADDY_*`, `LOG_*`,
-   `GEO_DIR`, `HEALTH_INTERVAL`, `DOCKER_HOST`, `BASE_DOMAIN`, `HOME_*`, `ACME_EMAIL`, `UI_HOST`, `SNIPPET_*`…);
-   the agent names in its log the main ones it ignores (`OIDC_ISSUER`, `AUTH_USER`, `MCP_TOKEN`,
-   `STATUS_TOKEN`, `PUBLIC_URL`).
+3. Move the page's settings to the central (see [Environment](#environment)): `OIDC_*`, `AUTH_*`,
+   `SESSION_*`, `PUBLIC_URL`, `TRUSTED_PROXIES`, `MCP_*`, `STATUS_TOKEN`, `ALLOWED_HOSTS` (with the page's own
+   name: the central does not read the sites' hosts). Everything about Caddy stays on the agent, which logs
+   the main ones it ignores.
 
 Tokens are no longer shown again (copy them where they are used before the upgrade, or make new ones), and
 with several servers one that writes names its servers.
@@ -389,16 +328,13 @@ The central runs as user 10001 rather than root: at its start it gives it its `S
 Where it cannot (rootless container with a single user, `cap_drop: ALL`, NFS), run it as that user
 (`user: "10001:10001"`, a `STATE_DIR` it owns).
 
-Outside the published image (which sets `STATE_DIR=/state`), the central requires `STATE_DIR`: an installation
-that kept its state under `CONF_DIR/.caddy-sites-ui` moves `tokens.json`, `session.key`, `logouts.json` and
-`mcp-log.jsonl` there.
+The central takes the state of 0.x as it is (`./state`): sessions, tokens and monitoring keep working. Outside
+the published image (which sets `STATE_DIR=/state`) it requires `STATE_DIR`: one that kept its state under
+`CONF_DIR/.caddy-sites-ui` moves `tokens.json`, `session.key`, `logouts.json` and `mcp-log.jsonl` there.
 
 Without a login of the page's own (no `AUTH_USER`, no OIDC), MCP tokens now read only: give the central a login
-to keep the `write` and `raw` rights (see *Login*).
-
-The central takes the state of 0.x as it is (`./state`: tokens, session key, logouts, MCP journal): sessions,
-tokens and monitoring keep working. With one server, `/api/status` answers as before; MCP tools take an
-optional `server` argument.
+to keep the `write` and `raw` rights (see *Login*). With one server, `/api/status` answers as before; MCP tools
+take an optional `server` argument.
 
 ## Settings page
 
@@ -430,13 +366,12 @@ The roles are saved in `caddy-sites-ui.json` next to the Caddyfile. The `SNIPPET
 ## Backups
 
 The central keeps a git repository of every server's configuration in `STATE_DIR/backup/repo`, one
-folder per server: its Caddyfile, `sites/`, the snippets file and `caddy-sites-ui.json` (the form's
-settings), as the agent reads them (`GET /api/backup`). It needs nothing to be set up: it starts with the
-central, reads each server soon after the start and then every hour, and makes a version:
+folder per server: its Caddyfile, `sites/` (disabled sites included), the other `*.caddy` next to the
+Caddyfile (snippets, `layer4.caddy`) and `caddy-sites-ui.json` (the form's settings), as the agent reads
+them (`GET /api/backup`). It needs nothing to be set up, and makes a version:
 
-- for each change made from the page or by MCP, with what it did (« Site app modifié ») and its author: with
-  an OpenID Connect login, the name and verified e-mail the provider gives (`name`, else `given_name` and
-  `family_name`; else the login), with `AUTH_USER` the login, by MCP `mcp:<token name>`;
+- for each change made from the page or by MCP, with what it did (« Site app modifié ») and its author (the
+  name and verified e-mail of an OpenID Connect login, the `AUTH_USER` login, or `mcp:<token name>`);
 - for what was changed by hand (« Modification hors de la page »), found before the next change, when a
   history is opened, or at the hourly read;
 - for each restoration (« Restauration de <version> »), itself a version.
@@ -448,10 +383,7 @@ is checked by `caddy validate` and reloaded at once, or nothing changes. The **H
 site, and of each snippets file, shows the versions of that file alone. **Sauvegarder maintenant** reads the
 servers at once. A menu dot says when something needs a look (push failed, forge ahead, agent too old).
 
-The history replaces the agent's `.caddy-sites-ui/history/` of earlier versions, which is no longer read
-(it can be deleted): the git history starts with the first start of the central. Agents older than this
-version give no configuration: the page says so, and their servers have no history until they are
-upgraded (upgrade the central and the agents together).
+The agent's `.caddy-sites-ui/history/` of earlier versions is no longer read (it can be deleted).
 
 ### Forge
 
@@ -633,7 +565,7 @@ a name and its rights:
 |---|---|
 | `status` (*Supervision*) | `/api/status` only |
 | `read` (*Agent MCP · lecture*) | `/mcp` with the reading tools, and `/api/status` |
-| `write` (*Agent MCP · modification*) | also the tools that change sites (form's fields) and blocks |
+| `write` (*Agent MCP · modification*) | also the tools that change sites (form's fields), blocks and CrowdSec bans |
 | `raw` (*Agent MCP · texte Caddyfile*) | also a site's Caddyfile text: as much power as the admin |
 
 With several servers, a token opens all of them (those added later too) or only some, chosen when it is made
@@ -659,9 +591,9 @@ token opens it, `/mcp` does not exist.
 
 Read tools: `status`, `overview`, `list_sites`, `get_site` (with its Caddyfile text), `site_stats`,
 `recent_requests`, `search_logs`, `list_certificates`, `list_blocks`, `list_ports`, `list_crowdsec_bans`,
-`list_crowdsec_allowlists`, `list_appsec_blocks` (requests AppSec refused or saw, with their rules),
+`list_crowdsec_allowlists`, `list_appsec_blocks` (requests AppSec refused or let through, with their rules),
 `crowdsec_alert` (why a ban or a refused request), `list_crowdsec_rules` and `crowdsec_rule` (the rules and
-scenarios CrowdSec loads, see [CrowdSec](#crowdsec)), `history`. With the `write` right, also:
+scenarios CrowdSec loads, see [CrowdSec and AppSec](#crowdsec-and-appsec)), `history`. With the `write` right, also:
 `create_site`, `update_site`, `set_site_enabled`, `delete_site`, `block_ip`, `unblock_ip`, `lift_crowdsec_ban`; sites are given with the
 form's fields (`spec`), and with `raw` also as Caddyfile text. With several servers, `list_servers` gives them and each other tool takes
 a `server` argument (required when the token opens more than one). Each tool is a request to the API, with
@@ -684,8 +616,9 @@ claude mcp add --transport http caddy https://caddy.example.com/mcp --header "Au
 
 ## Environment
 
-`MODE` is required. The central reads the page's settings (login, sessions, tokens, `ALLOWED_HOSTS`,
-`PUBLIC_URL`, `TRUSTED_PROXIES`, `LISTEN`, `STATE_DIR`); the agent reads all the others.
+`MODE` is required. The central reads the page's settings (`SERVERS`, `SERVER_TOKEN_<NAME>`, login,
+sessions, tokens, `ALLOWED_HOSTS`, `UI_HOST`, `PUBLIC_URL`, `TRUSTED_PROXIES`, `LISTEN`, `STATE_DIR`); the
+agent reads all the others.
 
 | Variable | Default | |
 |---|---|---|
@@ -708,9 +641,9 @@ claude mcp add --transport http caddy https://caddy.example.com/mcp --header "Au
 | `HEALTH_INTERVAL` | `30` | Seconds between two TCP checks of the targets (at least 5); `0` turns the checks off |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker API for container suggestions and the ports Caddy publishes (`unix://` or `tcp://`, one GET of the containers); off when unreachable |
 | `CADDY_CONTAINER` | `caddy` | Caddy's container (name or Compose service), for the ports it publishes |
-| `CROWDSEC_MACHINE_ID`, `CROWDSEC_MACHINE_PASSWORD` | — | A machine of CrowdSec's local API (`cscli machines add caddy-sites-ui --password … -f /dev/null`): its bans, AppSec's refused requests and its allowlist in tabs of the Blocages page; off without them |
+| `CROWDSEC_MACHINE_ID`, `CROWDSEC_MACHINE_PASSWORD` | — | A machine of CrowdSec's local API (`cscli machines add caddy-sites-ui --password … -f /dev/null`): its bans, the requests AppSec refused or let through, alerts and its allowlist in tabs of the Blocages page; off without them |
 | `CROWDSEC_LAPI_URL` | `http://crowdsec:8080` | CrowdSec's local API, reached by the agent |
-| `CROWDSEC_CONFIG_DIR` | — | CrowdSec's files mounted read only (see [CrowdSec](#crowdsec)): the rules and scenarios it loads in the Blocages page; off without it |
+| `CROWDSEC_CONFIG_DIR` | — | CrowdSec's files mounted read only (see [CrowdSec and AppSec](#crowdsec-and-appsec)): the rules and scenarios it loads in the Blocages page; off without it |
 | `BASE_DOMAIN` | `example.com` | suggested suffix for new sites |
 | `HOME_NAME`, `HOME_LAT`, `HOME_LON` | `Caddy`, Paris | server position on the map |
 | `LISTEN` | `0.0.0.0:8080` | |
@@ -748,14 +681,34 @@ the agent runs as root for that `chown` and to reach Caddy's admin socket; the c
 10001 at its start. On `docker stop`, a change
 being applied is finished first. The container's healthcheck reads `/healthz`.
 
-## CrowdSec
+## CrowdSec and AppSec
 
-`examples/docker-compose.crowdsec.yml` adds CrowdSec to the example above: its container (Caddy's log
-read, its AppSec firewall listening for Caddy), Caddy with CrowdSec's modules, and the agent's account and
-mounts. Its first lines say how to start it; `examples/crowdsec/acquis.yaml` goes to `./crowdsec/acquis.yaml`
-before the first start (Docker would otherwise make a directory of it). Caddy then asks CrowdSec: these
-lines go into the global options block the agent wrote at the top of the Caddyfile, next to what it holds
-(`admin`, `order abort first`, the imports), and the snippet after it:
+[CrowdSec](https://www.crowdsec.net) protects the sites in two ways, both through Caddy's CrowdSec module
+(the image `ghcr.io/c4software/caddy-ovh-crowdsec`, which this one is built on):
+
+- **bans**: CrowdSec reads Caddy's access log; its scenarios (scans, brute force…) ban the addresses at fault,
+  and community lists add others. Caddy fetches the bans every 15 s and answers a banned address 403;
+- **AppSec**, a web application firewall: Caddy hands each request to CrowdSec before the site gets it. A rule
+  loaded **in band** refuses it (403, the address not banned); a rule loaded **out of band** only reports it and
+  lets it through, and repeated reports can lead to a ban.
+
+Every refusal or report is an alert, read by the **Blocages** page.
+
+![CrowdSec and AppSec around Caddy, and what the agent reads](docs/crowdsec.png)
+
+<sub>Source: [docs/crowdsec.svg](docs/crowdsec.svg).</sub>
+
+### Install
+
+`examples/docker-compose.crowdsec.yml` adds CrowdSec to the [compose example](#new-installation): its
+container (Caddy's log read, AppSec listening for Caddy on the Docker network), Caddy with CrowdSec's
+modules, and the agent's account and mounts. Its first lines give the commands, `examples/crowdsec/acquis.yaml`
+included: it must be in `./crowdsec/acquis.yaml` before the first start (Docker would otherwise make a
+directory of it). AppSec loads `crowdsecurity/appsec-default` (known flaws and generic rules, in band); the
+OWASP CRS can be added, but it also matches legitimate traffic of some applications (APIs, GraphQL).
+
+Caddy then asks CrowdSec: these lines go into the global options block the agent wrote at the top of the
+Caddyfile, next to what it holds, and the snippet after it:
 
 ```caddyfile
 {
@@ -777,19 +730,24 @@ lines go into the global options block the agent wrote at the top of the Caddyfi
 }
 ```
 
-and each site to protect imports `protection`. CrowdSec comes after `abort`: an address blocked from the
-page is cut off before CrowdSec is asked. `appsec_fail_open` lets requests through while CrowdSec
-does not answer: a stopped CrowdSec does not take the sites down.
+Each site to protect imports it, by hand or from the form: its Internet protection brick (see
+[Settings page](#settings-page)) is such a snippet, with a `rate_limit` using the zone and rate the form
+passes. CrowdSec comes after `abort`: an address blocked from the page is cut off before CrowdSec is asked.
+`appsec_fail_open` lets requests through while CrowdSec does not answer: a stopped CrowdSec does not take
+the sites down.
 
-The Blocages page reads CrowdSec in two ways, both optional:
+### What the page reads
+
+Both optional. The tabs read from the API show only while CrowdSec answers; **Règles** stays whenever its
+files are mounted:
 
 - its local API, as a machine (`CROWDSEC_MACHINE_ID`, `CROWDSEC_MACHINE_PASSWORD`, made with
   `cscli machines add caddy-sites-ui --password … -f /dev/null`): bans, lifting them, the requests AppSec
-  refused or saw, the detail of an alert, the allowlist;
+  refused or let through, the detail of an alert, the allowlist;
 - its files, mounted read only, for the **Règles** tab: every AppSec rule and scenario installed, whether
-  each refuses requests (in band), only sees them (out of band), bans (scenarios) or is not loaded, and each
-  one's card (description, CVE, ATT&CK techniques, threshold, the file as written). With CrowdSec's
-  configuration in `./crowdsec/config` and its `acquis.yaml` next to it:
+  each refuses requests (in band), only reports them (out of band), bans (scenarios) or is not loaded, and
+  each one's card (description, CVE, ATT&CK techniques, threshold, the file as written). The compose
+  example mounts them:
 
 ```yaml
   caddy-agent:
@@ -831,9 +789,10 @@ Layout:
     (the page); it never uses the agent's code
   - `infra/`: the agent's links to the system: `caddy.rs` applies changes (write, `caddy validate`,
     reload, put back on failure), `logs/` (access log: parse, aggregate, follow, search),
-    `geo.rs`, `health.rs`, `docker.rs`, `bootstrap.rs`
+    `geo.rs`, `health.rs`, `docker.rs`, `bootstrap.rs`, `crowdsec/` (local API, hub files)
   - `domain/`: no I/O of its own: `backup.rs` (the files of a configuration), `caddyfile/` (Caddyfile reader, snippets), `sites/` (the form's
-    model, the text it writes, what a site does), `settings.rs`, `blocks.rs`, `certs.rs`, `stats.rs`
+    model, the text it writes, what a site does), `settings.rs`, `blocks.rs`,
+    `unlimited.rs`, `ports.rs`, `invalid.rs`, `certs.rs`, `stats.rs`, `crowdsec/` (alerts cleaned, hub rules)
   - `http/` (errors, request checks, the agent protocol), `util/` (time, files, text, addresses,
     crypto), `config.rs` (environment)
 - `static/`: the page, a single-page app with real paths (`/sites`, `/flux/<site>`, `/carte`…).

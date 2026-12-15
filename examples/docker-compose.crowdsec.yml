@@ -16,7 +16,7 @@
 #   docker compose exec crowdsec cscli machines add caddy-sites-ui -f /dev/null \
 #     --password "$(sed -n 's/^CROWDSEC_MACHINE_PASSWORD=//p' .env | tail -n1)"
 #
-# Then Caddy's global options and a snippet that uses them: README, section « CrowdSec ».
+# Then Caddy's global options and a snippet that uses them: README, section « CrowdSec and AppSec ».
 #
 # crowdsec/acquis.yaml must exist before the first start: Docker would make a
 # directory of a missing file.

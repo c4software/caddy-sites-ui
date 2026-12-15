@@ -47,7 +47,7 @@
   <rect x="340" y="580" width="460" height="110" rx="10" class="box"/>
   <text x="570" y="622" text-anchor="middle" class="t">caddy-agent · local</text>
   <text x="570" y="646" text-anchor="middle" class="s">MODE=agent, own token</text>
-  <text x="570" y="668" text-anchor="middle" class="s">reaches its own Caddy only</text>
+  <text x="570" y="668" text-anchor="middle" class="s">reaches its own server only</text>
 
   <!-- clients -> Caddy A -->
   <path d="M220 190 H300 V170 H336" class="line" marker-end="url(#a)"/>
