@@ -62,58 +62,6 @@ pub async fn remove(State(app): Shared, Json(b): Json<IpBody>) -> ApiResult {
     ok()
 }
 
-/// `CrowdSec`'s bans: { configured, error, bans }
-pub async fn bans(State(app): Shared) -> ApiResult {
-    let Some(lapi) = app.lapi.clone() else {
-        return Ok(Json(json!({ "configured": false, "bans": [] })));
-    };
-    match tokio::task::spawn_blocking(move || lapi.bans()).await.map_err(|e| bad(e.to_string()))? {
-        Ok(b) => Ok(Json(json!({ "configured": true, "bans": b }))),
-        Err(e) => Ok(Json(json!({ "configured": true, "error": e, "bans": [] }))),
-    }
-}
-
-/// `CrowdSec`'s allowlists, read only: its API cannot change them yet
-pub async fn allowlists(State(app): Shared) -> ApiResult {
-    let Some(lapi) = app.lapi.clone() else {
-        return Ok(Json(json!({ "configured": false, "lists": [] })));
-    };
-    match tokio::task::spawn_blocking(move || lapi.allowlists()).await.map_err(|e| bad(e.to_string()))? {
-        Ok(l) => Ok(Json(json!({ "configured": true, "lists": l }))),
-        Err(e) => Ok(Json(json!({ "configured": true, "error": e, "lists": [] }))),
-    }
-}
-
-#[derive(Deserialize)]
-pub struct UnbanBody {
-    /// One decision
-    id: Option<i64>,
-    /// Or these decisions (an address banned several times)
-    ids: Option<Vec<i64>>,
-    /// Or every decision on an address
-    ip: Option<String>,
-}
-
-/// Lifts a `CrowdSec` ban; how many decisions were taken out
-pub async fn unban(State(app): Shared, Json(b): Json<UnbanBody>) -> ApiResult {
-    let lapi = app.lapi.clone().ok_or_else(|| bad("CrowdSec non configuré (CROWDSEC_MACHINE_ID et CROWDSEC_MACHINE_PASSWORD)"))?;
-    let ip = b.ip.map(|ip| blocks::normalize(&ip)).transpose().map_err(bad)?;
-    if b.ids.as_ref().is_some_and(|i| i.len() > 1000) {
-        return Err(bad("Trop de décisions à la fois"));
-    }
-    let n = tokio::task::spawn_blocking(move || match (b.id, b.ids, ip) {
-        (Some(id), _, _) => lapi.lift(id),
-        // One ended meanwhile counts none; any other failure stops (and is said)
-        (None, Some(ids), _) if !ids.is_empty() => ids.iter().try_fold(0, |n, id| lapi.lift(*id).map(|d| n + d)),
-        (None, _, Some(ip)) => lapi.lift_ip(&ip),
-        _ => Err("ni décision ni adresse".into()),
-    })
-    .await
-    .map_err(|e| bad(e.to_string()))?
-    .map_err(bad)?;
-    Ok(Json(json!({ "deleted": n })))
-}
-
 /// Makes blocking apply everywhere, in one change checked by Caddy:
 /// the snippet, `import` in the base snippets, `order abort first`
 pub async fn setup(State(app): Shared) -> ApiResult {

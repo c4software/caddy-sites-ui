@@ -57,6 +57,7 @@
 <template x-route="/visualiseur" x-template.target.app="/views/visualizer.html"></template>
 <template x-route="/site/:site" x-handler="[statsRoute]" x-template.target.app="/views/site.html"></template>
 <template x-route="/blocages" x-handler="[blocksEnter]" x-template.target.app="/views/blocks.html"></template>
+<template x-route="/crowdsec" x-handler="[crowdsecEnter]" x-template.target.app="/views/crowdsec.html"></template>
 <!-- Old page of the ports relayed: the site list, its ports -->
 <template x-route="/ports" x-handler="[portsEnter]"></template>
 <template x-route="/sauvegardes" x-handler="[backupsEnter]" x-template.target.app="/views/backups.html"></template>

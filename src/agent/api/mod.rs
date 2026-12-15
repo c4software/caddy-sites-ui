@@ -4,6 +4,7 @@ mod backup;
 mod blocks;
 mod certs;
 mod containers;
+mod crowdsec;
 mod overview;
 mod ports;
 mod settings;
@@ -113,9 +114,10 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
         .route("/api/blocks", get(blocks::list).post(blocks::add))
         .route("/api/blocks/remove", post(blocks::remove))
         .route("/api/blocks/setup", post(blocks::setup))
-        .route("/api/crowdsec/bans", get(blocks::bans))
-        .route("/api/crowdsec/allowlists", get(blocks::allowlists))
-        .route("/api/crowdsec/unban", post(blocks::unban))
+        .route("/api/crowdsec/bans", get(crowdsec::bans))
+        .route("/api/crowdsec/allowlists", get(crowdsec::allowlists))
+        .route("/api/crowdsec/unban", post(crowdsec::unban))
+        .route("/api/crowdsec/waf", get(crowdsec::waf))
         .route("/api/ports", get(ports::list).post(ports::create))
         .route("/api/ports/setup", post(ports::setup))
         .route("/api/ports/render", post(ports::render))
@@ -174,6 +176,19 @@ mod tests {
         let status = res.status();
         let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
         (status, serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+
+    /// Without `CrowdSec`'s credentials: said, nothing fails
+    #[tokio::test]
+    async fn crowdsec_not_configured() {
+        let (dir, r) = app("crowdsec");
+        let (st, v) = call(&r, "GET", "/api/crowdsec/waf?hours=999&limit=99999", &serde_json::Value::Null).await;
+        assert_eq!((st, v["configured"].as_bool(), v["hours"].as_u64(), v["limit"].as_u64()), (StatusCode::OK, Some(false), Some(24), Some(1000)));
+        let (st, _) = call(&r, "GET", "/api/crowdsec/waf?ip=not-an-address", &serde_json::Value::Null).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let (st, v) = call(&r, "GET", "/api/crowdsec/bans", &serde_json::Value::Null).await;
+        assert_eq!((st, v["configured"].as_bool()), (StatusCode::OK, Some(false)));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[tokio::test]

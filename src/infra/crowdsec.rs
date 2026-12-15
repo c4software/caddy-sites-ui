@@ -16,6 +16,8 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 const TOKEN_LIFE: i64 = 50 * 60;
 /// Bans listed at most (alerts with an active decision, newest first)
 const MAX_ALERTS: usize = 500;
+/// Largest answer read: out-of-band alerts weigh up to ~50 kB each
+const MAX_BODY: u64 = 32 << 20;
 
 pub struct Lapi {
     cfg: LapiCfg,
@@ -110,6 +112,17 @@ impl Lapi {
     pub fn bans(&self) -> Result<Vec<Ban>, String> {
         let v = self.call("GET", &format!("/v1/alerts?has_active_decision=true&include_capi=false&limit={MAX_ALERTS}"))?;
         Ok(bans_of(&v))
+    }
+
+    /// `AppSec` alerts of the last hours, newest first (as the LAPI gives
+    /// them: `crate::domain::crowdsec` keeps what may be shown)
+    pub fn waf(&self, hours: u32, limit: usize, ip: Option<&str>) -> Result<Value, String> {
+        let mut q = url::form_urlencoded::Serializer::new(String::new());
+        q.append_pair("kind", "waf").append_pair("since", &format!("{hours}h")).append_pair("include_capi", "false").append_pair("limit", &limit.to_string());
+        if let Some(ip) = ip {
+            q.append_pair("scope", "ip").append_pair("value", ip);
+        }
+        self.call("GET", &format!("/v1/alerts?{}", q.finish()))
     }
 
     pub fn allowlists(&self) -> Result<Vec<Allowlist>, String> {
@@ -251,7 +264,12 @@ pub fn go_duration(s: &str) -> Option<i64> {
 fn json_of(r: Result<ureq::Response, ureq::Error>) -> Result<Value, String> {
     match r {
         Ok(r) => {
-            let s = r.into_string().map_err(|e| e.to_string())?;
+            let mut buf = Vec::new();
+            std::io::Read::read_to_end(&mut std::io::Read::take(r.into_reader(), MAX_BODY + 1), &mut buf).map_err(|e| e.to_string())?;
+            if buf.len() as u64 > MAX_BODY {
+                return Err(format!("réponse de CrowdSec trop grosse (plus de {} Mo) : réduisez la période", MAX_BODY >> 20));
+            }
+            let s = String::from_utf8_lossy(&buf);
             if s.trim().is_empty() || s.trim() == "null" {
                 return Ok(Value::Array(vec![]));
             }

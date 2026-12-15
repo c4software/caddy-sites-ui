@@ -5,6 +5,7 @@ pub mod backup;
 pub mod blocks;
 pub mod caddyfile;
 pub mod certs;
+pub mod crowdsec;
 pub mod invalid;
 pub mod ports;
 pub mod settings;

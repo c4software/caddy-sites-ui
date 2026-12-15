@@ -73,10 +73,16 @@ agent (see [Several servers](#several-servers)). Coming from 0.x: [Migrating to 
   - blocked addresses: block one from the feed, the map or the statistics, for an hour to a month or
     without limit, with a reason; Caddy closes its connections on every site, and an expired block is
     taken out by itself;
-  - CrowdSec (same page, with a machine account on its local API, see `CROWDSEC_MACHINE_ID`): the bans
-    this server's CrowdSec decided, lifted one by one or all those on an address (community lists
-    included), and its allowlist (`cscli allowlists`), read only: CrowdSec's API cannot change it yet,
-    so the page gives the `cscli` command to run;
+  - CrowdSec, a page of its own (with a machine account on its local API, see `CROWDSEC_MACHINE_ID`):
+    - the bans this server's CrowdSec decided, lifted one by one or all those on an address (community
+      lists included), each scenario linked to its page on CrowdSec's hub;
+    - the requests its AppSec firewall refused (403, the address not banned) or only saw (out-of-band
+      rules), over a day or a week, with the rule that matched (linked to the hub), counts per rule, and a
+      filter by address. Only the method, host and path (query string left out) and the names of the
+      zones are shown: never what matched, since CrowdSec's alerts keep pieces of the request (headers,
+      arguments, bodies) that may hold secrets;
+    - its allowlist (`cscli allowlists`), read only: CrowdSec's API cannot change it yet, so the page
+      gives the `cscli` command to run;
   - statistics of a site (on its page) over a day or the history kept: requests per hour by response class, refused and
     server errors, response time percentiles, volume, most requested paths, clients and countries (enough to
     do without a separate log analyser such as GoAccess);
@@ -693,7 +699,7 @@ claude mcp add --transport http caddy https://caddy.example.com/mcp --header "Au
 | `HEALTH_INTERVAL` | `30` | Seconds between two TCP checks of the targets (at least 5); `0` turns the checks off |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker API for container suggestions and the ports Caddy publishes (`unix://` or `tcp://`, one GET of the containers); off when unreachable |
 | `CADDY_CONTAINER` | `caddy` | Caddy's container (name or Compose service), for the ports it publishes |
-| `CROWDSEC_MACHINE_ID`, `CROWDSEC_MACHINE_PASSWORD` | — | A machine of CrowdSec's local API (`cscli machines add caddy-sites-ui --password … -f /dev/null`): its bans and allowlist on the Blocages page; off without them |
+| `CROWDSEC_MACHINE_ID`, `CROWDSEC_MACHINE_PASSWORD` | — | A machine of CrowdSec's local API (`cscli machines add caddy-sites-ui --password … -f /dev/null`): its bans, AppSec's refused requests and its allowlist on the CrowdSec page; off without them |
 | `CROWDSEC_LAPI_URL` | `http://crowdsec:8080` | CrowdSec's local API, reached by the agent |
 | `BASE_DOMAIN` | `example.com` | suggested suffix for new sites |
 | `HOME_NAME`, `HOME_LAT`, `HOME_LON` | `Caddy`, Paris | server position on the map |
