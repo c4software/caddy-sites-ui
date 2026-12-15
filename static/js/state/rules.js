@@ -9,7 +9,7 @@ import { hubUrl } from './crowdsec.js';
 export const RULE_GROUPS = [
   ['', 'Toutes'],
   ['inband', 'AppSec · refusent'],
-  ['outofband', 'AppSec · observent'],
+  ['outofband', 'AppSec · signalent'],
   ['scenario', 'Scénarios · bannissent'],
   ['unused', 'Installées, non chargées'],
 ];
@@ -74,7 +74,7 @@ export const rules = () => ({
     return `${n} règle${n > 1 ? 's' : ''}` + (shown < n ? ` (${shown} affichées : affinez le filtre)` : '');
   },
   rlConfigs() { return (this.rl && this.rl.configs) || []; },
-  modeLabel(m) { return { inband: 'refuse', outofband: 'observe', scenario: 'bannit', unused: 'non chargée' }[m] || m; },
+  modeLabel(m) { return { inband: 'refuse', outofband: 'signale', scenario: 'bannit', unused: 'non chargée' }[m] || m; },
   modeClass(m) {
     return {
       inband: 'bg-rose-950/60 text-rose-300',
@@ -112,7 +112,7 @@ export const rules = () => ({
     const d = this.alertD();
     if (!d) return;
     if (d.kind !== 'waf') return this.openRule('scenario', d.scenario);
-    const name = d.inband ? d.scenario : d.rules[0];
+    const name = d.inband ? d.scenario : d.rules.find((x) => this.ruleOpenable(x));
     if (name) this.openRule('appsec', name);
   },
   closeRule() {

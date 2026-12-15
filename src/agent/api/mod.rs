@@ -193,6 +193,12 @@ mod tests {
         assert_eq!(st, StatusCode::BAD_REQUEST);
         let (st, v) = call(&r, "GET", "/api/crowdsec/bans", &serde_json::Value::Null).await;
         assert_eq!((st, v["configured"].as_bool()), (StatusCode::OK, Some(false)));
+        // A decision numbered 0 or less is refused before CrowdSec is asked
+        for body in [serde_json::json!({ "id": 0 }), serde_json::json!({ "ids": [3, -1] })] {
+            let (st, v) = call(&r, "POST", "/api/crowdsec/unban", &body).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST);
+            assert!(v.to_string().contains("Décision inconnue"), "{v}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

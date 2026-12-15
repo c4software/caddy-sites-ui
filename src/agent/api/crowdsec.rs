@@ -54,11 +54,15 @@ pub struct UnbanBody {
 
 /// Lifts a `CrowdSec` ban; how many decisions were taken out
 pub async fn unban(State(app): Shared, Json(b): Json<UnbanBody>) -> ApiResult {
-    let lapi = app.lapi.clone().ok_or_else(|| bad("CrowdSec non configuré (CROWDSEC_MACHINE_ID et CROWDSEC_MACHINE_PASSWORD)"))?;
-    let ip = b.ip.map(|ip| blocks::normalize(&ip)).transpose().map_err(bad)?;
     if b.ids.as_ref().is_some_and(|i| i.len() > 1000) {
         return Err(bad("Trop de décisions à la fois"));
     }
+    // CrowdSec's decisions are numbered from 1: nothing to ask it otherwise
+    if b.id.is_some_and(|i| i <= 0) || b.ids.as_ref().is_some_and(|i| i.iter().any(|x| *x <= 0)) {
+        return Err(bad("Décision inconnue"));
+    }
+    let lapi = app.lapi.clone().ok_or_else(|| bad("CrowdSec non configuré (CROWDSEC_MACHINE_ID et CROWDSEC_MACHINE_PASSWORD)"))?;
+    let ip = b.ip.map(|ip| blocks::normalize(&ip)).transpose().map_err(bad)?;
     let n = tokio::task::spawn_blocking(move || match (b.id, b.ids, ip) {
         (Some(id), _, _) => lapi.lift(id),
         // One ended meanwhile counts none; any other failure stops (and is said)

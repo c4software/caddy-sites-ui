@@ -27,13 +27,17 @@
             <dd x-show="alertCanOpen() || alertHub()"><button type="button" x-show="alertCanOpen()" @click="alertOpenRule()" class="text-emerald-400 hover:underline" x-text="csAlert.d.kind === 'waf' ? 'Voir la règle' : 'Voir le scénario'"></button> <a x-show="alertHub()" :href="alertHub()" target="_blank" rel="noopener noreferrer" class="ml-2 text-neutral-400 hover:text-emerald-400 hover:underline">Hub CrowdSec ↗</a> <span class="text-xs text-neutral-500" x-show="csAlert.d.version" x-text="'version ' + csAlert.d.version"></span></dd>
           </dl>
 
-          <div x-show="csAlert.d.rules.length && (csAlert.d.kind !== 'waf' || alertOob())" class="space-y-1">
+          <div x-show="alertShowRules()" class="space-y-1">
             <div class="text-sm text-neutral-300">Règles AppSec en cause</div>
             <div class="flex flex-wrap gap-2">
               <template x-for="r in csAlert.d.rules" :key="r">
-                <button type="button" @click="openRule('appsec', r)" class="rounded-full border border-neutral-700 px-3 py-1 text-xs text-neutral-300 hover:border-neutral-500 hover:text-emerald-400" title="Fiche de la règle" x-text="ruleName(r)"></button>
+                <span>
+                  <button type="button" x-show="ruleOpenable(r)" @click="openRule('appsec', r)" class="rounded-full border border-neutral-700 px-3 py-1 text-xs text-neutral-300 hover:border-neutral-500 hover:text-emerald-400" title="Fiche de la règle" x-text="ruleName(r)"></button>
+                  <span x-show="!ruleOpenable(r)" class="inline-block rounded-full border border-neutral-800 px-3 py-1 text-xs text-neutral-400" title="Règle du jeu OWASP CRS, chargée par une configuration AppSec : pas de fichier à elle" x-text="ruleName(r)"></span>
+                </span>
               </template>
             </div>
+            <p x-show="alertHasCrs()" class="text-xs text-neutral-500">Les règles CRS font partie du jeu OWASP chargé par une configuration AppSec : elles n'ont pas de fiche à elles.</p>
           </div>
 
           <div class="space-y-1">

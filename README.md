@@ -77,11 +77,12 @@ agent (see [Several servers](#several-servers)). Coming from 0.x: [Migrating to 
     shown only while CrowdSec answers, the rules alone staying when its files are mounted):
     - the bans this server's CrowdSec decided, lifted one by one or all those on an address (community
       lists included), each scenario linked to its page on CrowdSec's hub;
-    - the requests its AppSec firewall refused (403, the address not banned) or only saw (out-of-band
-      rules), over a day or a week, with the rule that matched (linked to the hub), counts per rule, and a
-      filter by address. Only the method, host and path (query string left out) and the names of the
-      zones are shown: never what matched, since CrowdSec's alerts keep pieces of the request (headers,
-      arguments, bodies) that may hold secrets;
+    - the requests its AppSec firewall refused (403, the address not banned) or let through after
+      reporting them (out-of-band rules, which may lead to a ban), each one said as such, over a day or a
+      week, filtered by result or address; the rules that refused and those that only reported, with their
+      counts (OWASP CRS rules shown as `CRS 920540`). Only the method, host and path (query string left
+      out) are shown, and the zones in an alert's detail: never what matched, since CrowdSec's alerts keep
+      pieces of the request (headers, arguments, bodies) that may hold secrets;
     - its allowlist (`cscli allowlists`), read only: CrowdSec's API cannot change it yet, so the page
       gives the `cscli` command to run;
     - the rules it loads (AppSec rules and scenarios, see [CrowdSec](#crowdsec)), whether each refuses,

@@ -100,6 +100,8 @@ export const crowdsec = () => ({
     }
     if (seq !== this.wafSeq) return;
     this.waf = waf;
+    // A choice left with nothing to show (another period, another address): all again
+    if (this.wafShow && !this.wafRows().length) this.wafShow = '';
     this.wafBusy = false;
     // Failed: CrowdSec may have stopped, its tabs then go
     if (waf.error) this.loadCrowdsec();
@@ -111,6 +113,7 @@ export const crowdsec = () => ({
   /** One address's requests (from a ban, a typed address) */
   wafOf(ip) {
     this.wafIp = ip;
+    this.wafShow = '';
     this.openBlTab('appsec');
     this.loadWaf();
   },
@@ -125,11 +128,21 @@ export const crowdsec = () => ({
     if (!w || w.error) return '';
     const p = (n, one, many) => `${n} ${n > 1 ? many : one}`;
     let s = p(this.wafRefused, 'requête refusée', 'requêtes refusées');
-    if (this.wafSeen) s += ` · ${p(this.wafSeen, 'observée', 'observées')}`;
-    return s + (w.full ? ` (les ${w.blocks.length} plus récentes)` : '');
+    if (this.wafSeen) s += ` · ${p(this.wafSeen, 'laissée passer', 'laissées passer')}`;
+    return s + (w.full ? ` (les ${(w.blocks || []).length} plus récentes)` : '');
   },
-  /** A rule's short name (the author left out when it is CrowdSec's) */
-  ruleName(r) { return (r || '').replace(/^crowdsecurity\//, ''); },
+  /** A rule's short name: the author left out when it is CrowdSec's, and an
+   *  OWASP CRS rule (`native_rule:920540`) said as such */
+  ruleName(r) { return (r || '').replace(/^crowdsecurity\//, '').replace(/^native_rule:(\d+)$/, 'CRS $1'); },
+  /** A rule with a card: a file of the hub or a local one, not a CRS rule inside a configuration */
+  ruleOpenable(r) { return !!r && !/^native_rule:/.test(r); },
+  /** The alert names CRS rules: they have no card, said under them */
+  alertHasCrs() { const d = this.alertD(); return !!d && d.rules.some((r) => !this.ruleOpenable(r)); },
+  /** Its rules listed: several, or only seen (a refused request's one rule is its title) */
+  alertShowRules() {
+    const d = this.alertD();
+    return !!d && d.rules.length > 0 && (d.kind !== 'waf' || this.alertOob() || d.rules.length > 1);
+  },
   ruleHub(r) { return hubUrl('waf-rules', r); },
   scenarioHub(s) { return hubUrl('scenarios', s); },
   wafWhen(b) {
@@ -137,7 +150,6 @@ export const crowdsec = () => ({
     return isNaN(d) ? b.at : d.toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' });
   },
   wafWhere(b) { return (b.method ? b.method + ' ' : '') + (b.host || '') + (b.path || ''); },
-  wafZones(b) { return (b.zones || []).join(', '); },
 
   /** Why: the alert of a ban, or of a request AppSec saw */
   async openAlert(id) {
@@ -183,14 +195,14 @@ export const crowdsec = () => ({
   alertKind() {
     const d = this.alertD();
     if (!d) return 'Alerte CrowdSec';
-    if (d.kind === 'waf') return d.inband ? 'Règle AppSec · requête refusée' : 'AppSec hors bande · requête observée';
+    if (d.kind === 'waf') return d.inband ? 'Règle AppSec · requête refusée' : 'AppSec hors bande · requête laissée passer';
     if (d.kind === 'crowdsec') return 'Scénario CrowdSec · ban';
     return d.kind ? `Alerte CrowdSec · ${d.kind}` : 'Alerte CrowdSec';
   },
   alertWhat() {
     const d = this.alertD();
     if (!d) return '';
-    if (this.alertOob()) return `Une règle hors bande a correspondu à cette requête : elle a été observée, pas refusée (${d.scenario.replace(/[,\s]+$/, '')}).`;
+    if (this.alertOob()) return `Une règle hors bande a signalé cette requête : elle a été laissée passer, pas refusée (${d.scenario.replace(/[,\s]+$/, '')}).`;
     if (d.kind === 'waf') return 'Une règle du pare-feu applicatif a correspondu à cette requête : elle a été refusée (403), sans que l’adresse soit bannie.';
     if (d.kind !== 'crowdsec') return 'Décision prise hors des scénarios (cscli, console ou liste importée).';
     const rules = d.rules.length ? ' Ses événements viennent du pare-feu applicatif : les règles en cause sont listées ci-dessous.' : '';
@@ -214,7 +226,7 @@ export const crowdsec = () => ({
   alertCanOpen() {
     const d = this.alertD();
     if (!d || !d.scenario) return false;
-    if (d.kind === 'waf') return !this.alertOob() || d.rules.length > 0;
+    if (d.kind === 'waf') return this.alertOob() ? d.rules.some((r) => this.ruleOpenable(r)) : this.ruleOpenable(d.scenario);
     return d.kind === 'crowdsec';
   },
   /** The rule's page (AppSec) or the scenario's on the hub */
@@ -291,8 +303,10 @@ export const crowdsec = () => ({
     const quote = (s) => "'" + s.replace(/'/g, "'\\''") + "'";
     const why = this.alWhy.trim();
     const out = [];
-    if (!(this.al && this.al.lists.some((x) => x.name === list))) out.push(`docker exec crowdsec cscli allowlists create ${list} -d ${quote('Adresses de confiance')}`);
-    out.push(`docker exec crowdsec cscli allowlists add ${list} ${quote(ip)}${why ? ' -d ' + quote(why) : ''}`);
+    // Every value quoted (a list's name comes from CrowdSec), options before `--`:
+    // an address typed with a leading dash is not read as an option
+    if (!(this.al && this.al.lists.some((x) => x.name === list))) out.push(`docker exec crowdsec cscli allowlists create -d ${quote('Adresses de confiance')} -- ${quote(list)}`);
+    out.push(`docker exec crowdsec cscli allowlists add${why ? ' -d ' + quote(why) : ''} -- ${quote(list)} ${quote(ip)}`);
     return out.join('\n');
   },
   /** A banned address to allowlist: the command filled in */
