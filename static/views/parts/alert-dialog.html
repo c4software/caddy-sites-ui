@@ -1,0 +1,63 @@
+<!-- A CrowdSec alert in detail: why an address was banned, why a request was refused -->
+<div x-show="csAlert" x-transition.opacity class="fixed inset-0 z-[1040] bg-black/70 backdrop-blur-sm py-10 px-4 overflow-y-auto" @mousedown.self="closeAlert()" @keydown.escape.window="alertEscape()">
+  <template x-if="csAlert">
+    <div role="dialog" aria-modal="true" aria-labelledby="alert-title" class="mx-auto max-w-4xl rounded-xl border border-neutral-800 bg-neutral-900 shadow-2xl p-6 space-y-4">
+      <div class="flex items-start gap-3">
+        <div class="min-w-0">
+          <div class="text-xs uppercase tracking-wider text-neutral-500" x-text="alertKind()"></div>
+          <h2 id="alert-title" class="text-lg font-semibold break-all" x-text="alertName() || 'Alerte CrowdSec'"></h2>
+        </div>
+        <button type="button" x-ref="alertClose" @click="closeAlert()" class="ml-auto btn text-neutral-300">Fermer</button>
+      </div>
+
+      <p x-show="csAlert.loading" class="text-sm text-neutral-500">Lecture de l'alerte…</p>
+      <div x-show="csAlert.error" class="rounded-md border border-rose-800 bg-rose-950/60 px-4 py-3 text-sm text-rose-200" x-text="csAlert.error"></div>
+
+      <template x-if="csAlert.d">
+        <div class="space-y-4">
+          <p class="text-sm text-neutral-400" x-text="alertWhat()"></p>
+          <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+            <dt class="text-neutral-500">Adresse</dt>
+            <dd><button type="button" @click="alertShowIp()" class="font-mono text-neutral-200 hover:text-emerald-400" title="Voir ses requêtes" x-text="csAlert.d.ip"></button> <span class="text-xs text-neutral-500" x-text="csAlert.d.country"></span></dd>
+            <dt class="text-neutral-500">Quand</dt>
+            <dd class="text-neutral-300" x-text="alertWhen()"></dd>
+            <dt x-show="csAlert.d.capacity" class="text-neutral-500">Seuil</dt>
+            <dd x-show="csAlert.d.capacity" class="text-neutral-300" x-text="alertThreshold()"></dd>
+            <dt x-show="alertHub()" class="text-neutral-500">Fiche</dt>
+            <dd x-show="alertHub()"><a :href="alertHub()" target="_blank" rel="noopener noreferrer" class="text-emerald-400 hover:underline">Hub CrowdSec ↗</a> <span class="text-xs text-neutral-500" x-show="csAlert.d.version" x-text="'version ' + csAlert.d.version"></span></dd>
+          </dl>
+
+          <div x-show="csAlert.d.rules.length && (csAlert.d.kind !== 'waf' || alertOob())" class="space-y-1">
+            <div class="text-sm text-neutral-300">Règles AppSec en cause</div>
+            <div class="flex flex-wrap gap-2">
+              <template x-for="r in csAlert.d.rules" :key="r">
+                <span class="rounded-full border border-neutral-700 px-3 py-1 text-xs">
+                  <a x-show="ruleHub(r)" :href="ruleHub(r)" target="_blank" rel="noopener noreferrer" class="text-neutral-300 hover:text-emerald-400 hover:underline" title="Fiche de la règle sur le hub CrowdSec" x-text="ruleName(r)"></a>
+                  <span x-show="!ruleHub(r)" class="text-neutral-300" x-text="ruleName(r)"></span>
+                </span>
+              </template>
+            </div>
+          </div>
+
+          <div class="space-y-1">
+            <div class="text-sm text-neutral-300" x-text="alertEventsTitle()"></div>
+            <div class="overflow-x-auto"><table x-show="csAlert.d.events.length" class="w-full text-sm">
+              <thead><tr class="text-left text-[11px] uppercase tracking-wider text-neutral-500"><th class="py-1.5 pr-3 font-medium">Heure</th><th class="py-1.5 pr-3 font-medium">Requête</th><th class="py-1.5 pr-3 font-medium">Statut</th><th class="py-1.5 pr-3 font-medium">Règle · zone</th></tr></thead>
+              <tbody>
+                <template x-for="(e, i) in csAlert.d.events" :key="i">
+                  <tr class="border-t border-neutral-800 align-top">
+                    <td class="py-1.5 pr-3 text-neutral-500 whitespace-nowrap tabular-nums" x-text="alertTime(e.at)"></td>
+                    <td class="py-1.5 pr-3 font-mono text-xs text-neutral-300 break-all" x-text="wafWhere(e)"></td>
+                    <td class="py-1.5 pr-3 text-neutral-400 tabular-nums" x-text="e.status || '—'"></td>
+                    <td class="py-1.5 pr-3 text-xs text-neutral-400" x-text="eventRule(e)"></td>
+                  </tr>
+                </template>
+              </tbody>
+            </table></div>
+            <p class="text-xs text-neutral-500">Seuls la méthode, le site et le chemin (sans paramètres) sont affichés, jamais le contenu de la requête ni son user-agent.</p>
+          </div>
+        </div>
+      </template>
+    </div>
+  </template>
+</div>

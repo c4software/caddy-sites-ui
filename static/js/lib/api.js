@@ -36,13 +36,15 @@ export async function apiAll(url, names, { signal } = {}) {
 
 export class ApiError extends Error {
   /** `section`: the part of the form a refusal is about (site, access, paths, options);
-   *  `code`: what the page acts on (remote_not_empty, restoring, agent_outdated), with `data` */
-  constructor(message, detail = '', section = '', code = '', data = null) {
+   *  `code`: what the page acts on (remote_not_empty, restoring, agent_outdated), with `data`;
+   *  `status`: the HTTP status, when there was an answer */
+  constructor(message, detail = '', section = '', code = '', data = null, status = 0) {
     super(message);
     this.detail = detail;
     this.section = section;
     this.code = code;
     this.data = data;
+    this.status = status;
   }
 }
 
@@ -69,9 +71,9 @@ async function request(method, url, body, signal) {
   }
   // Expired login session in front of it: a redirection or an HTML page instead of JSON
   if (r.type === 'opaqueredirect' || !(r.headers.get('content-type') || '').includes('application/json')) {
-    throw new ApiError('Session expirée ou réponse inattendue : rechargez la page', `${r.status} ${r.statusText}`);
+    throw new ApiError('Session expirée ou réponse inattendue : rechargez la page', `${r.status} ${r.statusText}`, '', '', null, r.status);
   }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new ApiError(j.error || `${r.status} ${r.statusText}`, j.detail || '', j.section || '', j.code || '', j.data || null);
+  if (!r.ok) throw new ApiError(j.error || `${r.status} ${r.statusText}`, j.detail || '', j.section || '', j.code || '', j.data || null, r.status);
   return j;
 }

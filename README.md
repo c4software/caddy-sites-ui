@@ -83,6 +83,9 @@ agent (see [Several servers](#several-servers)). Coming from 0.x: [Migrating to 
       arguments, bodies) that may hold secrets;
     - its allowlist (`cscli allowlists`), read only: CrowdSec's API cannot change it yet, so the page
       gives the `cscli` command to run;
+    - why, in a dialog opened from a ban's reason or a request's rule: the scenario (its threshold) or
+      the AppSec rule, the AppSec rules behind an AppSec ban, and the requests behind the alert (method,
+      host and path only, the first 50), with a link to the hub;
   - statistics of a site (on its page) over a day or the history kept: requests per hour by response class, refused and
     server errors, response time percentiles, volume, most requested paths, clients and countries (enough to
     do without a separate log analyser such as GoAccess);

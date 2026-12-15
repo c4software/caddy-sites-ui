@@ -3,9 +3,10 @@
 
 use super::Shared;
 use crate::domain::blocks;
-use crate::domain::crowdsec::{rule_counts, waf_blocks_of};
-use crate::http::error::{bad, ApiResult};
-use axum::extract::{Query, State};
+use crate::domain::crowdsec::{alert_detail_of, rule_counts, waf_blocks_of};
+use crate::http::error::{bad, ApiError, ApiResult};
+use axum::http::StatusCode;
+use axum::extract::{Path, Query, State};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
@@ -96,5 +97,19 @@ pub async fn waf(State(app): Shared, Query(q): Query<WafQuery>) -> ApiResult {
             Ok(Json(json!({ "configured": true, "hours": hours, "limit": limit, "full": full, "rules": rule_counts(&list), "blocks": list })))
         }
         Err(e) => Ok(Json(json!({ "configured": true, "error": e, "hours": hours, "limit": limit, "blocks": [], "rules": [] }))),
+    }
+}
+
+/// One alert in detail (a ban's reason, a request `AppSec` saw): its
+/// scenario or rules and the requests behind it, never what matched
+pub async fn alert(State(app): Shared, Path(id): Path<i64>) -> ApiResult {
+    if id <= 0 {
+        return Err(bad("Alerte inconnue"));
+    }
+    let lapi = app.lapi.clone().ok_or_else(|| bad("CrowdSec non configuré (CROWDSEC_MACHINE_ID et CROWDSEC_MACHINE_PASSWORD)"))?;
+    let read = tokio::task::spawn_blocking(move || lapi.alert(id)).await.map_err(|e| bad(e.to_string()))?.map_err(bad)?;
+    match read {
+        Some(a) => Ok(Json(json!(alert_detail_of(&a)))),
+        None => Err(ApiError::new(StatusCode::NOT_FOUND, "Alerte inconnue : CrowdSec ne garde ses alertes que quelques jours", "").coded("alert_gone", None)),
     }
 }

@@ -41,6 +41,12 @@ export const crowdsec = () => ({
   wafBusy: false,
   /** Reads started: only the last one's answer is shown */
   wafSeq: 0,
+  /** An alert in detail: { id, loading, error, d } (d: the agent's answer) */
+  csAlert: null,
+  /** Reads of an alert started: only the last one's answer is shown */
+  alertSeq: 0,
+  /** What had the focus when it opened */
+  alertFrom: null,
   /** Address whose bans are to be lifted */
   csIp: '',
   /** Address (and why) to allowlist: the command to run is shown */
@@ -117,6 +123,105 @@ export const crowdsec = () => ({
   },
   wafWhere(b) { return (b.method ? b.method + ' ' : '') + (b.host || '') + (b.path || ''); },
   wafZones(b) { return (b.zones || []).join(', '); },
+
+  /** Why: the alert of a ban, or of a request AppSec saw */
+  async openAlert(id) {
+    if (!id) return;
+    const seq = ++this.alertSeq;
+    // Focus goes back where it was when the dialog closes
+    this.alertFrom = document.activeElement;
+    this.csAlert = { id, loading: true, error: '', d: null };
+    this.$nextTick(() => this.$refs.alertClose && this.$refs.alertClose.focus());
+    let d = null;
+    let error = '';
+    try {
+      d = await api('GET', `/api/crowdsec/alerts/${encodeURIComponent(id)}`);
+    } catch (e) {
+      if (e.code === 'alert_gone') error = 'CrowdSec n’a plus cette alerte : il ne les garde que quelques jours.';
+      else if (e.status === 404 && !e.code) error = 'Agent trop ancien pour ce détail : mettez-le à jour.';
+      else error = e.message;
+    }
+    // Closed, or another one opened meanwhile: left as is
+    if (seq !== this.alertSeq) return;
+    this.csAlert = { id, loading: false, error, d };
+  },
+  closeAlert() {
+    if (!this.csAlert) return;
+    this.alertSeq++;
+    this.csAlert = null;
+    const from = this.alertFrom;
+    this.alertFrom = null;
+    if (from && from.isConnected) from.focus();
+  },
+  /** Escape closes it, unless a dialog above it is open */
+  alertEscape() { if (!this.confirm && !this.pal) this.closeAlert(); },
+  alertD() { return (this.csAlert && this.csAlert.d) || null; },
+  /** Out of band: only seen, the scenario is a score and the rules say more */
+  alertOob() { const d = this.alertD(); return !!d && d.kind === 'waf' && !d.inband; },
+  alertName() {
+    const d = this.alertD();
+    if (!d) return '';
+    return this.alertOob() && d.rules.length ? d.rules.map((r) => this.ruleName(r)).join(', ') : this.ruleName(d.scenario);
+  },
+  /** What fired: a scenario (bans), an AppSec rule (refuses), out of band (only seen) */
+  alertKind() {
+    const d = this.alertD();
+    if (!d) return 'Alerte CrowdSec';
+    if (d.kind === 'waf') return d.inband ? 'Règle AppSec · requête refusée' : 'AppSec hors bande · requête observée';
+    if (d.kind === 'crowdsec') return 'Scénario CrowdSec · ban';
+    return d.kind ? `Alerte CrowdSec · ${d.kind}` : 'Alerte CrowdSec';
+  },
+  alertWhat() {
+    const d = this.alertD();
+    if (!d) return '';
+    if (this.alertOob()) return `Une règle hors bande a correspondu à cette requête : elle a été observée, pas refusée (${d.scenario.replace(/[,\s]+$/, '')}).`;
+    if (d.kind === 'waf') return 'Une règle du pare-feu applicatif a correspondu à cette requête : elle a été refusée (403), sans que l’adresse soit bannie.';
+    if (d.kind !== 'crowdsec') return 'Décision prise hors des scénarios (cscli, console ou liste importée).';
+    const rules = d.rules.length ? ' Ses événements viennent du pare-feu applicatif : les règles en cause sont listées ci-dessous.' : '';
+    return `Ce scénario a vu assez d’événements de cette adresse pour la bannir.${rules}`;
+  },
+  alertWhen() {
+    const d = this.alertD();
+    if (!d) return '';
+    const a = this.alertTime(d.start);
+    const b = this.alertTime(d.stop);
+    const n = d.events_count;
+    const range = a && b && a !== b ? `${a} → ${b}` : a || b;
+    return [range, n ? `${n} événement${n > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
+  },
+  alertThreshold() {
+    const d = this.alertD();
+    if (!d || !d.capacity) return '';
+    return `se déclenche au-delà de ${d.capacity} événement${d.capacity > 1 ? 's' : ''}` + (d.leakspeed ? `, un s’effaçant toutes les ${d.leakspeed}` : '');
+  },
+  /** The rule's page (AppSec) or the scenario's on the hub */
+  alertHub() {
+    const d = this.alertD();
+    if (!d) return '';
+    return d.kind === 'waf' ? hubUrl('waf-rules', d.scenario) : hubUrl('scenarios', d.scenario);
+  },
+  alertShowIp() {
+    const d = this.alertD();
+    if (!d) return;
+    this.closeAlert();
+    this.showIp(d.ip);
+  },
+  alertEventsTitle() {
+    const d = this.alertD();
+    if (!d) return '';
+    const n = d.events.length;
+    if (!n) return 'Aucun détail de requête dans cette alerte';
+    return d.events_count > n ? `Les ${n} premières requêtes sur ${d.events_count}` : `Requête${n > 1 ? 's' : ''} en cause`;
+  },
+  alertTime(at) {
+    const s = String(at || '');
+    // Go's zero time: none
+    if (!s || s.startsWith('0001-')) return '';
+    // CrowdSec writes some as « 2026-12-15 20:14:43 +0000 UTC »
+    const d = new Date(s.replace(/ ([+-]\d{2})(\d{2})(?: [A-Za-z]+)?$/, '$1:$2').replace(' ', 'T'));
+    return isNaN(d) ? s : d.toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  },
+  eventRule(e) { return [...e.rules.map((r) => this.ruleName(r)), ...e.zones].join(' · ') || '—'; },
 
   /** CrowdSec's bans and allowlists, through the agent's machine account */
   async loadCrowdsec() {

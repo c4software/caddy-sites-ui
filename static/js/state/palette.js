@@ -45,7 +45,7 @@ export const palette = () => ({
   },
   closePalette() { this.pal = null; },
   /** A dialog of the page is open (editor, history, block, confirmation) */
-  get dialogOpen() { return !!(this.ed || this.hist || this.bkRestore || this.blk || this.confirm); },
+  get dialogOpen() { return !!(this.ed || this.hist || this.bkRestore || this.blk || this.confirm || this.csAlert); },
 
   /** Window keys: Ctrl+K / ⌘K opens it (or closes it), the others move in it */
   paletteKey(ev) {

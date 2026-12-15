@@ -97,8 +97,13 @@ fn block_of(a: &Value) -> WafBlock {
         path: clean_path(&uri),
         method: short(&alert_meta(a, "method").unwrap_or_default(), 12),
         zones,
-        inband: a["message"].as_str().is_some_and(|m| m.starts_with("WAF block")),
+        inband: refused(a),
     }
+}
+
+/// An `AppSec` alert whose request was refused (in band), not only seen
+fn refused(a: &Value) -> bool {
+    a["kind"] == "waf" && a["message"].as_str().is_some_and(|m| m.starts_with("WAF block"))
 }
 
 /// Requests per rule, the most first
@@ -112,6 +117,102 @@ pub fn rule_counts(blocks: &[WafBlock]) -> Vec<RuleCount> {
     let mut out: Vec<RuleCount> = by.into_iter().map(|((rule, inband), count)| RuleCount { rule: rule.to_string(), count, inband }).collect();
     out.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.rule.cmp(&b.rule)));
     out
+}
+
+/// Events shown at most in an alert's detail
+pub const MAX_EVENTS: usize = 50;
+
+/// One alert of `CrowdSec` (a ban's, or `AppSec`'s), as the page details it
+#[derive(Serialize, Debug, PartialEq)]
+pub struct AlertDetail {
+    pub id: i64,
+    /// crowdsec (a scenario fired), waf (`AppSec`), manual…
+    pub kind: String,
+    /// The scenario, or the rule (in band)
+    pub scenario: String,
+    /// `AppSec` alert: refused (in band); false: only seen
+    pub inband: bool,
+    pub version: String,
+    pub ip: String,
+    pub country: String,
+    pub start: String,
+    pub stop: String,
+    /// Events that made it fire, as `CrowdSec` counted them
+    pub events_count: i64,
+    /// The scenario's bucket: how many events it takes, and how fast they leak
+    pub capacity: Option<i64>,
+    pub leakspeed: String,
+    /// `AppSec` rules behind it (an `AppSec` scenario, an `AppSec` alert)
+    pub rules: Vec<String>,
+    /// The first `MAX_EVENTS` of them
+    pub events: Vec<AlertEvent>,
+}
+
+/// One request (or line) behind an alert
+#[derive(Serialize, Debug, PartialEq)]
+pub struct AlertEvent {
+    pub at: String,
+    pub method: String,
+    pub host: String,
+    /// Without its query string
+    pub path: String,
+    pub status: String,
+    pub rules: Vec<String>,
+    pub zones: Vec<String>,
+}
+
+/// An alert as `GET /v1/alerts/{id}` gives it, only named fields kept
+pub fn alert_detail_of(a: &Value) -> AlertDetail {
+    let text = |x: &Value| x.as_str().unwrap_or_default().to_string();
+    let method = alert_meta(a, "method").unwrap_or_default();
+    let events: Vec<AlertEvent> = a["events"].as_array().into_iter().flatten().take(MAX_EVENTS).map(|e| event_of(e, a, &method)).collect();
+    let mut rules: Vec<String> = Vec::new();
+    for r in events.iter().flat_map(|e| e.rules.iter()) {
+        if !rules.contains(r) {
+            rules.push(r.clone());
+        }
+    }
+    AlertDetail {
+        id: a["id"].as_i64().unwrap_or(0),
+        kind: short(&text(&a["kind"]), 20),
+        scenario: short(&text(&a["scenario"]), MAX_NAME),
+        inband: refused(a),
+        version: short(&text(&a["scenario_version"]), 20),
+        ip: short(&text(&a["source"]["value"]), 64),
+        country: short(&text(&a["source"]["cn"]), 4),
+        start: short(&text(&a["start_at"]), 40),
+        stop: short(&text(&a["stop_at"]), 40),
+        events_count: a["events_count"].as_i64().unwrap_or(0),
+        capacity: a["capacity"].as_i64().filter(|c| *c > 0),
+        leakspeed: short(&text(&a["leakspeed"]), 20),
+        rules,
+        events,
+    }
+}
+
+fn event_of(e: &Value, a: &Value, method: &str) -> AlertEvent {
+    let m = |k: &str| event_meta(e, k).unwrap_or_default();
+    let either = |x: &str, y: &str| if m(x).is_empty() { m(y) } else { m(x) };
+    let at = if m("timestamp").is_empty() { e["timestamp"].as_str().unwrap_or_default() } else { m("timestamp") };
+    let path = ["http_path", "target_uri", "uri"].iter().map(|k| m(k)).find(|p| !p.is_empty()).unwrap_or_default();
+    let rule = short(m("rule_name"), MAX_NAME);
+    let zones = m("matched_zones").split(',').map(zone_name).filter(|z| !z.is_empty()).fold(Vec::new(), |mut v, z| {
+        if !v.contains(&z) {
+            v.push(z);
+        }
+        v
+    });
+    // An AppSec alert keeps its method in the alert's meta
+    let verb = if m("http_verb").is_empty() && a["kind"] == "waf" { method } else { m("http_verb") };
+    AlertEvent {
+        at: short(at, 40),
+        method: short(verb, 12),
+        host: short(either("target_fqdn", "target_host"), MAX_NAME),
+        path: clean_path(path),
+        status: short(m("http_status"), 4),
+        rules: if rule.is_empty() { vec![] } else { vec![rule] },
+        zones,
+    }
 }
 
 /// A value of an event's meta (plain strings)
@@ -241,5 +342,42 @@ mod tests {
         let cut = json!([{ "kind": "waf", "meta": [{ "key": "target_uri", "value": "[\"/a?x=1" }, { "key": "method", "value": "GET" }] }]);
         let b = &waf_blocks_of(&cut)[0];
         assert_eq!((b.path.as_str(), b.method.as_str()), ("", "GET"));
+    }
+
+    #[test]
+    fn detail_of_a_ban() {
+        let ban = json!({
+            "id": 41, "kind": "crowdsec", "scenario": "crowdsecurity/http-probing", "scenario_version": "0.4",
+            "start_at": "2026-12-15T13:11:00Z", "stop_at": "2026-12-15T13:11:11Z", "events_count": 11,
+            "capacity": 10, "leakspeed": "10s", "source": { "value": "192.0.2.7", "cn": "FR" },
+            "events": [{ "timestamp": "2026-12-15T13:11:00Z", "meta": [
+                { "key": "http_path", "value": format!("/wp-login.php?pwd={SECRET}") }, { "key": "http_verb", "value": "POST" },
+                { "key": "http_status", "value": "404" }, { "key": "target_fqdn", "value": "app.example.com" },
+                { "key": "http_user_agent", "value": SECRET }, { "key": "source_ip", "value": "192.0.2.7" }
+            ] }]
+        });
+        let d = alert_detail_of(&ban);
+        assert_eq!((d.id, d.scenario.as_str(), d.capacity, d.leakspeed.as_str(), d.events_count), (41, "crowdsecurity/http-probing", Some(10), "10s", 11));
+        let e = &d.events[0];
+        assert_eq!((e.method.as_str(), e.host.as_str(), e.path.as_str(), e.status.as_str()), ("POST", "app.example.com", "/wp-login.php", "404"));
+        // An AppSec scenario: its rules, from each event
+        let vp = json!({ "kind": "crowdsec", "scenario": "crowdsecurity/appsec-vpatch", "events": [
+            { "meta": [{ "key": "rule_name", "value": "crowdsecurity/vpatch-env-access" }, { "key": "target_uri", "value": "/.env" }, { "key": "target_host", "value": "app.example.com" }] },
+            { "meta": [{ "key": "rule_name", "value": "crowdsecurity/vpatch-git-config" }, { "key": "target_uri", "value": "/.git/config" }] },
+            { "meta": [{ "key": "rule_name", "value": "crowdsecurity/vpatch-env-access" }] }
+        ] });
+        let d = alert_detail_of(&vp);
+        assert_eq!(d.rules, vec!["crowdsecurity/vpatch-env-access", "crowdsecurity/vpatch-git-config"]);
+        assert_eq!((d.events[0].host.as_str(), d.events[1].path.as_str(), d.capacity), ("app.example.com", "/.git/config", None));
+        // An AppSec alert: the method from the alert, nothing of what matched
+        let d = alert_detail_of(&inband());
+        assert_eq!((d.events[0].method.as_str(), d.events[0].path.as_str(), d.inband), ("GET", "/.env", true));
+        assert!(!alert_detail_of(&outofband()).inband);
+        for v in [ban, vp, inband(), outofband()] {
+            let out = serde_json::to_string(&alert_detail_of(&v)).unwrap();
+            assert!(!out.contains(SECRET), "{out}");
+        }
+        let many = json!({ "events": (0..80).map(|_| json!({})).collect::<Vec<_>>() });
+        assert_eq!(alert_detail_of(&many).events.len(), MAX_EVENTS);
     }
 }

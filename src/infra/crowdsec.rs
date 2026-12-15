@@ -48,6 +48,8 @@ pub struct AllowItem {
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Ban {
     pub id: i64,
+    /// The alert it came from (the one of `id`): its detail, `GET /api/crowdsec/alerts/{id}`
+    pub alert_id: i64,
     /// Every decision on the address (an alert each time the scenario fired
     /// again): `id` is the one that lasts longest
     pub ids: Vec<i64>,
@@ -125,6 +127,15 @@ impl Lapi {
         self.call("GET", &format!("/v1/alerts?{}", q.finish()))
     }
 
+    /// One alert, with its events (`None`: there is none of that id)
+    pub fn alert(&self, id: i64) -> Result<Option<Value>, String> {
+        match self.send("GET", &format!("/v1/alerts/{id}"))? {
+            Err(ureq::Error::Status(404, _)) => Ok(None),
+            // An empty answer reads as an empty list: not an alert
+            r => json_of(r).map(|v| v.is_object().then_some(v)),
+        }
+    }
+
     pub fn allowlists(&self) -> Result<Vec<Allowlist>, String> {
         Ok(allowlists_of(&self.call("GET", "/v1/allowlists?with_content=true")?))
     }
@@ -192,6 +203,7 @@ pub fn bans_of(v: &Value) -> Vec<Ban> {
             }
             out.push(Ban {
                 id: d["id"].as_i64().unwrap_or(0),
+                alert_id: a["id"].as_i64().unwrap_or(0),
                 ids: vec![],
                 scope: d["scope"].as_str().unwrap_or_default().to_string(),
                 value: d["value"].as_str().unwrap_or_default().to_string(),
@@ -300,7 +312,7 @@ mod tests {
     #[test]
     fn alerts() {
         let v = json!([{
-            "scenario": "crowdsecurity/http-probing", "created_at": "2026-12-10T23:23:33Z",
+            "id": 3, "scenario": "crowdsecurity/http-probing", "created_at": "2026-12-10T23:23:33Z",
             "source": { "cn": "BR", "as_name": "EXAMPLE-AS" },
             "decisions": [
                 { "id": 7, "scope": "Ip", "value": "192.0.2.7", "type": "ban", "origin": "crowdsec", "duration": "3h2m1s" },
@@ -311,6 +323,7 @@ mod tests {
         let b = bans_of(&v);
         assert_eq!(b.len(), 1);
         assert_eq!((b[0].id, b[0].value.as_str(), b[0].left, b[0].scenario.as_str(), b[0].country.as_str()), (7, "192.0.2.7", Some(10921), "crowdsecurity/http-probing", "BR"));
+        assert_eq!(b[0].alert_id, 3);
         assert_eq!(deleted(&json!({ "nbDeleted": "3" })), 3);
         let l = allowlists_of(&json!([{ "name": "maison", "description": "nos adresses", "items": [
             { "value": "192.0.2.10", "description": "forge", "expiration": "0001-01-01T00:00:00.000Z" },

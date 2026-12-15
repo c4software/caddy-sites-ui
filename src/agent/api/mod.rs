@@ -118,6 +118,7 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
         .route("/api/crowdsec/allowlists", get(crowdsec::allowlists))
         .route("/api/crowdsec/unban", post(crowdsec::unban))
         .route("/api/crowdsec/waf", get(crowdsec::waf))
+        .route("/api/crowdsec/alerts/{id}", get(crowdsec::alert))
         .route("/api/ports", get(ports::list).post(ports::create))
         .route("/api/ports/setup", post(ports::setup))
         .route("/api/ports/render", post(ports::render))
@@ -185,6 +186,8 @@ mod tests {
         let (st, v) = call(&r, "GET", "/api/crowdsec/waf?hours=999&limit=99999", &serde_json::Value::Null).await;
         assert_eq!((st, v["configured"].as_bool(), v["hours"].as_u64(), v["limit"].as_u64()), (StatusCode::OK, Some(false), Some(24), Some(1000)));
         let (st, _) = call(&r, "GET", "/api/crowdsec/waf?ip=not-an-address", &serde_json::Value::Null).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let (st, _) = call(&r, "GET", "/api/crowdsec/alerts/12", &serde_json::Value::Null).await;
         assert_eq!(st, StatusCode::BAD_REQUEST);
         let (st, v) = call(&r, "GET", "/api/crowdsec/bans", &serde_json::Value::Null).await;
         assert_eq!((st, v["configured"].as_bool()), (StatusCode::OK, Some(false)));

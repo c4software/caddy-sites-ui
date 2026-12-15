@@ -70,7 +70,7 @@
           <template x-for="b in (cs && cs.bans) || []" :key="b.id">
             <tr class="border-t border-neutral-900">
               <td class="py-2 pr-3"><button @click="showIp(b.value)" class="font-mono text-neutral-200 hover:text-emerald-400" title="Voir ses requêtes" x-text="b.value"></button> <span x-show="b.kind !== 'ban'" class="text-xs text-neutral-500" x-text="b.kind"></span> <span x-show="banCount(b) > 1" class="text-xs text-neutral-500" title="Bannie de nouveau à chaque fois que le scénario s'est déclenché" x-text="banCountText(b)"></span></td>
-              <td class="py-2 pr-3 text-neutral-400"><a x-show="scenarioHub(b.scenario)" :href="scenarioHub(b.scenario)" target="_blank" rel="noopener noreferrer" class="hover:text-emerald-400 hover:underline" title="Fiche du scénario sur le hub CrowdSec" x-text="banScenario(b)"></a><span x-show="!scenarioHub(b.scenario)" x-text="banScenario(b)"></span></td>
+              <td class="py-2 pr-3 text-neutral-400"><button x-show="b.alert_id" type="button" @click="openAlert(b.alert_id)" class="text-left hover:text-emerald-400 hover:underline" title="Pourquoi : le scénario et les requêtes en cause" x-text="banScenario(b)"></button><span x-show="!b.alert_id" x-text="banScenario(b)"></span></td>
               <td class="py-2 pr-3 text-neutral-500" x-text="b.origin"></td>
               <td class="py-2 pr-3 text-neutral-500 truncate max-w-[14rem]" :title="banWhere(b)" x-text="banWhere(b)"></td>
               <td class="py-2 pr-3 text-neutral-400" x-text="banLeft(b)"></td>
@@ -125,10 +125,7 @@
               <td class="py-2 pr-3">
                 <span x-show="!b.inband" class="mr-1 rounded bg-amber-950/60 px-1.5 py-0.5 text-[11px] text-amber-300/90">observée</span>
                 <template x-for="r in b.rules" :key="r">
-                  <span class="mr-2">
-                    <a x-show="ruleHub(r)" :href="ruleHub(r)" target="_blank" rel="noopener noreferrer" class="text-neutral-300 hover:text-emerald-400 hover:underline" title="Fiche de la règle sur le hub CrowdSec" x-text="ruleName(r)"></a>
-                    <span x-show="!ruleHub(r)" class="text-neutral-300" x-text="ruleName(r)"></span>
-                  </span>
+                  <button type="button" @click="openAlert(b.id)" class="mr-2 text-left text-neutral-300 hover:text-emerald-400 hover:underline" title="Détail : la règle et la requête en cause" x-text="ruleName(r)"></button>
                 </template>
               </td>
               <td class="py-2 pr-3 text-xs text-neutral-500" x-text="wafZones(b)"></td>
