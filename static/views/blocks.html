@@ -102,7 +102,7 @@
             <button type="button" :aria-pressed="wafHours === h ? 'true' : 'false'" @click="setWafHours(h)" x-text="label"></button>
           </template>
         </div>
-        <button @click="loadWaf()" class="btn text-xs text-neutral-300" :disabled="wafBusy">Actualiser</button>
+        <button @click="loadCrowdsec(true)" class="btn text-xs text-neutral-300" :disabled="wafBusy">Actualiser</button>
         <form class="w-full sm:w-auto sm:ml-auto flex items-center gap-2" @submit.prevent="loadWaf()">
           <input x-model="wafIp" class="inp flex-1 min-w-0 sm:flex-none sm:w-56 font-mono" placeholder="Filtrer par adresse" autocomplete="off" aria-label="Adresse dont voir les requêtes">
           <button x-show="wafIp" type="button" @click="clearWafIp()" class="btn shrink-0 text-xs text-neutral-300">Toutes</button>
@@ -112,8 +112,9 @@
       <p x-show="wafBusy && !waf" class="text-sm text-neutral-500">Lecture des requêtes...</p>
       <div x-show="waf && waf.error" class="rounded-md border border-rose-800 bg-rose-950/60 px-4 py-3 text-sm text-rose-200" x-text="waf && waf.error"></div>
       <p class="text-xs sm:text-sm text-neutral-500 max-w-4xl">Le pare-feu applicatif (AppSec) inspecte chaque requête faite aux sites protégés.
-        <span class="text-rose-300">Refusée</span> : une règle en ligne l'a arrêtée (réponse 403), le site ne l'a pas reçue ; l'adresse n'est pas bannie, il n'y a rien à lever.
-        <span class="text-amber-300/90">Laissée passer</span> : une règle hors bande l'a seulement signalée, le site l'a reçue ; répétées, ces requêtes peuvent faire bannir l'adresse.
+        <span class="text-rose-300">Refusée</span> : une règle en ligne l'a arrêtée (réponse 403), le site ne l'a pas reçue ; ce refus ne bannit pas l'adresse.
+        <span class="text-amber-300/90">Laissée passer</span> : une règle hors bande l'a seulement signalée, le site l'a reçue.
+        Un scénario CrowdSec peut ensuite bannir l'adresse (requêtes répétées, chemin piège…) : elle porte alors <span class="text-rose-300">bannie</span>, qui mène à la raison.
         Seuls la méthode, le site et le chemin (sans paramètres) sont affichés, jamais le contenu de la requête.</p>
 
       <div x-show="wafRulesRefusing().length || wafRulesReporting().length" class="space-y-2">
@@ -172,7 +173,9 @@
           <template x-for="b in wafRows()" :key="b.id">
             <tr role="row" class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 sm:table-row sm:py-0 border-t border-neutral-900 align-top">
               <td role="cell" class="sm:py-2 sm:pr-3 text-xs sm:text-sm text-neutral-500 whitespace-nowrap tabular-nums" x-text="wafWhen(b)"></td>
-              <td role="cell" class="sm:py-2 sm:pr-3 whitespace-nowrap"><button @click="showIp(b.ip)" class="font-mono text-neutral-200 hover:text-emerald-400" title="Voir ses requêtes" x-text="b.ip"></button> <span class="text-xs text-neutral-500" x-text="b.country"></span></td>
+              <td role="cell" class="sm:py-2 sm:pr-3 sm:whitespace-nowrap"><button @click="showIp(b.ip)" class="font-mono text-neutral-200 hover:text-emerald-400" title="Voir ses requêtes" x-text="b.ip"></button> <span class="text-xs text-neutral-500" x-text="b.country"></span>
+                <template x-if="wafBanAlert(b.ip)"><button type="button" @click="openAlert(wafBanAlert(b.ip))" class="ml-1 whitespace-nowrap rounded bg-rose-500/15 px-1.5 py-0.5 text-xs text-rose-300 hover:bg-rose-500/25" :title="wafBanTitle(b.ip)" :aria-label="wafBanTitle(b.ip)">bannie</button></template>
+                <template x-if="wafBan(b.ip) && !wafBanAlert(b.ip)"><span class="ml-1 whitespace-nowrap rounded bg-rose-500/15 px-1.5 py-0.5 text-xs text-rose-300" :title="wafBanTitle(b.ip)">bannie</span></template></td>
               <td role="cell" class="basis-full sm:basis-auto sm:py-2 sm:pr-3 font-mono text-xs text-neutral-300 break-all" x-text="wafWhere(b)"></td>
               <td role="cell" class="order-first sm:order-none sm:py-2 sm:pr-3 whitespace-nowrap"><span class="rounded px-1.5 py-0.5 text-xs" :class="wafResultClass(b)" :title="wafResultTitle(b)" x-text="wafResult(b)"></span></td>
               <td role="cell" class="basis-full sm:basis-auto sm:py-2 sm:pr-3 text-xs sm:text-sm">

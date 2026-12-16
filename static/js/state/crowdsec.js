@@ -34,6 +34,8 @@ export const crowdsec = () => ({
   cs: null,
   /** The last reading of CrowdSec asked (an older answer is dropped) */
   csSeq: 0,
+  /** A reading of the bans under way also reads AppSec's requests again */
+  csWithWaf: false,
   /** CrowdSec's allowlists (read only): { configured, error, lists } */
   al: null,
   /** AppSec's requests: { configured, error, hours, limit, full, blocks, rules } */
@@ -267,6 +269,12 @@ export const crowdsec = () => ({
   async loadCrowdsec(withWaf = false) {
     if (this.allMode) return;
     const seq = ++this.csSeq;
+    // Actualiser shows it at once: the requests are read after the bans,
+    // also when a later reading of the bans takes over
+    if (withWaf) {
+      this.wafBusy = true;
+      this.csWithWaf = true;
+    }
     const [b, a] = await Promise.allSettled([api('GET', '/api/crowdsec/bans'), api('GET', '/api/crowdsec/allowlists')]);
     if (seq !== this.csSeq) return;
     // An agent older than these routes: nothing of CrowdSec, rather than « it does not answer »
@@ -285,7 +293,11 @@ export const crowdsec = () => ({
       this.wafSeq++;
       this.wafBusy = false;
       this.waf = null;
-    } else if (withWaf || !this.waf) this.loadWaf();
+      this.csWithWaf = false;
+    } else if (this.csWithWaf || !this.waf) {
+      this.csWithWaf = false;
+      this.loadWaf();
+    }
   },
   /** Where the focus goes when what held it is gone: the tab shown, else Retry */
   csFocus() {

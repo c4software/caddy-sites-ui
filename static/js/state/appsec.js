@@ -1,12 +1,17 @@
 // The AppSec tab of Blocages, as read: what was refused, what was only
 // reported and let through, and by which rules (the reading is in crowdsec.js).
 
+import { covers } from './blocks.js';
+
 /** Which requests the table shows: id, label */
 export const WAF_SHOW = [
   ['', 'Toutes'],
   ['refused', 'Refusées'],
   ['seen', 'Laissées passer'],
 ];
+
+/** Bans by address, per reading of them (the table asks once a line) */
+const BAN_INDEX = new WeakMap();
 
 /** Rules shown on a request's line; the others are counted, and in its detail */
 const LINE_RULES = 2;
@@ -86,5 +91,30 @@ export const appsec = () => ({
   wafMore(b) {
     const n = (b.rules || []).length - LINE_RULES;
     return n > 0 ? `+${n} autre${n > 1 ? 's' : ''}` : '';
+  },
+  /** The ban under way on an address, if any: on it, or on a range holding it */
+  wafBan(ip) {
+    const bans = this.cs && this.cs.bans;
+    if (!ip || !bans) return null;
+    let idx = BAN_INDEX.get(bans);
+    if (!idx) {
+      idx = { ips: new Map(), ranges: [], seen: new Map() };
+      for (const x of bans) {
+        if (x.kind !== 'ban') continue;
+        if (x.value.includes('/')) idx.ranges.push(x);
+        else if (!idx.ips.has(x.value)) idx.ips.set(x.value, x);
+      }
+      BAN_INDEX.set(bans, idx);
+    }
+    if (!idx.seen.has(ip)) idx.seen.set(ip, idx.ips.get(ip) || idx.ranges.find((x) => covers(x.value, ip)) || null);
+    return idx.seen.get(ip);
+  },
+  /** The alert that banned it (0: none to open, a ban typed by hand) */
+  wafBanAlert(ip) { const b = this.wafBan(ip); return (b && b.alert_id) || 0; },
+  wafBanTitle(ip) {
+    const b = this.wafBan(ip);
+    if (!b) return '';
+    const left = b.left == null ? '' : `, encore ${this.banLeft(b)}`;
+    return `Bannie par CrowdSec (${this.banScenario(b)})${left}` + (b.alert_id ? ' : pourquoi' : '');
   },
 });
