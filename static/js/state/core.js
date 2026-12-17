@@ -1,15 +1,20 @@
 // Page state shared by every view: start, live stream, navigation, toasts,
 // confirmation dialog and display helpers.
 
-import { ALL, api, apiAll, apiUrl, setServer, toLogin } from '../lib/api.js';
+import { ALL, ApiError, api, apiAll, apiUrl, setServer, toLogin } from '../lib/api.js';
 import { CLASSES, decode, store, stored, blocked, clock, covers, dateTime, hostKey, num, size, statusClass, where } from '../lib/format.js';
 import { MAX_EVENTS, live, nextId } from '../lib/live.js';
 import { geomap } from '../views/geomap.js';
 import { graph } from '../views/graph.js';
+import { retrier } from '../lib/retry.js';
 import { isLight, setTheme } from '../lib/theme.js';
 
 /** The live stream (EventSource) */
 let stream = null;
+/** Its next attempt, when it is down */
+let retry = null;
+/** Open for less than this, the stream is not back: the waits keep growing */
+const STEADY = 10000;
 
 /** Menu entries: view id, path, label, icon */
 export const NAV = [
@@ -140,11 +145,16 @@ export const core = () => ({
       throw e;
     }
     // Everything else comes from the stream: last requests, sites, statistics
+    retry = retrier((signal) => this.reconnect(signal));
     this.connect();
+    // Back on the page, or on the network: at once
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) retry.now(); });
+    window.addEventListener('online', () => retry.now());
     // The settings view loads them itself (all servers: no server's settings)
     if (location.pathname !== '/reglages' && !this.allMode) this.loadSettings().catch(() => {});
     setInterval(() => this.flush(), 300);
-    setInterval(() => this.loadServers().catch(() => {}), 30000);
+    // Stream down: each attempt reads them
+    setInterval(() => { if (this.conn === 'on') this.loadServers().catch(() => {}); }, 30000);
     // The menu says when the backups need a look
     this.loadBackupStatus();
     setInterval(() => this.loadBackupStatus(), 300000);
@@ -158,8 +168,10 @@ export const core = () => ({
 
   // ------------------------------------------------------------------ servers
 
-  async loadServers() {
-    const r = await api('GET', '/api/servers');
+  async loadServers(signal) {
+    const r = await api('GET', '/api/servers', undefined, signal);
+    // Given up while its answer was read: it may be cut short
+    signal?.throwIfAborted();
     this.servers = r.servers || [];
     this.centralVersion = r.version || '';
   },
@@ -303,27 +315,44 @@ export const core = () => ({
 
   // -------------------------------------------------------------- live stream
 
+  /** One request while the central does not answer; the stream once it does */
+  async reconnect(signal) {
+    try {
+      await this.loadServers(AbortSignal.any([AbortSignal.timeout(20000), signal]));
+    } catch (e) {
+      // An answer, but not the central's (a login in front of it): reloading the page may help.
+      // Not with a 5xx: the central restarts behind its proxy, the page would be lost
+      const refused = e instanceof ApiError && e.status < 500;
+      if (!signal.aborted) this.conn = refused ? 'closed' : 'retry';
+      throw e;
+    }
+    this.connect();
+  },
+
   connect() {
     // One stream at a time: the previous one closed before reconnecting
     // (kept out of Alpine: a reactive proxy breaks the native methods)
     stream?.close();
     const es = (stream = new EventSource(apiUrl('/api/events')));
+    let opened = 0;
     es.onopen = () => {
+      opened = Date.now();
       this.conn = 'on';
-      // The state seen when the stream broke, read again
-      if (this.servers.length) this.loadServers().catch(() => {});
+      // Read just before, while its agent was coming back
+      if (this.serverNow && !this.serverNow.online) this.loadServers().catch(() => {});
     };
     es.onerror = () => {
-      // Closed (expired session, not an event stream): the browser stops trying
-      if (this.servers.length) this.loadServers().catch(() => {});
-      if (es.readyState === EventSource.CLOSED) {
-        this.conn = 'closed';
-        // This server's session ended: to the login
-        if (this.me?.mode !== 'off') {
-          fetch('/auth/info', { cache: 'no-store' }).then((r) => r.json()).then((m) => { if (m.mode !== 'off' && !m.user) toLogin(); }).catch(() => {});
-        }
-        setTimeout(() => this.connect(), 15000);
-      } else this.conn = 'retry';
+      // Closed by the browser (expired session, not an event stream), or cut
+      const refused = es.readyState === EventSource.CLOSED;
+      // The browser would try again every 3 s, without end: the page does it
+      es.close();
+      if (opened && Date.now() - opened > STEADY) retry.reset();
+      retry.later();
+      this.conn = refused ? 'closed' : 'retry';
+      // This server's session ended: to the login
+      if (refused && this.me?.mode !== 'off') {
+        fetch('/auth/info', { cache: 'no-store' }).then((r) => r.json()).then((m) => { if (m.mode !== 'off' && !m.user) toLogin(); }).catch(() => {});
+      }
     };
     // One server: requests come as unnamed messages
     es.onmessage = (m) => {
