@@ -409,6 +409,11 @@ export const core = () => ({
     // Ports: changed here or elsewhere, read again (with what Docker publishes)
     on('ports', () => this.loadPortsSoon());
     on('health', (srv, d) => (this.healthBy[srv] = d));
+    // Caddy's log said a certificate failed, or was obtained at last
+    on('certs', () => {
+      this.certsChanged();
+      if (this.view === 'tableau') this.loadDash();
+    });
     on('stats', (srv, d) => {
       this.statsBy[srv] = d.stats;
       // Its info here is in part: what changes every minute

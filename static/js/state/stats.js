@@ -143,6 +143,15 @@ export const stats = () => ({
 
   openStats(s) { this.openOn(s, `/site/${encodeURIComponent(s.name)}`); },
   get stSite() { return this.sites.find((s) => s.name === this.stName); },
+  /** Why Caddy fails to obtain or renew this site's certificate, from its log */
+  get siteCertFailure() {
+    const c = this.certs;
+    if (!c || this.allMode) return null;
+    const m = (c.missing || []).find((x) => x.site === this.stName && x.failure);
+    if (m) return m.failure;
+    const r = (c.certs || []).find((x) => x.failure && x.used.some((u) => u.site === this.stName));
+    return r ? r.failure : null;
+  },
   /** Certificates serving this site */
   get siteCerts() { return (this.certs?.certs || []).filter((c) => c.used.some((u) => u.site === this.stName)); },
   /** Actions of the site page, and of a row's menu (opening is the row itself) */

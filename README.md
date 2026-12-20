@@ -199,8 +199,9 @@ Then run the agent and the central as in the compose file above, and for the age
    page does both in one checked change. New installations have them already.
    Relayed TCP/UDP ports need `import layer4.caddy` in the global options (the **Sites** page adds it,
    the first time a port is relayed) and a Caddy with caddy-l4 (the published image has it); publish each port on Caddy's container.
-   For container suggestions in the form, give read access to the Docker API: preferably a socket proxy
-   that only allows listing containers (`DOCKER_HOST=tcp://docker-proxy:2375`, e.g. `CONTAINERS=1` with
+   For container suggestions in the form, and the reason Caddy fails to obtain a certificate (read from
+   the output of Caddy's container, `CADDY_CONTAINER`), give read access to the Docker API: preferably a socket proxy
+   that only allows reading containers (`DOCKER_HOST=tcp://docker-proxy:2375`, e.g. `CONTAINERS=1` with
    tecnativa/docker-socket-proxy), or the socket itself mounted read-only (`/var/run/docker.sock:ro`,
    which still gives full control of Docker to whoever controls this container).
 5. In **Réglages**, pick which of your snippets the form uses. A site file is shown with the form when it only holds what the form writes: the chosen snippets, `request_body`, an HSTS header, a single `reverse_proxy`, `redir`, or `root` + `file_server`, and the `handle` blocks of its paths. Other files open in the text editor.
@@ -442,17 +443,25 @@ already run. It gives that tool what it sees, at `GET /api/status`:
   "refused_5min": 240,
   "certs_expiring": 0,
   "certs": [],
+  "certs_failing": 1,
+  "failing": [{ "site": "artifacts", "host": "*.artifacts.example.com", "name": "*.artifacts.example.com", "code": "dns_zone",
+               "hint": "Le jeton DNS n'a pas accès à la zone example.com", "error": "[*.artifacts.example.com] solving challenges: …", "since": 1765090000 }],
   "ts": 1765100720
 }
 ```
 
-- `ok`: no target down and no certificate in use that expires within the warning delay or has expired;
+- `ok`: no target down, no certificate in use that expires within the warning delay or has expired, and none
+  that Caddy fails to obtain;
 - `down`: targets of enabled sites that do not answer the TCP check (none when `HEALTH_INTERVAL=0`). The checks
   go on for 15 minutes after a read; when the state is older than two intervals, the read checks first (a few
   seconds at most), so poll at least every 15 minutes, with a timeout of 25 s (the central waits up to 20 s for its agents);
 - `errors_5min`, `refused_5min`: server errors (5xx) and requests refused by Caddy over the last 5
   minutes, all hosts, from the access log; `errors` splits the 5xx by enabled site (`ready` is false while the history is still being read at startup);
-- `certs`: certificates in use, `state` `expiring` or `expired`, `not_after` in seconds.
+- `certs`: certificates in use, `state` `expiring` or `expired`, `not_after` in seconds;
+- `failing`: hosts of enabled sites with no certificate, or one late to renew, that Caddy fails to obtain,
+  from Caddy's own log (read through the Docker API, see `DOCKER_HOST`): `code` is the cause recognised
+  (`dns_zone`, `dns_auth`, `dns`, `unreachable`, `rate_limit`, `caa`, else empty), `hint` says it in French,
+  `error` is Caddy's.
 
 Read with the page's session or a token opening every server, `/api/status` also gives the backups under
 `backup`, and `ok` is false when they fail:
@@ -475,7 +484,7 @@ answer is a 502 with `ok: false`, as before.
 
 With several servers, `/api/status` gives each one's under `servers` (by name; one that does not answer is
 `{"ok": false, "error": …}`), with `ok` false when one is not, and the counts added up (`targets_down`,
-`errors_5min`, `refused_5min`, `certs_expiring`). `/api/s/<server>/status` is one server's, in the form above.
+`errors_5min`, `refused_5min`, `certs_expiring`, `certs_failing`). `/api/s/<server>/status` is one server's, in the form above.
 A token limited to one server reads that one's at `/api/status`.
 
 Without a login of its own (see *Login*), poll it from inside (the Docker network, or a port published on
@@ -639,8 +648,8 @@ agent reads all the others.
 | `GEO_DIR` | `/geo` | DB-IP City Lite database, refreshed monthly; `off` disables geolocation |
 | `CADDY_DATA_DIR` | `/caddy-data` | Caddy's data directory, read-only: certificates (`.crt` files only) |
 | `HEALTH_INTERVAL` | `30` | Seconds between two TCP checks of the targets (at least 5); `0` turns the checks off |
-| `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker API for container suggestions and the ports Caddy publishes (`unix://` or `tcp://`, one GET of the containers); off when unreachable |
-| `CADDY_CONTAINER` | `caddy` | Caddy's container (name or Compose service), for the ports it publishes |
+| `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker API for container suggestions, the ports Caddy publishes and the certificates it fails to obtain (`unix://` or `tcp://`, GET of the containers and of Caddy's container output every 2 minutes); off when unreachable |
+| `CADDY_CONTAINER` | `caddy` | Caddy's container (name or Compose service), for the ports it publishes and its log (certificate failures) |
 | `CROWDSEC_MACHINE_ID`, `CROWDSEC_MACHINE_PASSWORD` | — | A machine of CrowdSec's local API (`cscli machines add caddy-sites-ui --password … -f /dev/null`): its bans, the requests AppSec refused or let through, alerts and its allowlist in tabs of the Blocages page; off without them |
 | `CROWDSEC_LAPI_URL` | `http://crowdsec:8080` | CrowdSec's local API, reached by the agent |
 | `CROWDSEC_CONFIG_DIR` | — | CrowdSec's files mounted read only (see [CrowdSec and AppSec](#crowdsec-and-appsec)): the rules and scenarios it loads in the Blocages page; off without it |

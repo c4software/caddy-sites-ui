@@ -80,6 +80,7 @@ pub async fn run(cfg: Arc<Config>) -> anyhow::Result<()> {
     }
     workers::spawn_ticker(app.clone());
     workers::spawn_health(app.clone());
+    workers::spawn_acme(app.clone());
     // Expired blocks are taken out by a change: not on a server only watched
     if !cfg.agent_read_only {
         workers::spawn_blocks(app.clone());

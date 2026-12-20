@@ -49,7 +49,7 @@ export function mergeOverview(results) {
       top: ok.flatMap((r) => tag(r.server, r.data.sites.top)).sort((a, b) => b.total - a.total).slice(0, 8),
     },
     targets: { checked: sum(ds, (d) => d.targets.checked), down: ok.flatMap((r) => tag(r.server, r.data.targets.down)) },
-    certs: certs.length ? { readable: certs.some((c) => c.readable), states, soonest, missing: sum(certs, (c) => c.missing) } : null,
+    certs: certs.length ? { readable: certs.some((c) => c.readable), states, soonest, missing: sum(certs, (c) => c.missing), failing: ok.flatMap((r) => tag(r.server, r.data.certs && r.data.certs.failing)) } : null,
     blocks: { count: sum(ds, (d) => d.blocks.count), ready: ds.every((d) => d.blocks.ready) },
     servers: results.map((r) => ({
       server: r.server,
@@ -71,6 +71,8 @@ export function mergeCerts(results) {
     certs: ok.flatMap((r) => (r.data.certs || []).map((c) => ({ ...c, server: r.server }))),
     missing: ok.flatMap((r) => (r.data.missing || []).map((m) => ({ ...m, server: r.server }))),
     failed: results.filter((r) => !r.ok),
+    // Caddy's log unread on a server: said once, with its name
+    log: ok.map((r) => ({ ...(r.data.log || { watched: false, error: '' }), server: r.server })).find((l) => !l.watched && l.error) || { watched: true, error: '' },
   };
 }
 

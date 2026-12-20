@@ -46,6 +46,11 @@
             <div class="flex flex-wrap items-center gap-x-2"><span class="w-2 h-2 rounded-full" :class="{ ok: 'bg-emerald-500', expiring: 'bg-amber-500', expired: 'bg-rose-500' }[c.state] || 'bg-neutral-600'"></span><span class="text-neutral-300" x-text="c.names.join(', ')"></span><span class="text-neutral-500" x-text="c.issuer + ' · jusqu\'au ' + dayText(c.not_after)"></span></div>
           </template>
           <span x-show="!siteCerts.length" class="text-neutral-500" x-text="siteCertNote"></span>
+          <div x-show="siteCertFailure" class="mt-1.5 rounded-md border border-rose-900 bg-rose-950/40 px-2.5 py-1.5 space-y-0.5">
+            <div class="text-rose-200 font-medium" x-text="(siteCerts.length ? 'Le renouvellement échoue : ' : 'Caddy n\'obtient pas le certificat : ') + failText(siteCertFailure)"></div>
+            <div class="text-rose-300/70" x-text="(siteCertFailure && siteCertFailure.name) + ' · ' + failMeta(siteCertFailure)"></div>
+            <div x-show="failDetail(siteCertFailure)" class="font-mono text-[11px] text-neutral-500 break-all" x-text="failDetail(siteCertFailure)"></div>
+          </div>
         </dd>
         <dt class="text-xs text-neutral-500 md:pt-0.5">Fichier</dt>
         <dd class="min-w-0 font-mono text-xs text-neutral-400" x-text="stSite && (((info && info.sites_subdir) || 'sites') + '/' + stSite.name + (stSite.enabled ? '.caddy' : '.caddy.off'))"></dd>

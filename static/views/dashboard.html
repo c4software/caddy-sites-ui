@@ -10,6 +10,20 @@
   </header>
 
   <div class="flex-1 min-h-0 overflow-y-auto px-4 lg:px-6 py-5 space-y-4" x-show="dash">
+    <!-- Certificates Caddy fails to obtain: above everything, a site is down or soon will be -->
+    <a href="/certificats" x-show="certFailing.length" class="block rounded-lg border border-rose-900 bg-rose-950/40 px-4 py-3 hover:border-rose-700">
+      <div class="text-sm font-medium text-rose-200"><span class="inline-block w-2 h-2 rounded-full bg-rose-500 mr-1.5"></span><span x-text="certFailing.length > 1 ? 'Caddy n\'arrive pas à obtenir le certificat de ' + certFailing.length + ' domaines' : 'Caddy n\'arrive pas à obtenir un certificat'"></span></div>
+      <template x-for="f in certFailing.slice(0, 5)" :key="dashRowKey(f) + f.host">
+        <div class="mt-1.5 flex flex-wrap items-baseline gap-x-2 text-sm min-w-0">
+          <span x-show="serverTag(f)" class="srv-tag" x-text="serverTag(f)"></span>
+          <span class="font-mono text-xs text-neutral-200" x-text="f.host"></span>
+          <span class="text-neutral-300" x-text="failText(f.failure)"></span>
+          <span class="text-[11px] text-neutral-500" x-text="failMeta(f.failure)"></span>
+        </div>
+      </template>
+      <div x-show="certFailing.length > 5" class="mt-1 text-[11px] text-neutral-500" x-text="'et ' + (certFailing.length - 5) + ' autres'"></div>
+    </a>
+
     <!-- Key figures -->
     <div class="grid gap-3 grid-cols-2 lg:grid-cols-5 [&>*]:min-w-0">
       <template x-for="t in dashTiles" :key="t.key">
@@ -40,7 +54,7 @@
           <div class="mt-1.5 text-sm text-neutral-200 truncate"><span class="inline-block w-2 h-2 rounded-full bg-rose-500 mr-1.5"></span><span x-show="serverTag(d)" class="srv-tag mr-1" x-text="serverTag(d)"></span><span x-text="d.site"></span> <span class="font-mono text-xs text-neutral-500" x-text="d.upstream + ' · ' + d.error"></span></div>
         </template>
       </a>
-      <a href="/certificats" class="rounded-lg border bg-neutral-900/40 p-4 hover:border-neutral-600" :class="certCount('expiring') + certCount('expired') ? 'border-rose-900' : certCount('renew') ? 'border-amber-900' : 'border-neutral-800'">
+      <a href="/certificats" class="rounded-lg border bg-neutral-900/40 p-4 hover:border-neutral-600" :class="certCount('expiring') + certCount('expired') + certFailing.length ? 'border-rose-900' : certCount('renew') ? 'border-amber-900' : 'border-neutral-800'">
         <div class="text-xs text-neutral-500">Certificats</div>
         <template x-if="(dash && dash.certs && dash.certs.readable)">
           <div>
@@ -49,12 +63,13 @@
               <div x-show="certCount('expired')" class="text-neutral-200"><span class="inline-block w-2 h-2 rounded-full bg-rose-500 mr-1.5"></span><span x-text="certCount('expired') + ' expiré(s)'"></span></div>
               <div x-show="certCount('expiring')" class="text-neutral-200"><span class="inline-block w-2 h-2 rounded-full bg-rose-500 mr-1.5"></span><span x-text="certCount('expiring') + ' expire(nt) bientôt'"></span></div>
               <div x-show="certCount('renew')" class="text-neutral-200"><span class="inline-block w-2 h-2 rounded-full bg-amber-500 mr-1.5"></span><span x-text="certCount('renew') + ' renouvellement en retard'"></span></div>
-              <div x-show="!(certCount('expired') + certCount('expiring') + certCount('renew'))" class="text-neutral-300"><span class="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-1.5"></span>Tous valides</div>
+              <div x-show="!(certCount('expired') + certCount('expiring') + certCount('renew') + certFailing.length)" class="text-neutral-300"><span class="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-1.5"></span>Tous valides</div>
               <div x-show="(dash && dash.certs && dash.certs.soonest)" class="text-[11px] text-neutral-500" x-text="(dash && dash.certs && dash.certs.soonest) && 'Prochaine échéance : ' + dash.certs.soonest.names[0] + ', ' + dayText(dash.certs.soonest.not_after)"></div>
             </div>
           </div>
         </template>
         <div x-show="(dash && dash.certs) && !dash.certs.readable" class="mt-2 text-sm text-neutral-500">Dossier de données de Caddy non monté</div>
+        <div x-show="certFailing.length" class="mt-1 text-sm text-neutral-200"><span class="inline-block w-2 h-2 rounded-full bg-rose-500 mr-1.5"></span><span x-text="certFailing.length + ' non obtenu(s) par Caddy'"></span></div>
       </a>
       <a :href="allMode ? null : '/blocages'" class="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4 hover:border-neutral-600">
         <div class="text-xs text-neutral-500">Adresses bloquées</div>

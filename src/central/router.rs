@@ -18,7 +18,7 @@ async fn servers(axum::extract::State(c): axum::extract::State<Arc<Central>>) ->
 }
 
 /// Figures of the agents added up when several are shown
-const SUMMED: [&str; 4] = ["targets_down", "errors_5min", "refused_5min", "certs_expiring"];
+const SUMMED: [&str; 5] = ["targets_down", "errors_5min", "refused_5min", "certs_expiring", "certs_failing"];
 
 /// One server's status, as its agent gives it
 async fn one_status(c: &Arc<Central>, s: &Arc<Server>) -> Result<Value, String> {
@@ -61,7 +61,7 @@ async fn status(axum::extract::State(c): axum::extract::State<Arc<Central>>, req
     let answers = futures_util::future::join_all(all).await;
     let mut servers = serde_json::Map::new();
     let mut ok = true;
-    let mut sums = [0u64; 4];
+    let mut sums = [0u64; SUMMED.len()];
     for (s, a) in shown.iter().zip(answers) {
         match a {
             Ok(v) => {

@@ -45,7 +45,7 @@ async fn published(app: &App) -> Published {
     let want = &app.cfg.caddy_container;
     match docker::containers(&ep).await {
         Err(e) => p.error = e,
-        Ok(list) => match list.iter().find(|c| c.name == *want).or_else(|| list.iter().find(|c| c.service == *want)) {
+        Ok(list) => match docker::find(&list, want) {
             None => p.error = format!("conteneur de Caddy introuvable ({want}, voir CADDY_CONTAINER)"),
             // Host network: Docker publishes nothing, Caddy listens on the host itself
             Some(c) if c.networks.iter().any(|n| n == "host") => p.error = format!("{} utilise le réseau de l'hôte : rien à publier", c.name),

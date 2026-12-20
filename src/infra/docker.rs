@@ -1,6 +1,7 @@
-//! Running containers, to suggest a target when creating a site, and the
-//! ports Caddy's container publishes (ports relayed). Read-only:
-//! one GET /containers/json on the Docker API, through its socket
+//! Running containers, to suggest a target when creating a site, the
+//! ports Caddy's container publishes (ports relayed) and Caddy's own log
+//! (certificates it fails to obtain). Read-only: GET /containers/json and
+//! /containers/<caddy>/logs on the Docker API, through its socket
 //! (<unix:///var/run/docker.sock>) or a socket proxy (<tcp://docker-proxy:2375>)
 //! that only allows reading containers. Off when neither is reachable.
 
@@ -133,9 +134,8 @@ async fn get<S: AsyncRead + AsyncWrite + Unpin>(mut s: S, path: &str) -> Result<
     Ok(buf)
 }
 
-/// Running containers; an error says why they could not be listed
-pub async fn containers(ep: &Endpoint) -> Result<Vec<Container>, String> {
-    let path = "/containers/json";
+/// Body of a GET on the Docker API
+async fn request(ep: &Endpoint, path: &str) -> Result<Vec<u8>, String> {
     let answer = tokio::time::timeout(TIMEOUT, async {
         match ep {
             Endpoint::Unix(p) => get(tokio::net::UnixStream::connect(p).await.map_err(|e| format!("socket {p} : {e}"))?, path).await,
@@ -144,7 +144,43 @@ pub async fn containers(ep: &Endpoint) -> Result<Vec<Container>, String> {
     })
     .await
     .map_err(|_| "Docker ne répond pas".to_string())??;
-    parse(&body_of(&answer)?)
+    body_of(&answer)
+}
+
+/// Running containers; an error says why they could not be listed
+pub async fn containers(ep: &Endpoint) -> Result<Vec<Container>, String> {
+    parse(&request(ep, "/containers/json").await?)
+}
+
+/// A container by its name, else by its Compose service
+pub fn find<'a>(list: &'a [Container], want: &str) -> Option<&'a Container> {
+    list.iter().find(|c| c.name == want).or_else(|| list.iter().find(|c| c.service == want))
+}
+
+/// Output of a container (both streams) since a time, its last `tail` lines at most
+pub async fn logs(ep: &Endpoint, container: &str, since: i64, tail: u32) -> Result<String, String> {
+    if container.is_empty() || !container.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)) {
+        return Err(format!("nom de conteneur invalide : {container}"));
+    }
+    let body = request(ep, &format!("/containers/{container}/logs?stdout=1&stderr=1&since={since}&tail={tail}")).await?;
+    Ok(String::from_utf8_lossy(&demux(&body)).into_owned())
+}
+
+/// Docker's log stream: without a terminal, each piece comes after 8 bytes
+/// (stream, 0, 0, 0, length); with one, the text as is
+fn demux(body: &[u8]) -> Vec<u8> {
+    let framed = body.len() >= 8 && body[0] <= 2 && body[1..4] == [0, 0, 0];
+    if !framed {
+        return body.to_vec();
+    }
+    let (mut out, mut rest) = (Vec::with_capacity(body.len()), body);
+    while rest.len() >= 8 {
+        let len = u32::from_be_bytes([rest[4], rest[5], rest[6], rest[7]]) as usize;
+        let end = (8 + len).min(rest.len());
+        out.extend_from_slice(&rest[8..end]);
+        rest = &rest[end..];
+    }
+    out
 }
 
 #[cfg(test)]
@@ -177,6 +213,18 @@ mod tests {
         assert!(body_of(b"garbage").is_err());
         let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n[{}\r\n2\r\n,{\r\n2\r\n}]\r\n0\r\n\r\n";
         assert_eq!(body_of(chunked).unwrap(), b"[{},{}]");
+    }
+
+    #[test]
+    fn log_streams() {
+        let mut framed = vec![2, 0, 0, 0, 0, 0, 0, 4];
+        framed.extend_from_slice(b"ab\nc");
+        framed.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 2]);
+        framed.extend_from_slice(b"d\n");
+        assert_eq!(demux(&framed), b"ab\ncd\n");
+        assert_eq!(demux(b"{\"a\":1}\n"), b"{\"a\":1}\n");
+        // Cut by the size read: what came is kept
+        assert_eq!(demux(&[1, 0, 0, 0, 0, 0, 0, 9, b'x']), b"x");
     }
 
     #[tokio::test]

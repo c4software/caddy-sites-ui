@@ -2,6 +2,7 @@
 
 import { api, apiAll } from '../lib/api.js';
 import { mergeCerts } from '../lib/merge.js';
+import { ago } from '../lib/format.js';
 
 /** State computed by the server: label and colour */
 const STATES = {
@@ -45,6 +46,9 @@ export const certs = () => ({
     const list = this.certs?.certs || [];
     return list.filter((c) => this.certsUnused || c.used.length).slice().sort((a, b) => a.not_after - b.not_after);
   },
+  /** Hosts without a certificate: those Caddy fails to obtain, with why, and the others */
+  get certMissingFailing() { return (this.certs?.missing || []).filter((m) => m.failure); },
+  get certMissingOther() { return (this.certs?.missing || []).filter((m) => !m.failure); },
   get certUnusedCount() { return (this.certs?.certs || []).filter((c) => !c.used.length).length; },
 
   /** Time left, in days, or hours for short-lived certificates */
@@ -68,4 +72,21 @@ export const certs = () => ({
   /** A site using a certificate: its page, on the certificate's server */
   openCertSite(c, u) { this.openOn({ server: c.server || '' }, '/site/' + encodeURIComponent(u.site)); },
   certKey(c) { return `${c.server || ''}|${c.names[0]}|${c.not_after}`; },
+
+  /** Why Caddy fails to obtain a certificate: the cause recognised, else its error */
+  failText(f) { return f ? f.hint || f.error : ''; },
+  /** Since when it fails, how many attempts, the next one */
+  failMeta(f) {
+    if (!f) return '';
+    const parts = [`échoue depuis ${ago(f.since).replace('il y a ', '')}`, `${f.attempts} essai${f.attempts > 1 ? 's' : ''}`];
+    if (f.retry && f.retry > Date.now() / 1000) parts.push(`prochain à ${new Date(f.retry * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`);
+    return parts.join(' · ');
+  },
+  /** Caddy's own error, under the cause when one was recognised */
+  failDetail(f) { return f && f.hint ? f.error : ''; },
+  /** The certificates of the page read again: Caddy's log said something new */
+  certsChanged() {
+    if (this.view === 'certificats') this.certsEnter();
+    else if (this.view === 'site') this.loadSiteCerts();
+  },
 });

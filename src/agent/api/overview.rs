@@ -83,6 +83,8 @@ pub async fn get(State(app): Shared, Query(p): Query<Period>) -> ApiResult {
         }
     }
     let soonest = soonest.map(|c| json!({ "names": c.cert.names, "not_after": c.cert.not_after, "state": c.state }));
+    // Hosts whose certificate Caddy fails to obtain or renew, and why
+    let failing: Vec<Value> = crate::agent::service::certs::failing(&certs).into_iter().map(|s| json!({ "site": s.site, "host": s.host, "failure": s.failure })).collect();
 
     let blocks = crate::agent::service::blocks::state(&app);
     let figures = |r: &crate::domain::stats::Report| {
@@ -107,7 +109,7 @@ pub async fn get(State(app): Shared, Query(p): Query<Period>) -> ApiResult {
             "top": top,
         },
         "targets": { "checked": checked, "down": down },
-        "certs": { "readable": certs.readable, "states": cert_states, "soonest": soonest, "missing": certs.missing.len() },
+        "certs": { "readable": certs.readable, "states": cert_states, "soonest": soonest, "missing": certs.missing.len(), "failing": failing, "log": certs.log },
         "blocks": { "count": blocks.entries.len(), "ready": blocks.ready },
     })))
 }

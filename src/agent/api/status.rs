@@ -1,7 +1,8 @@
 //! State for a monitoring tool (Home Assistant, Uptime Kuma, Gatus…):
 //! targets that do not answer, server errors and refused requests over the
-//! last 5 minutes, certificates that expire. Read-only: this tool sends
-//! nothing, the monitoring tool polls this and decides when to warn.
+//! last 5 minutes, certificates that expire or that Caddy fails to obtain.
+//! Read-only: this tool sends nothing, the monitoring tool polls this and
+//! decides when to warn.
 
 use crate::util::sync::Locked;
 use crate::agent::service::traffic::hosts_of;
@@ -80,9 +81,14 @@ pub async fn get(State(app): Shared) -> ApiResult {
         .filter(|c| !c.used.is_empty() && matches!(c.state, "expiring" | "expired"))
         .map(|c| json!({ "name": c.cert.names.first().map_or("?", |n| n.as_str()), "state": c.state, "not_after": c.cert.not_after }))
         .collect();
+    // Hosts whose certificate Caddy fails to obtain or renew
+    let failing: Vec<Value> = crate::agent::service::certs::failing(&certs_all)
+        .into_iter()
+        .filter_map(|s| s.failure.as_ref().map(|f| json!({ "site": s.site, "host": s.host, "name": f.name, "code": f.code, "hint": f.hint, "error": f.error, "since": f.since })))
+        .collect();
 
     Ok(Json(json!({
-        "ok": down.is_empty() && certs.is_empty(),
+        "ok": down.is_empty() && certs.is_empty() && failing.is_empty(),
         // The log history is still being read: the 5-minute counts may be low
         "ready": !app.logs.loading.load(std::sync::atomic::Ordering::Relaxed),
         "health_checks": app.cfg.health_interval.is_some(),
@@ -93,6 +99,8 @@ pub async fn get(State(app): Shared) -> ApiResult {
         "refused_5min": refused,
         "certs_expiring": certs.len(),
         "certs": certs,
+        "certs_failing": failing.len(),
+        "failing": failing,
         "ts": t,
     })))
 }

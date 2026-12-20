@@ -83,6 +83,8 @@ export const dashboard = () => ({
   },
 
   certCount(state) { return this.dash?.certs?.states?.[state] || 0; },
+  /** Hosts whose certificate Caddy fails to obtain or renew */
+  get certFailing() { return this.dash?.certs?.failing || []; },
   dashCountry(c) { return countryName(c.cc); },
   /** A site of the dashboard (`server` set for all servers) */
   openSite(row) {

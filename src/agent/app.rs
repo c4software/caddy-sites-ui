@@ -29,6 +29,8 @@ pub struct App {
     pub lapi: Option<Arc<crate::infra::crowdsec::Lapi>>,
     /// Last check of the site targets
     pub health: health::Checks,
+    /// Certificates Caddy fails to obtain, from its log
+    pub acme: Mutex<crate::agent::service::certs::Watch>,
     /// Held by each change, from reading files to saving settings
     pub edit: tokio::sync::Mutex<()>,
     /// Set when the server stops: the live streams end
@@ -66,6 +68,7 @@ impl App {
             caddy: Caddy::new(cfg.clone()),
             lapi: cfg.crowdsec.clone().map(|c| Arc::new(crate::infra::crowdsec::Lapi::new(c))),
             health: health::Checks::default(),
+            acme: Mutex::new(crate::agent::service::certs::Watch::default()),
             cfg,
             logs,
             geo,

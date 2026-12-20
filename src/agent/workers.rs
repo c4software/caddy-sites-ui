@@ -87,3 +87,18 @@ pub fn spawn_ports_refresh(app: Arc<App>) {
         }
     });
 }
+
+/// Every 2 minutes: Caddy's log read since the last time, for the
+/// certificates it fails to obtain; sent to the pages when that changed
+pub fn spawn_acme(app: Arc<App>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(120));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            if service::certs::watch(&app).await {
+                app.push("certs", &json!({ "changed": true }));
+            }
+        }
+    });
+}
