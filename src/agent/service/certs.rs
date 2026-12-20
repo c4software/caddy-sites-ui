@@ -60,9 +60,9 @@ impl Default for Watch {
     }
 }
 
-/// Lines read at most on the first read (a week back), then since the last one
-const FIRST_TAIL: u32 = 20_000;
-const NEXT_TAIL: u32 = 5_000;
+/// Lines read at most on the first read (a week back); then every line since
+/// the last read, an answer cut at the size read being read on from its latest line
+const FIRST_TAIL: u32 = 10_000;
 
 /// Reads Caddy's log since the last time: true when the failures changed
 pub async fn watch(app: &App) -> bool {
@@ -73,16 +73,21 @@ pub async fn watch(app: &App) -> bool {
         let list = crate::infra::docker::containers(ep).await?;
         let want = &app.cfg.caddy_container;
         let c = crate::infra::docker::find(&list, want).ok_or_else(|| format!("conteneur de Caddy introuvable ({want}, voir CADDY_CONTAINER)"))?;
-        let (from, tail) = if since == 0 { (now - 7 * 86400, FIRST_TAIL) } else { (since, NEXT_TAIL) };
+        let (from, tail) = if since == 0 { (now - 7 * 86400, Some(FIRST_TAIL)) } else { (since, None) };
         crate::infra::docker::logs(ep, &c.name, from, tail).await
     };
-    let got: Result<String, String> = read.await;
+    let got: Result<(String, bool), String> = read.await;
     let mut w = app.acme.locked();
     let before: Vec<_> = w.failures.list();
     match got {
-        Ok(text) => {
-            w.failures.read(&text);
-            w.since = now;
+        Ok((text, cut)) => {
+            let latest = w.failures.read(&text, now);
+            // Cut: the lines after the latest one read come next time (that
+            // second read again); else all came up to now
+            w.since = match latest {
+                Some(t) if cut => t.max(since),
+                _ => now,
+            };
             w.log = LogState { watched: true, error: String::new() };
         }
         Err(e) => {
@@ -121,17 +126,27 @@ pub fn certs_view(app: &App, list: &[crate::domain::sites::SiteInfo]) -> CertsVi
         .zip(serves)
         .map(|(cert, used)| {
             let state = certs::state(&cert, now);
-            // A failure older than the certificate was before it was obtained
-            let failure = (state != "ok").then(|| cert.names.iter().find_map(|n| w.failures.for_host(n)).filter(|f| f.last > cert.not_before).cloned()).flatten();
+            // A failure from before the certificate was obtained is not its
+            // renewal's (authorities date it back up to an hour). Its own
+            // names only: a wildcard failing is another certificate
+            // A stand-in from Caddy's authority comes just after the failure it stands in for
+            let recent = |f: &&acme::Failure| (f.fallback && cert.source == acme::LOCAL) || (state != "ok" && f.last > cert.not_before + 3600);
+            // Also a stand-in from Caddy's own authority while a public one fails
+            let failure = if state == "ok" && cert.source != acme::LOCAL {
+                None
+            } else {
+                cert.names.iter().find_map(|n| w.failures.exact(n).filter(recent)).cloned()
+            };
             CertUse { cert, state, used, failure }
         })
         .collect();
     CertsView { readable, dir: app.cfg.caddy_data_dir.clone(), certs, missing, log: w.log.clone() }
 }
 
-/// Hosts of enabled sites whose certificate fails, by site: none served, or
-/// one late to renew whose renewal fails
-pub fn failing(view: &CertsView) -> Vec<&Served> {
-    let renewals = view.certs.iter().filter(|c| c.failure.is_some()).flat_map(|c| c.used.iter());
-    view.missing.iter().filter(|m| m.failure.is_some()).chain(renewals).collect()
+/// Hosts of enabled sites whose certificate fails, with the failure: none
+/// served, or one late to renew whose renewal fails
+pub fn failing(view: &CertsView) -> Vec<(&Served, &acme::Failure)> {
+    let missing = view.missing.iter().filter_map(|m| m.failure.as_ref().map(|f| (m, f)));
+    let renewals = view.certs.iter().filter_map(|c| c.failure.as_ref().map(|f| (c, f))).flat_map(|(c, f)| c.used.iter().map(move |u| (u, f)));
+    missing.chain(renewals).collect()
 }

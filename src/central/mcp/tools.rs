@@ -78,7 +78,7 @@ pub(super) fn tools(write: bool, raw: bool) -> Vec<Value> {
     let hours = json!({ "type": "integer", "minimum": 1, "description": "Hours back from now (24 by default)" });
     let mut list = vec![
         tool("list_servers", "Servers", "Caddy servers driven from here, whether they answer, and their version.", json!({}), &[], false),
-        tool("status", "State", "Targets that do not answer, server errors and refused requests over 5 minutes, certificates expiring.", json!({}), &[], false),
+        tool("status", "State", "Targets that do not answer, server errors and refused requests over 5 minutes, certificates expiring or that Caddy fails to obtain (and why).", json!({}), &[], false),
         tool("overview", "Overview", "Traffic of all sites over a period: totals, top sites, paths, clients, countries.", json!({ "hours": hours }), &[], false),
         tool("list_sites", "Sites", "Sites with their addresses, targets, kind and whether they are enabled.", json!({}), &[], false),
         tool("get_site", "Site", "One site: its addresses, targets, options and its Caddyfile text.", json!({ "name": name }), &["name"], false),
@@ -295,7 +295,8 @@ async fn on_server(app: &Arc<App>, grant: &Grant, tool: &str, args: &Value, srv:
         eprintln!("mcp: {tool} {} on {srv} by {}", crate::util::text::loggable(args.get("name").or(args.get("ip")).and_then(Value::as_str).unwrap_or("")), crate::util::text::loggable(&grant.name));
     }
     match tool {
-        "status" => api(app, grant, &srv, Method::GET, "/api/status", None).await,
+        // Certificate errors quote the authority or the DNS provider
+        "status" => api(app, grant, &srv, Method::GET, "/api/status", None).await.map(untrusted),
         "overview" => api(app, grant, &srv, Method::GET, &format!("/api/overview?hours={hours}"), None).await.map(untrusted),
         "list_sites" => {
             let v = api(app, grant, &srv, Method::GET, "/api/sites", None).await?;
@@ -325,7 +326,7 @@ async fn on_server(app: &Arc<App>, grant: &Grant, tool: &str, args: &Value, srv:
             let cls = crate::util::text::url_encode(arg_str(args, "class").unwrap_or(""));
             api(app, grant, &srv, Method::GET, &format!("/api/search?from={from}&host={}&q={q}&cls={cls}&limit={limit}", crate::util::text::url_encode(host)), None).await.map(untrusted)
         }
-        "list_certificates" => api(app, grant, &srv, Method::GET, "/api/certs", None).await,
+        "list_certificates" => api(app, grant, &srv, Method::GET, "/api/certs", None).await.map(untrusted),
         "list_blocks" => api(app, grant, &srv, Method::GET, "/api/blocks", None).await,
         "list_ports" => api(app, grant, &srv, Method::GET, "/api/ports", None).await,
         "history" => history(app, &srv, arg_str(args, "file")).await,

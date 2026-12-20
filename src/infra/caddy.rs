@@ -23,6 +23,8 @@ pub struct Failure {
 pub struct Caddy {
     cfg: Arc<Config>,
     lock: Mutex<()>,
+    /// DNS providers of the binary, once read (it does not change while this runs)
+    dns: std::sync::OnceLock<Vec<String>>,
 }
 
 /// Keeps the useful part of caddy's output: its error lines, without colors
@@ -75,7 +77,7 @@ const NOBODY: u32 = 65534;
 
 impl Caddy {
     pub fn new(cfg: Arc<Config>) -> Caddy {
-        Caddy { cfg, lock: Mutex::new(()) }
+        Caddy { cfg, lock: Mutex::new(()), dns: std::sync::OnceLock::new() }
     }
 
     /// The Caddyfile turned into JSON (imports, snippets, globs, {$VAR}) by
@@ -91,6 +93,19 @@ impl Caddy {
         let file = std::env::temp_dir().join(format!("caddy-sites-ui-{}.json", crate::util::crypto::token()));
         crate::util::fs::write_private(&file, &String::from_utf8_lossy(&json)).map_err(|e| format!("configuration adaptée non écrite : {e}"))?;
         Ok(Removed(file))
+    }
+
+    /// DNS providers of the Caddy binary this program checks changes with
+    /// (`caddy list-modules`): `cloudflare`, `ovh`…
+    pub async fn dns_providers(&self) -> Result<Vec<String>, String> {
+        if let Some(v) = self.dns.get() {
+            return Ok(v.clone());
+        }
+        let out = self.exec(&["list-modules"], None).await?;
+        let mut v: Vec<String> = String::from_utf8_lossy(&out).lines().filter_map(|l| l.trim().strip_prefix("dns.providers.")).map(ToString::to_string).collect();
+        v.sort();
+        v.dedup();
+        Ok(self.dns.get_or_init(|| v).clone())
     }
 
     /// `caddy validate` or `caddy reload` of an adapted configuration

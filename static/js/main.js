@@ -5,6 +5,7 @@
 // in order), so that alpine:init is listened to in time.
 
 import { compose, includeDirective, mountDirective, preload } from './lib/alpine.js';
+import { acme } from './state/acme.js';
 import { certs } from './state/certs.js';
 import { core } from './state/core.js';
 import { editor } from './state/editor.js';
@@ -34,5 +35,5 @@ document.addEventListener('alpine:init', () => {
   mountDirective(Alpine, { map: geomap, graph });
   // A row's traffic, under its name (the CSP build takes no getter in x-data)
   Alpine.data('siteTraffic', () => ({ get st() { return this.trafficOf(this.s); } }));
-  Alpine.data('ui', () => compose(core(), sites(), feed(), visual(), editor(), history(), backups(), certs(), stats(), blocks(), crowdsec(), appsec(), rules(), ports(), dashboard(), settings(), palette()));
+  Alpine.data('ui', () => compose(core(), sites(), feed(), visual(), editor(), history(), backups(), certs(), stats(), blocks(), crowdsec(), appsec(), rules(), ports(), dashboard(), settings(), acme(), palette()));
 });

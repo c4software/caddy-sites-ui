@@ -69,7 +69,8 @@ export function mergeCerts(results) {
     readable: ok.some((r) => r.data.readable),
     dir: ok.map((r) => r.data.dir).filter(Boolean)[0] || '',
     certs: ok.flatMap((r) => (r.data.certs || []).map((c) => ({ ...c, server: r.server }))),
-    missing: ok.flatMap((r) => (r.data.missing || []).map((m) => ({ ...m, server: r.server }))),
+    // A server without Caddy's data directory has every host "missing": only its failures
+    missing: ok.flatMap((r) => (r.data.missing || []).filter((m) => r.data.readable || m.failure).map((m) => ({ ...m, server: r.server }))),
     failed: results.filter((r) => !r.ok),
     // Caddy's log unread on a server: said once, with its name
     log: ok.map((r) => ({ ...(r.data.log || { watched: false, error: '' }), server: r.server })).find((l) => !l.watched && l.error) || { watched: true, error: '' },

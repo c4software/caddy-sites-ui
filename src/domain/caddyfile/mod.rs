@@ -2,6 +2,7 @@
 //! snippets found in the configuration files
 
 pub mod snippets;
+pub mod tls;
 
 /// Parsed bodies of the snippets, by name
 pub type Bodies = std::collections::HashMap<String, Vec<Node>>;

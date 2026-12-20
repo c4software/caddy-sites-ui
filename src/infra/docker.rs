@@ -100,6 +100,11 @@ pub fn parse(body: &[u8]) -> Result<Vec<Container>, String> {
 /// Body of the answer, or the error. Asked in HTTP/1.0 with `Connection:
 /// close`, but a proxy in front of Docker may still answer in chunks
 fn body_of(answer: &[u8]) -> Result<Vec<u8>, String> {
+    body_cut(answer, false)
+}
+
+/// The same; `cut`: an answer stopped at the size read gives what came
+fn body_cut(answer: &[u8], cut: bool) -> Result<Vec<u8>, String> {
     let end = answer.windows(4).position(|w| w == b"\r\n\r\n").ok_or("réponse HTTP incomplète")?;
     let head = String::from_utf8_lossy(&answer[..end]).to_ascii_lowercase();
     let status = head.split_whitespace().nth(1).unwrap_or("");
@@ -113,14 +118,22 @@ fn body_of(answer: &[u8]) -> Result<Vec<u8>, String> {
     }
     let (mut out, mut rest) = (Vec::new(), body);
     loop {
-        let line_end = rest.windows(2).position(|w| w == b"\r\n").ok_or("réponse HTTP par morceaux incomplète")?;
+        let Some(line_end) = rest.windows(2).position(|w| w == b"\r\n") else {
+            return if cut { Ok(out) } else { Err("réponse HTTP par morceaux incomplète".into()) };
+        };
         let size_text = String::from_utf8_lossy(&rest[..line_end]);
         let size = usize::from_str_radix(size_text.split(';').next().unwrap_or("").trim(), 16).map_err(|_| "taille de morceau invalide")?;
         rest = &rest[line_end + 2..];
         if size == 0 {
             return Ok(out);
         }
-        let chunk = rest.get(..size).ok_or("réponse HTTP par morceaux incomplète")?;
+        let Some(chunk) = rest.get(..size) else {
+            if cut {
+                out.extend_from_slice(rest);
+                return Ok(out);
+            }
+            return Err("réponse HTTP par morceaux incomplète".into());
+        };
         out.extend_from_slice(chunk);
         rest = rest.get(size + 2..).unwrap_or_default();
     }
@@ -136,6 +149,12 @@ async fn get<S: AsyncRead + AsyncWrite + Unpin>(mut s: S, path: &str) -> Result<
 
 /// Body of a GET on the Docker API
 async fn request(ep: &Endpoint, path: &str) -> Result<Vec<u8>, String> {
+    let answer = raw(ep, path).await?;
+    body_of(&answer)
+}
+
+/// The whole answer of a GET, at most `MAX_BODY` bytes
+async fn raw(ep: &Endpoint, path: &str) -> Result<Vec<u8>, String> {
     let answer = tokio::time::timeout(TIMEOUT, async {
         match ep {
             Endpoint::Unix(p) => get(tokio::net::UnixStream::connect(p).await.map_err(|e| format!("socket {p} : {e}"))?, path).await,
@@ -144,7 +163,7 @@ async fn request(ep: &Endpoint, path: &str) -> Result<Vec<u8>, String> {
     })
     .await
     .map_err(|_| "Docker ne répond pas".to_string())??;
-    body_of(&answer)
+    Ok(answer)
 }
 
 /// Running containers; an error says why they could not be listed
@@ -157,13 +176,18 @@ pub fn find<'a>(list: &'a [Container], want: &str) -> Option<&'a Container> {
     list.iter().find(|c| c.name == want).or_else(|| list.iter().find(|c| c.service == want))
 }
 
-/// Output of a container (both streams) since a time, its last `tail` lines at most
-pub async fn logs(ep: &Endpoint, container: &str, since: i64, tail: u32) -> Result<String, String> {
-    if container.is_empty() || !container.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)) {
+/// Output of a container (both streams) since a time, its last `tail` lines
+/// at most (all without); true when it was cut at the size read (the latest lines missing)
+pub async fn logs(ep: &Endpoint, container: &str, since: i64, tail: Option<u32>) -> Result<(String, bool), String> {
+    // As Docker names them: a letter or digit first
+    if !container.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric) || !container.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)) {
         return Err(format!("nom de conteneur invalide : {container}"));
     }
-    let body = request(ep, &format!("/containers/{container}/logs?stdout=1&stderr=1&since={since}&tail={tail}")).await?;
-    Ok(String::from_utf8_lossy(&demux(&body)).into_owned())
+    let tail = tail.map_or_else(|| "all".to_string(), |n| n.to_string());
+    let answer = raw(ep, &format!("/containers/{container}/logs?stdout=1&stderr=1&since={since}&tail={tail}")).await?;
+    let cut = answer.len() as u64 >= MAX_BODY;
+    let body = body_cut(&answer, cut)?;
+    Ok((String::from_utf8_lossy(&demux(&body)).into_owned(), cut))
 }
 
 /// Docker's log stream: without a terminal, each piece comes after 8 bytes
@@ -176,7 +200,7 @@ fn demux(body: &[u8]) -> Vec<u8> {
     let (mut out, mut rest) = (Vec::with_capacity(body.len()), body);
     while rest.len() >= 8 {
         let len = u32::from_be_bytes([rest[4], rest[5], rest[6], rest[7]]) as usize;
-        let end = (8 + len).min(rest.len());
+        let end = 8usize.saturating_add(len).min(rest.len());
         out.extend_from_slice(&rest[8..end]);
         rest = &rest[end..];
     }
@@ -213,6 +237,10 @@ mod tests {
         assert!(body_of(b"garbage").is_err());
         let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n[{}\r\n2\r\n,{\r\n2\r\n}]\r\n0\r\n\r\n";
         assert_eq!(body_of(chunked).unwrap(), b"[{},{}]");
+        // Cut at the size read: what came, when asked
+        let cut = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n[{}\r\n9\r\n,{";
+        assert!(body_of(cut).is_err());
+        assert_eq!(body_cut(cut, true).unwrap(), b"[{},{");
     }
 
     #[test]

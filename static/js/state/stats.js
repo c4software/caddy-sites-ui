@@ -143,14 +143,22 @@ export const stats = () => ({
 
   openStats(s) { this.openOn(s, `/site/${encodeURIComponent(s.name)}`); },
   get stSite() { return this.sites.find((s) => s.name === this.stName); },
-  /** Why Caddy fails to obtain or renew this site's certificate, from its log */
-  get siteCertFailure() {
+  /** Why Caddy fails to obtain or renew this site's certificate, from its
+   *  log; `renew` when a certificate still serves that name */
+  get siteCertFail() {
     const c = this.certs;
     if (!c || this.allMode) return null;
     const m = (c.missing || []).find((x) => x.site === this.stName && x.failure);
-    if (m) return m.failure;
+    if (m) return { failure: m.failure, renew: false };
     const r = (c.certs || []).find((x) => x.failure && x.used.some((u) => u.site === this.stName));
-    return r ? r.failure : null;
+    return r ? { failure: r.failure, renew: true } : null;
+  },
+  get siteCertFailure() { return this.siteCertFail ? this.siteCertFail.failure : null; },
+  get siteCertFailTitle() {
+    const f = this.siteCertFail;
+    if (!f) return '';
+    const head = f.failure.fallback ? 'Caddy n’obtient pas le certificat public : ' : f.renew ? 'Le renouvellement échoue : ' : 'Caddy n’obtient pas le certificat : ';
+    return head + this.failText(f.failure);
   },
   /** Certificates serving this site */
   get siteCerts() { return (this.certs?.certs || []).filter((c) => c.used.some((u) => u.site === this.stName)); },

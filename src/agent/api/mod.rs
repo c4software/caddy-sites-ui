@@ -1,5 +1,6 @@
 //! HTTP API, under /api. Reads are GET; every change goes through `guard`.
 
+mod acme;
 mod backup;
 mod blocks;
 mod certs;
@@ -106,6 +107,7 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
         .route("/api/access/{name}", put(settings::put_access).delete(settings::delete_access))
         .route("/api/snippets/{name}", put(settings::put_snippet).delete(settings::delete_snippet))
         .route("/api/certs", get(certs::list))
+        .route("/api/acme", get(acme::get))
         .route("/api/backup", get(backup::get))
         .route(RESTORE, post(backup::restore).layer(axum::extract::DefaultBodyLimit::max(backup::MAX_BODY)))
         .route("/api/stats/{name}", get(stats::site))

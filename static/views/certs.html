@@ -13,7 +13,7 @@
       <code>./data:/caddy-data:ro</code> ; seuls les certificats sont lus, jamais les clés privées.
     </div>
 
-    <section x-show="(certs && certs.missing && certs.missing.length)" class="mt-4 max-w-3xl">
+    <section x-show="certMissingFailing.length + certMissingOther.length" class="mt-4 max-w-3xl">
       <h2 class="text-sm font-semibold text-neutral-200">Sans certificat trouvé</h2>
       <p class="text-xs text-neutral-500 mt-1">Domaines de sites actifs sans certificat dans le dossier de Caddy : en cours d'obtention, refusés par l'autorité (DNS, port 80 fermé…) ou servis par un autre certificat (chargé à la main).</p>
       <div class="mt-3 space-y-2">
@@ -28,8 +28,9 @@
       <div class="mt-2 flex flex-wrap gap-2">
         <template x-for="(m, i) in certMissingOther" :key="i"><span class="px-2 py-1 rounded border border-neutral-800 text-xs"><span x-show="serverTag(m)" class="srv-tag mr-1" x-text="serverTag(m)"></span><span class="text-neutral-200" x-text="m.host"></span> <span class="text-neutral-500" x-text="'· ' + m.site"></span></span></template>
       </div>
-      <p x-show="(certs && certs.log && !certs.log.watched)" class="mt-3 text-xs text-amber-300/80" x-text="'Causes des échecs inconnues : ' + (certs && certs.log && certs.log.error)"></p>
     </section>
+
+    <p x-show="(certs && certs.log && !certs.log.watched)" class="mt-4 max-w-3xl text-xs text-amber-300/80" ><span x-show="serverTag(certs && certs.log)" class="srv-tag mr-1" x-text="serverTag(certs && certs.log)"></span><span x-text="'Causes des échecs inconnues : ' + (certs && certs.log && certs.log.error)"></span></p>
 
     <!-- One card per certificate: a wildcard serves dozens of sites, shown as chips that wrap -->
     <div x-show="certList.length" class="mt-4 grid gap-2">
@@ -60,8 +61,9 @@
             </div>
           </div>
           <div x-show="c.failure" class="mt-2 rounded-md border border-rose-900 bg-rose-950/40 px-2.5 py-1.5 text-xs">
-            <div class="text-rose-200" x-text="'Le renouvellement échoue : ' + failText(c.failure)"></div>
+            <div class="text-rose-200" x-text="(c.failure && c.failure.fallback ? 'Certificat provisoire, le certificat public échoue : ' : 'Le renouvellement échoue : ') + failText(c.failure)"></div>
             <div class="text-rose-300/70" x-text="failMeta(c.failure)"></div>
+            <div x-show="failDetail(c.failure)" class="mt-0.5 font-mono text-[11px] text-neutral-500 break-all" x-text="failDetail(c.failure)"></div>
           </div>
         </article>
       </template>

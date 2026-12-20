@@ -30,6 +30,7 @@ export const SETTINGS_TABS = [
   ['form', 'Formulaire'],
   ['acces', 'Accès'],
   ['snippets', 'Snippets'],
+  ['acme', 'Certificats'],
   ['mcp', 'MCP'],
   ['jetons', 'Jetons'],
   ['supervision', 'Supervision'],
@@ -52,6 +53,7 @@ export const settings = () => ({
     this.setTab = id;
     store(SET_TAB, id);
     if (id === 'mcp') this.refreshMcp();
+    if (id === 'acme') this.loadAcme();
     if (this.$refs.setBody) this.$refs.setBody.scrollTop = 0;
     this.$nextTick(() => this.centerTab(this.$refs.setTabs));
   },
@@ -123,6 +125,7 @@ export const settings = () => ({
       if (this.serverTabId(this.setTab)) this.setTab = 'jetons';
     } else {
       this.loadSettings().catch((e) => this.toast('Réglages illisibles', e));
+      if (this.setTab === 'acme') this.loadAcme();
     }
     this.shownTok = null;
     this.loadTokens().catch((e) => this.toast('Jetons illisibles', e));

@@ -444,8 +444,8 @@ already run. It gives that tool what it sees, at `GET /api/status`:
   "certs_expiring": 0,
   "certs": [],
   "certs_failing": 1,
-  "failing": [{ "site": "artifacts", "host": "*.artifacts.example.com", "name": "*.artifacts.example.com", "code": "dns_zone",
-               "hint": "Le jeton DNS n'a pas accès à la zone example.com", "error": "[*.artifacts.example.com] solving challenges: …", "since": 1765090000 }],
+  "failing": [{ "site": "files", "host": "*.files.example.com", "name": "*.files.example.com", "code": "dns_zone",
+               "hint": "Le jeton DNS n'a pas accès à la zone example.com", "error": "[*.files.example.com] solving challenges: …", "since": 1765090000, "fallback": false }],
   "ts": 1765100720
 }
 ```
@@ -460,8 +460,11 @@ already run. It gives that tool what it sees, at `GET /api/status`:
 - `certs`: certificates in use, `state` `expiring` or `expired`, `not_after` in seconds;
 - `failing`: hosts of enabled sites with no certificate, or one late to renew, that Caddy fails to obtain,
   from Caddy's own log (read through the Docker API, see `DOCKER_HOST`): `code` is the cause recognised
-  (`dns_zone`, `dns_auth`, `dns`, `unreachable`, `rate_limit`, `caa`, else empty), `hint` says it in French,
-  `error` is Caddy's.
+  from Caddy's ACME library messages and the authorities' RFC 8555 problem types, whatever the DNS provider
+  or authority (`dns_zone`, `dns_auth`, `dns_provider`, `dns_propagation`, `dns`, `unreachable`, `challenge`,
+  `rate_limit`, `caa`, `not_public`, `rejected`, `account`, `contact`, `ca_error`, else empty), `hint` says it in French,
+  `error` is Caddy's (values after `token=`, `key=`, `Bearer`… masked); `fallback`: a certificate from Caddy's
+  own authority serves meanwhile (`tls { issuer acme … issuer internal }`), not trusted by browsers.
 
 Read with the page's session or a token opening every server, `/api/status` also gives the backups under
 `backup`, and `ok` is false when they fail:

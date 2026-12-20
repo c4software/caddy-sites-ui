@@ -15,7 +15,7 @@ const STATES = {
 const DAY = 86400;
 
 /** Short name of Caddy's issuer directory */
-function sourceLabel(source) {
+export function sourceLabel(source) {
   if (source === 'local') return 'CA interne de Caddy';
   if (source.includes('letsencrypt')) return source.includes('staging') ? "Let's Encrypt (test)" : "Let's Encrypt";
   if (source.includes('zerossl')) return 'ZeroSSL';
@@ -48,7 +48,8 @@ export const certs = () => ({
   },
   /** Hosts without a certificate: those Caddy fails to obtain, with why, and the others */
   get certMissingFailing() { return (this.certs?.missing || []).filter((m) => m.failure); },
-  get certMissingOther() { return (this.certs?.missing || []).filter((m) => !m.failure); },
+  // Without Caddy's data directory every host is "missing": not listed then
+  get certMissingOther() { return this.certs?.readable ? (this.certs.missing || []).filter((m) => !m.failure) : []; },
   get certUnusedCount() { return (this.certs?.certs || []).filter((c) => !c.used.length).length; },
 
   /** Time left, in days, or hours for short-lived certificates */
@@ -79,6 +80,7 @@ export const certs = () => ({
   failMeta(f) {
     if (!f) return '';
     const parts = [`échoue depuis ${ago(f.since).replace('il y a ', '')}`, `${f.attempts} essai${f.attempts > 1 ? 's' : ''}`];
+    if (f.fallback) parts.unshift('certificat provisoire de l’autorité interne servi en attendant (non reconnu par les navigateurs)');
     if (f.retry && f.retry > Date.now() / 1000) parts.push(`prochain à ${new Date(f.retry * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`);
     return parts.join(' · ');
   },
@@ -88,5 +90,6 @@ export const certs = () => ({
   certsChanged() {
     if (this.view === 'certificats') this.certsEnter();
     else if (this.view === 'site') this.loadSiteCerts();
+    else if (this.view === 'reglages' && this.setTab === 'acme') this.loadAcme();
   },
 });

@@ -47,7 +47,7 @@
           </template>
           <span x-show="!siteCerts.length" class="text-neutral-500" x-text="siteCertNote"></span>
           <div x-show="siteCertFailure" class="mt-1.5 rounded-md border border-rose-900 bg-rose-950/40 px-2.5 py-1.5 space-y-0.5">
-            <div class="text-rose-200 font-medium" x-text="(siteCerts.length ? 'Le renouvellement échoue : ' : 'Caddy n\'obtient pas le certificat : ') + failText(siteCertFailure)"></div>
+            <div class="text-rose-200 font-medium" x-text="siteCertFailTitle"></div>
             <div class="text-rose-300/70" x-text="(siteCertFailure && siteCertFailure.name) + ' · ' + failMeta(siteCertFailure)"></div>
             <div x-show="failDetail(siteCertFailure)" class="font-mono text-[11px] text-neutral-500 break-all" x-text="failDetail(siteCertFailure)"></div>
           </div>

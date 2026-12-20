@@ -127,6 +127,10 @@
       </details>
     </section>
 
+    <section role="tabpanel" id="panel-acme" aria-labelledby="tab-acme" x-show="setTab === 'acme'">
+      <div x-include="/views/parts/settings-acme.html"></div>
+    </section>
+
     <section role="tabpanel" id="panel-mcp" aria-labelledby="tab-mcp" x-show="setTab === 'mcp'">
       <h2 class="text-sm font-semibold text-neutral-200">Serveur MCP</h2>
       <p class="text-xs text-neutral-500 mt-1 max-w-4xl">Un agent (Claude ou tout client MCP) lit les sites, le trafic, les certificats et les blocages sur <code class="font-mono">/mcp</code>, et les modifie si son jeton le permet. Le trafic vient d'Internet : un chemin ou un user agent peut contenir du texte destiné à l'agent. Ne donnez les droits de modification qu'à un agent dont vous relisez les changements.</p>
@@ -276,7 +280,7 @@
 
     <section role="tabpanel" id="panel-supervision" aria-labelledby="tab-supervision" x-show="setTab === 'supervision'">
       <h2 class="text-sm font-semibold text-neutral-200">Supervision</h2>
-      <p class="text-xs text-neutral-500 mt-1">Cette interface n'envoie pas d'alertes. Son état est lisible en JSON sur <a :href="statusUrl()" target="_blank" class="text-emerald-400 hover:underline font-mono" x-text="statusUrl()"></a> : cibles injoignables, erreurs serveur et requêtes refusées sur 5 minutes, certificats qui expirent. Un outil de supervision (Home Assistant, Uptime Kuma, Gatus…) l'interroge et décide quand prévenir ; exemple dans le README.</p>
+      <p class="text-xs text-neutral-500 mt-1">Cette interface n'envoie pas d'alertes. Son état est lisible en JSON sur <a :href="statusUrl()" target="_blank" class="text-emerald-400 hover:underline font-mono" x-text="statusUrl()"></a> : cibles injoignables, erreurs serveur et requêtes refusées sur 5 minutes, certificats qui expirent ou que Caddy n’obtient pas. Un outil de supervision (Home Assistant, Uptime Kuma, Gatus…) l'interroge et décide quand prévenir ; exemple dans le README.</p>
       <p class="text-xs text-neutral-500 mt-2">Avec la connexion active, l'outil lit cette adresse sans session avec un jeton de l'onglet Jetons (droits « Supervision » suffisent).</p>
       <div class="mt-3 space-y-1">
         <div class="text-xs text-neutral-400">Test depuis un terminal</div>

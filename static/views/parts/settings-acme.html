@@ -1,0 +1,81 @@
+<!-- Réglages › Certificats : comment Caddy obtient les certificats (lecture seule) -->
+<h2 class="text-sm font-semibold text-neutral-200">Certificats</h2>
+<p class="text-xs text-neutral-500 mt-1">Comment Caddy obtient les certificats, d’après sa configuration. Lecture seule : ces réglages se changent dans les snippets (onglet <button type="button" @click="openSetTab('snippets')" class="underline">Snippets</button>), le fichier du site ou le Caddyfile. Les variables <code>{$NOM}</code> sont lues par Caddy dans son propre environnement : cette page n’en voit que le nom, jamais la valeur.</p>
+<p x-show="acmeError" class="mt-3 text-sm text-rose-300" x-text="'Lecture impossible : ' + acmeError"></p>
+
+<template x-if="acme">
+  <div class="mt-4 space-y-6">
+    <!-- Global options -->
+    <div class="rounded-lg border border-neutral-800 bg-neutral-900/40 px-4 py-3">
+      <h3 class="text-xs font-medium text-neutral-300">Options globales du Caddyfile</h3>
+      <dl class="mt-2 grid grid-cols-1 md:grid-cols-[12rem_1fr] gap-x-4 gap-y-1.5 text-sm">
+        <dt class="text-xs text-neutral-500 md:pt-0.5">Adresse de contact</dt>
+        <dd class="min-w-0 font-mono text-xs text-neutral-200 break-all" x-text="acme.global.email || 'aucune (option email absente)'"></dd>
+        <dt class="text-xs text-neutral-500 md:pt-0.5">Autorité</dt>
+        <dd class="min-w-0 text-xs text-neutral-200 break-all" x-text="acmeAuthority"></dd>
+        <dt class="text-xs text-neutral-500 md:pt-0.5">Défi DNS pour tous les sites</dt>
+        <dd class="min-w-0 text-xs text-neutral-200"><span x-text="acme.global.acme_dns || 'non (option acme_dns absente)'"></span><span x-show="acmeMissing(acme.global.acme_dns)" class="ml-2 text-rose-300" x-text="'module DNS « ' + acme.global.acme_dns + ' » absent du Caddy qui valide les changements'"></span></dd>
+        <dt x-show="acme.global.on_demand" class="text-xs text-neutral-500 md:pt-0.5">À la demande</dt>
+        <dd x-show="acme.global.on_demand" class="text-xs text-neutral-200">on_demand_tls configuré</dd>
+        <dt x-show="acme.global.vars.length" class="text-xs text-neutral-500 md:pt-0.5">Variables lues</dt>
+        <dd x-show="acme.global.vars.length" class="flex flex-wrap gap-1.5">
+          <template x-for="v in acme.global.vars" :key="v"><code class="px-1.5 py-0.5 rounded border border-neutral-800 bg-neutral-900 text-[11px] text-neutral-300" x-text="v"></code></template>
+        </dd>
+      </dl>
+      <p x-show="acme.global.clear_secret" class="mt-2 text-xs text-amber-300">Un identifiant du fournisseur DNS est écrit en clair dans le Caddyfile : préférez une variable <code>{$NOM}</code>.</p>
+    </div>
+
+    <!-- Each tls directive -->
+    <div>
+      <h3 class="text-xs font-medium text-neutral-300">Directives tls</h3>
+      <p x-show="!acme.places.length" class="mt-2 text-xs text-neutral-500">Aucune directive tls : tous les sites suivent les options globales.</p>
+      <div class="mt-2 space-y-2">
+        <template x-for="(p, i) in acme.places" :key="i">
+          <article class="rounded-lg border bg-neutral-900/40 px-4 py-3" :class="acmeMissing(p.tls.dns) ? 'border-rose-900' : 'border-neutral-800'">
+            <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <button type="button" @click="acmeOpen(p)" class="font-mono text-sm text-neutral-100 hover:underline disabled:no-underline" :disabled="p.where === 'block'" x-text="acmeWhere(p)"></button>
+              <span class="text-[11px] text-neutral-500" x-text="acmeWhereLabel(p) + ' · ' + p.file + ', ligne ' + (p.tls.line + 1)"></span>
+            </div>
+            <div class="mt-1 text-sm text-neutral-200" x-text="acmeKind(p.tls)"></div>
+            <div x-show="p.tls.email || p.tls.ca" class="mt-0.5 text-xs text-neutral-400 break-all" x-text="(p.tls.email ? 'contact ' + p.tls.email : '') + (p.tls.email && p.tls.ca ? ' · ' : '') + (p.tls.ca ? 'autorité ' + p.tls.ca : '')"></div>
+            <div x-show="p.tls.vars.length" class="mt-1.5 flex flex-wrap items-center gap-1.5">
+              <span class="text-[11px] text-neutral-500">variables</span>
+              <template x-for="v in p.tls.vars" :key="v"><code class="px-1.5 py-0.5 rounded border border-neutral-800 bg-neutral-900 text-[11px] text-neutral-300" x-text="v"></code></template>
+            </div>
+            <div x-show="acmeSites(p)" class="mt-1.5 text-xs text-neutral-500 truncate" :title="p.sites.join(', ')" x-text="acmeSites(p)"></div>
+            <p x-show="acmeMissing(p.tls.dns)" class="mt-1.5 text-xs text-rose-300" x-text="'Le module DNS « ' + p.tls.dns + ' » manque au Caddy qui valide les changements'"></p>
+            <p x-show="p.tls.clear_secret" class="mt-1.5 text-xs text-amber-300">Un identifiant du fournisseur DNS est écrit en clair : préférez une variable <code>{$NOM}</code>.</p>
+          </article>
+        </template>
+      </div>
+      <p x-show="acmeDefaultsText" class="mt-2 text-xs text-neutral-400" :title="acme.defaults.join(', ')" x-text="acmeDefaultsText"></p>
+    </div>
+
+    <!-- DNS providers of the Caddy binary -->
+    <div>
+      <h3 class="text-xs font-medium text-neutral-300">Fournisseurs DNS de Caddy</h3>
+      <p class="text-xs text-neutral-500 mt-1">Modules du binaire Caddy qui valide les changements (<code>caddy list-modules</code>) : un défi DNS n’est possible qu’avec l’un d’eux.</p>
+      <div class="mt-2 flex flex-wrap gap-1.5">
+        <template x-for="d in acme.dns_providers || []" :key="d"><code class="px-1.5 py-0.5 rounded border border-neutral-800 bg-neutral-900 text-[11px] text-neutral-300" x-text="d"></code></template>
+        <span x-show="acme.dns_providers && !acme.dns_providers.length" class="text-xs text-neutral-500">Aucun : seuls les défis HTTP-01 et TLS-ALPN sont possibles</span>
+        <span x-show="acme.dns_providers_error" class="text-xs text-amber-300" x-text="acme.dns_providers_error"></span>
+      </div>
+    </div>
+
+    <!-- How it goes -->
+    <div>
+      <h3 class="text-xs font-medium text-neutral-300">État</h3>
+      <div class="mt-2 flex flex-wrap gap-2 text-xs">
+        <template x-for="s in acmeSources" :key="s.key"><span class="px-2 py-1 rounded border border-neutral-800 text-neutral-300" x-text="s.label + ' : ' + s.n + ' certificat' + (s.n > 1 ? 's' : '')"></span></template>
+        <span x-show="!acme.certs.readable" class="text-neutral-500">Dossier de données de Caddy non monté : certificats inconnus</span>
+      </div>
+      <a href="/certificats" x-show="acme.failing.length" class="mt-2 block rounded-md border border-rose-900 bg-rose-950/40 px-3 py-2 text-xs hover:border-rose-700">
+        <template x-for="(f, i) in acme.failing" :key="i">
+          <div class="flex flex-wrap items-baseline gap-x-2"><span class="font-mono text-neutral-100" x-text="f.host"></span><span class="text-rose-200" x-text="failText(f.failure)"></span><span class="text-rose-300/70" x-text="failMeta(f.failure)"></span></div>
+        </template>
+      </a>
+      <p x-show="acme.certs.readable && !acme.failing.length && acme.log.watched" class="mt-2 text-xs text-neutral-400"><span class="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-1.5"></span>Aucun échec d’obtention dans le journal de Caddy</p>
+      <p x-show="!acme.log.watched" class="mt-2 text-xs text-amber-300/80" x-text="'Journal de Caddy non lu : ' + acme.log.error"></p>
+    </div>
+  </div>
+</template>

@@ -84,7 +84,7 @@ pub async fn get(State(app): Shared) -> ApiResult {
     // Hosts whose certificate Caddy fails to obtain or renew
     let failing: Vec<Value> = crate::agent::service::certs::failing(&certs_all)
         .into_iter()
-        .filter_map(|s| s.failure.as_ref().map(|f| json!({ "site": s.site, "host": s.host, "name": f.name, "code": f.code, "hint": f.hint, "error": f.error, "since": f.since })))
+        .map(|(s, f)| json!({ "site": s.site, "host": s.host, "name": f.name, "code": f.code, "hint": f.hint, "error": f.error, "since": f.since, "fallback": f.fallback }))
         .collect();
 
     Ok(Json(json!({
