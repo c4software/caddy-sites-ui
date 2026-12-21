@@ -253,8 +253,9 @@ pub(super) fn ok_root(p: &str) -> bool {
         && p.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c))
 }
 
-/// Size for `request_body` `max_size`: a number above zero (`10`, `2.5`), spaces
-/// allowed only before the unit (render removes them)
+/// Size for `request_body` `max_size`: a number above zero (`10`, `2.5`) and a unit,
+/// spaces allowed only before it (render removes them). No bare number: Caddy reads
+/// it as bytes, and `500` meant for 500 MB caps uploads at 500 bytes
 pub(super) fn ok_size(s: &str) -> bool {
     let s = s.trim_matches(' ');
     let digits = s.chars().take_while(|c| c.is_ascii_digit() || *c == '.').count();
@@ -265,7 +266,7 @@ pub(super) fn ok_size(s: &str) -> bool {
         [i, f] => !i.is_empty() && !f.is_empty(),
         _ => false,
     };
-    well_formed && num.parse::<f64>().is_ok_and(|n| n > 0.0) && ["", "B", "KB", "MB", "GB", "KiB", "MiB", "GiB"].contains(&unit.trim_start_matches(' '))
+    well_formed && num.parse::<f64>().is_ok_and(|n| n > 0.0) && ["B", "KB", "MB", "GB", "KiB", "MiB", "GiB"].contains(&unit.trim_start_matches(' '))
 }
 
 /// Access snippet, connection and protection of a site or a path
@@ -354,6 +355,10 @@ impl SiteSpec {
         }
         check_access(&self.access, self.sso, self.protect.as_ref(), sn)?;
         if !self.max_body.is_empty() && !ok_size(&self.max_body) {
+            let size = self.max_body.trim_matches(' ');
+            if size.parse::<f64>().is_ok_and(|n| n > 0.0) {
+                return Err(Invalid::new(Section::Options, format!("taille sans unité : {size} serait compté en octets, précisez l'unité (ex. {size}MB, {size}KB, {size}B)")));
+            }
             return Err(Invalid::new(Section::Options, format!("taille invalide : {}", self.max_body)));
         }
         Ok(())

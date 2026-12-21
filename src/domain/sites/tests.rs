@@ -207,10 +207,10 @@ fn hosts_targets_sizes() {
     // Read as Caddy does, or refused: a closing quote ends nothing
     assert!(tokenize(r#"respond "x"{"#).is_none() && tokenize(r##"handle "/*"# {"##).is_none());
     assert_eq!(tokenize(r#"respond "x" 200"#).unwrap().len(), 3);
-    for good in ["10MB", "10 MB", "2.5GiB", "100", "1 B"] {
+    for good in ["10MB", "10 MB", "2.5GiB", "100B", "1 B"] {
         assert!(ok_size(good), "{good}");
     }
-    for bad in ["1 0 MB", ".5MB", "10.MB", "0MB", "1.2.3MB", "MB", "10TB"] {
+    for bad in ["1 0 MB", ".5MB", "10.MB", "0MB", "1.2.3MB", "MB", "10TB", "500", "2.5"] {
         assert!(!ok_size(bad), "{bad}");
     }
 }
@@ -306,6 +306,10 @@ fn refusals_name_their_tab() {
     assert_eq!(sec(SiteSpec { access: "nope".into(), ..s.clone() }), Section::Access);
     assert_eq!(sec(SiteSpec { protect: Some(Protect { zone: "a b".into(), rate: 1, appsec_skip: vec![] }), ..s.clone() }), Section::Access);
     assert_eq!(sec(SiteSpec { max_body: "lots".into(), ..s.clone() }), Section::Options);
+    // A bare number would be bytes for Caddy: refused, the unit asked for
+    let bare = SiteSpec { max_body: "500".into(), ..s.clone() }.check(&sn()).unwrap_err();
+    assert_eq!(bare.section, Some(Section::Options));
+    assert!(bare.message.contains("500MB"), "{}", bare.message);
     let mut p = s.clone();
     p.locations[0].path = "api".into();
     assert_eq!(sec(p), Section::Paths);

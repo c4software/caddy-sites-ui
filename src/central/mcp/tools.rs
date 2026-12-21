@@ -127,7 +127,7 @@ pub(super) fn tools(write: bool, raw: bool) -> Vec<Value> {
                 "sso": { "type": "boolean" },
                 "protect": { "type": "object", "properties": { "zone": { "type": "string" }, "rate": { "type": "integer" }, "appsec_skip": { "type": "array", "items": { "type": "string" }, "description": "Paths AppSec does not inspect (/x, /x/*, *.git/*); needs the public_skip snippet" } } },
                 "streaming": { "type": "boolean" }, "insecure_tls": { "type": "boolean" },
-                "keep_host": { "type": "boolean", "description": "Pass the name asked for as Host (header_up Host {host}), for HTTPS targets" }, "max_body": { "type": "string" },
+                "keep_host": { "type": "boolean", "description": "Pass the name asked for as Host (header_up Host {host}), for HTTPS targets" }, "max_body": { "type": "string", "description": "Upload size limit with its unit (500MB, 64KB, 100B); a bare number is refused" },
                 "locations": location_schema(),
             },
             "required": ["kind", "hosts"],
