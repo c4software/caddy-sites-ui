@@ -36,8 +36,9 @@ RUN find src static -exec touch {} + && cargo build --release --locked
 
 FROM ${CADDY_IMAGE}
 COPY --from=build /src/target/release/caddy-sites-ui /usr/local/bin/caddy-sites-ui
-# The central's backups: git, and ssh for a forge (ssh wants its user named)
-RUN apk add --no-cache git openssh-client-default openssh-keygen \
+# The central's: git for its backups, ssh for a forge (it wants its user named),
+# Apprise to send its alerts
+RUN apk add --no-cache git openssh-client-default openssh-keygen apprise \
     && adduser -D -H -h /state -s /sbin/nologin -u 10001 caddy-sites-ui
 # STATE_DIR: session key and logouts, out of the Caddy configuration
 # (the central's: it runs as 10001)

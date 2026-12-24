@@ -1,28 +1,22 @@
 <div>
   <h2 class="text-sm font-semibold text-neutral-200">Alertes</h2>
-  <p class="text-xs text-neutral-500 mt-1 max-w-4xl">Quand un serveur semble attaqué, qu’un de ses certificats pose problème ou qu’une cible tombe en panne, un message part vers Slack ou Home Assistant. Le réglage vaut pour tous les serveurs, chacun étant mesuré à part. Un outil de supervision peut aussi tout lire : onglet <button type="button" @click="openSetTab('supervision')" class="underline" x-show="!allMode">Supervision</button><span x-show="allMode">Supervision d’un serveur</span>.</p>
+  <p class="text-xs text-neutral-500 mt-1 max-w-4xl">Quand un serveur semble attaqué, qu’un de ses certificats pose problème ou qu’une cible tombe en panne, un message part vers le service de votre choix : Telegram, Slack, mail, ntfy, Home Assistant… Le réglage vaut pour tous les serveurs, chacun étant mesuré à part. Un outil de supervision peut aussi tout lire : onglet <button type="button" @click="openSetTab('supervision')" class="underline" x-show="!allMode">Supervision</button><span x-show="allMode">Supervision d’un serveur</span>.</p>
   <template x-if="atk">
     <div class="mt-4 max-w-4xl space-y-4">
-      <div x-show="atk.broken" role="alert" class="rounded-md border border-rose-800 bg-rose-950/50 px-4 py-3 text-sm text-rose-200">Le fichier des alertes est illisible : aucune ne part. Enregistrer ce réglage le remplace.</div>
+      <div x-show="atk.broken" role="alert" class="rounded-md border border-rose-800 bg-rose-950/50 px-4 py-3 text-sm text-rose-200">Le réglage enregistré est illisible, ou d’avant la 1.15 (webhook) : aucune alerte ne part. Enregistrer celui-ci le remplace.</div>
 
       <div class="rounded-lg border border-neutral-800 p-4 space-y-3">
         <label class="flex items-center gap-3 text-sm text-neutral-200">
           <span class="switch"><input type="checkbox" x-model="atkForm.enabled"><span></span></span>
           Envoyer les alertes
         </label>
-        <div class="flex flex-wrap gap-3">
-          <label class="block w-48"><span class="block text-xs text-neutral-400">Destinataire</span>
-            <select x-model="atkForm.format" @change="atkTest = null" class="mt-1 w-full inp">
-              <template x-for="f in atkFormats()" :key="f.id"><option :value="f.id" x-text="f.label" :selected="f.id === atkForm.format"></option></template>
-            </select></label>
-          <label class="block flex-1 min-w-64"><span class="block text-xs text-neutral-400">Adresse du webhook (secrète)</span>
-            <input type="password" x-model="atkForm.url" :placeholder="atkPlaceholder()" class="mt-1 w-full inp font-mono text-[13px]" spellcheck="false" autocomplete="off"></label>
-          <label class="block w-48" x-show="atkForm.format === 'slack'"><span class="block text-xs text-neutral-400">Salon (facultatif)</span>
-            <input type="text" x-model="atkForm.channel" placeholder="celui du webhook" maxlength="81" class="mt-1 w-full inp" spellcheck="false" autocomplete="off"></label>
-        </div>
+        <label class="block"><span class="block text-xs text-neutral-400">Adresse Apprise (secrète)</span>
+          <input type="password" x-model="atkForm.url" :placeholder="atkPlaceholder()" class="mt-1 w-full inp font-mono text-[13px]" spellcheck="false" autocomplete="off"></label>
         <button x-show="atkKept()" type="button" @click="atkForget()" class="text-xs text-rose-400 hover:underline">Effacer l’adresse enregistrée</button>
-        <p x-show="atkForm.format === 'home_assistant'" class="text-xs text-neutral-500">Une automatisation déclenchée par ce webhook relaie <code>trigger.json.message</code> où vous voulez (Telegram, téléphone…) ; exemple dans le README.</p>
-        <p x-show="atkForm.format === 'slack'" class="text-xs text-neutral-500">Le salon (#alertes) ne sert qu’aux anciens webhooks : pour une application Slack, il est choisi en créant le webhook.</p>
+        <div class="text-xs text-neutral-500 space-y-1">
+          <p>Une seule adresse, dans le format d’Apprise. <a href="https://github.com/caronc/apprise/wiki" target="_blank" rel="noopener noreferrer" class="underline">Tous les services</a></p>
+          <p>Telegram <code>tgram://jeton/chat</code> · Slack <code>slack://A/B/C/#salon</code>, ou le webhook tel que Slack le donne · mail <code>mailto://…</code> · ntfy <code>ntfy://sujet</code> · Home Assistant <code>json://adresse:8123/api/webhook/identifiant</code></p>
+        </div>
       </div>
 
       <div class="rounded-lg border border-neutral-800 p-4 space-y-4">
@@ -61,7 +55,6 @@
       <template x-if="atkTest">
         <div role="status" class="rounded-md border px-4 py-3 text-sm" :class="atkTest.ok ? 'border-emerald-800 bg-emerald-950/40 text-emerald-200' : 'border-rose-800 bg-rose-950/50 text-rose-200'">
           <p x-show="atkTest.ok">Envoyé : vérifiez que le message est arrivé.</p>
-          <p x-show="atkTest.ok && atkForm.format === 'home_assistant'" class="mt-1 text-xs opacity-80">Home Assistant répond de la même façon si l’identifiant est inconnu, ou si le webhook est réservé au réseau local et que ce serveur n’y est pas.</p>
           <p x-show="!atkTest.ok" x-text="'Essai en échec : ' + atkTest.error"></p>
         </div>
       </template>

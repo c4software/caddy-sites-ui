@@ -1,7 +1,7 @@
 //! `/api/alerts*`: the settings of the alerts, the servers' current figures
 //! and a test message. For the page's session, never a token.
 
-use super::settings::{channel, webhook, Format, Settings};
+use super::settings::{address, Settings};
 use super::send;
 use crate::central::Central;
 use crate::config::Secret;
@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 type Shared = State<Arc<Central>>;
 
-/// The settings, the webhook as its host only, and how the sending goes
+/// The settings, the address as its service only, and how the sending goes
 pub async fn get(State(c): Shared) -> ApiResult {
     let s = c.alerts.settings.reading().clone();
     let told = c.alerts.told.locked().servers.clone();
@@ -32,10 +32,8 @@ pub async fn get(State(c): Shared) -> ApiResult {
         .collect();
     Ok(Json(json!({
         "enabled": s.enabled,
-        "format": s.format,
         "url_set": !s.url.0.is_empty(),
-        "url_host": s.host(),
-        "channel": s.channel,
+        "service": s.service(),
         "minutes": s.minutes,
         "repeat": s.repeat,
         "thresholds": s.thresholds,
@@ -50,29 +48,37 @@ pub async fn get(State(c): Shared) -> ApiResult {
 #[derive(Deserialize)]
 pub struct Form {
     enabled: bool,
-    format: Format,
     /// Absent: the one saved is kept; empty: taken away
     url: Option<String>,
-    /// Absent (a page opened before the update): as saved; so are
-    /// `nolocal`, `certs` and `down`
-    channel: Option<String>,
     minutes: i64,
     repeat: i64,
     thresholds: Thresholds,
+    /// Absent (a page opened before an update): as saved
     nolocal: Option<bool>,
     certs: Option<bool>,
     down: Option<bool>,
 }
 
-/// The address given, or the one saved
-fn address(c: &Central, given: Option<String>) -> Secret {
-    given.map_or_else(|| c.alerts.settings.reading().url.clone(), |u| Secret(u.trim().to_string()))
+/// The address given, which Apprise must know (none: taken away)
+async fn checked(c: &Central, given: &str) -> Result<Secret, ApiError> {
+    let url = Secret(given.trim().to_string());
+    if !url.0.is_empty() {
+        address(&url).map_err(bad)?;
+        send::known(&c.alerts.bin, &url).await.map_err(|e| bad(format!("Adresse refusée : {e}")))?;
+    }
+    Ok(url)
 }
 
 pub async fn put(State(c): Shared, Json(f): Json<Form>) -> ApiResult {
+    let url = match f.url {
+        Some(u) => {
+            let _one = c.alerts.testing.acquire().await.map_err(|e| internal("Réglage non enregistré", e))?;
+            Some(checked(&c, &u).await?)
+        }
+        None => None,
+    };
     let old = c.alerts.settings.reading().clone();
-    let channel = f.channel.map_or(old.channel, |n| n.trim().to_string());
-    let s = Settings { enabled: f.enabled, format: f.format, url: address(&c, f.url), channel, minutes: f.minutes, repeat: f.repeat, thresholds: f.thresholds, nolocal: f.nolocal.unwrap_or(old.nolocal), certs: f.certs.unwrap_or(old.certs), down: f.down.unwrap_or(old.down) };
+    let s = Settings { enabled: f.enabled, url: url.unwrap_or(old.url), minutes: f.minutes, repeat: f.repeat, thresholds: f.thresholds, nolocal: f.nolocal.unwrap_or(old.nolocal), certs: f.certs.unwrap_or(old.certs), down: f.down.unwrap_or(old.down) };
     s.check().map_err(bad)?;
     c.alerts.save(&s).map_err(|e| internal("Réglage non enregistré", e))?;
     ok()
@@ -102,27 +108,23 @@ pub async fn measures(State(c): Shared, Query(w): Query<Window>) -> ApiResult {
 
 #[derive(Deserialize)]
 pub struct Test {
-    format: Format,
     /// Absent: the one saved
     url: Option<String>,
-    #[serde(default)]
-    channel: String,
 }
 
 /// A message sent with the form's address, nothing saved
 pub async fn test(State(c): Shared, Json(t): Json<Test>) -> ApiResult {
-    let url = address(&c, t.url);
-    if url.0.is_empty() {
-        return Err(bad("Adresse du webhook vide"));
-    }
-    webhook(t.format, &url).map_err(bad)?;
-    let to = t.channel.trim();
-    channel(to).map_err(bad)?;
     let Ok(_one) = c.alerts.testing.try_acquire() else {
         return Err(ApiError::new(StatusCode::CONFLICT, "Un essai est déjà en cours", ""));
     };
-    let a = send::Alert { title: "Essai des alertes", message: "✅ Essai : les alertes de caddy-sites-ui arriveront ici.", server: "", rules: &[], test: true };
-    match send::post(&url, send::body(t.format, to, &a)).await {
+    let url = match t.url {
+        Some(u) => checked(&c, &u).await?,
+        None => c.alerts.settings.reading().url.clone(),
+    };
+    if url.0.is_empty() {
+        return Err(bad("Adresse Apprise vide"));
+    }
+    match send::send(&c.alerts.bin, &url, "✅ Essai : les alertes de caddy-sites-ui arriveront ici.", send::Kind::Test).await {
         Ok(()) => ok(),
         Err(e) => Ok(Json(json!({ "ok": false, "error": e }))),
     }

@@ -104,7 +104,7 @@ pub struct Central {
     pub used: Use,
     /// History and backups of the configurations
     pub backup: Arc<backup::Backup>,
-    /// Attacks told through a webhook
+    /// Attacks, certificates and outages told
     pub alerts: alerts::Alerts,
 }
 
@@ -124,7 +124,7 @@ impl Central {
             client,
             closing: tokio::sync::watch::Sender::new(false),
             used: Use::default(),
-            alerts: alerts::Alerts::new(&cfg.state_dir),
+            alerts: alerts::Alerts::new(&cfg.state_dir, &cfg.apprise_bin),
             backup: Arc::new(backup::Backup::new(&cfg.state_dir, &cfg.servers.iter().map(|s| s.name.clone()).collect::<Vec<_>>())),
         }
     }

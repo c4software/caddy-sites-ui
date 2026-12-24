@@ -1,5 +1,5 @@
-// Settings, Alertes tab: attacks, certificates in trouble and outages told through a
-// webhook (Slack or Home Assistant). The settings are the central's, the same
+// Settings, Alertes tab: attacks, certificates in trouble and outages told by
+// Apprise, to any service it knows. The settings are the central's, the same
 // for every server; each server's current figures are shown next to them.
 
 import { api } from '../lib/api.js';
@@ -18,16 +18,11 @@ const CERTS = { early: true, of: (m) => (m.certs ? m.certs.length : null), none:
 /** Targets that do not answer: the agent checks them while they are asked for */
 const DOWN = { early: true, of: (m) => (m.down ? m.down.length : null), none: 'Cibles pas encore vérifiées : mesurez à nouveau dans une minute (HEALTH_INTERVAL=0 les laisse de côté, un ancien agent aussi)' };
 
-const FORMATS = {
-  home_assistant: { label: 'Home Assistant', placeholder: 'http://homeassistant.lan:8123/api/webhook/<identifiant>' },
-  slack: { label: 'Slack', placeholder: 'https://hooks.slack.com/services/…' },
-};
-
 export const alerts = () => ({
   ATK_RULES: RULES,
   /** As read from the central, the form, the servers' figures */
   atk: null,
-  atkForm: { enabled: false, format: 'home_assistant', url: '', forget: false, channel: '', minutes: 5, repeat: 60, refused: 0, address: 0, bans: 0, traffic: 0, nolocal: false, certs: true, down: false },
+  atkForm: { enabled: false, url: '', forget: false, minutes: 5, repeat: 60, refused: 0, address: 0, bans: 0, traffic: 0, nolocal: false, certs: true, down: false },
   atkNow: null,
   atkBusy: '',
   /** Result of the last test: { ok, error } */
@@ -42,7 +37,7 @@ export const alerts = () => ({
       const c = await api('GET', '/api/alerts');
       if (seq !== this.atkLoadSeq) return;
       this.atk = c;
-      this.atkForm = { enabled: c.enabled, format: c.format, url: '', forget: false, channel: c.channel, minutes: c.minutes, repeat: c.repeat, nolocal: !!c.nolocal, certs: c.certs, down: !!c.down, ...c.thresholds };
+      this.atkForm = { enabled: c.enabled, url: '', forget: false, minutes: c.minutes, repeat: c.repeat, nolocal: !!c.nolocal, certs: c.certs, down: !!c.down, ...c.thresholds };
       this.atkTest = null;
     } catch (e) {
       if (seq === this.atkLoadSeq) this.toast('Réglage des alertes illisible', e);
@@ -102,14 +97,13 @@ export const alerts = () => ({
     }));
   },
 
-  atkFormats() { return Object.entries(FORMATS).map(([id, f]) => ({ id, label: f.label })); },
-  /** The address saved is kept: nothing typed in, not taken away, same kind of webhook */
+  /** The address saved is kept: nothing typed in, not taken away */
   atkKept() {
     const f = this.atkForm;
-    return !!(this.atk && this.atk.url_set && !f.forget && !f.url.trim() && this.atk.format === f.format);
+    return !!(this.atk && this.atk.url_set && !f.forget && !f.url.trim());
   },
   atkPlaceholder() {
-    return this.atkKept() ? `enregistrée (${this.atk.url_host}) : laisser vide pour la garder` : FORMATS[this.atkForm.format].placeholder;
+    return this.atkKept() ? `enregistrée (${this.atk.service}) : laisser vide pour la garder` : 'tgram://<jeton du bot>/<chat>';
   },
   /** An address to send to: typed in, or saved and kept */
   atkHasUrl() { return !!this.atkForm.url.trim() || this.atkKept(); },
@@ -119,11 +113,8 @@ export const alerts = () => ({
     this.atkForm.enabled = false;
   },
 
-  /** Slack's only: its field is not shown for Home Assistant */
-  atkChannel() { return this.atkForm.format === 'slack' ? this.atkForm.channel : ''; },
-
   async atkSend() {
-    const body = { format: this.atkForm.format, channel: this.atkChannel() };
+    const body = {};
     if (!this.atkKept()) body.url = this.atkForm.url;
     this.atkBusy = 'test';
     this.atkTest = null;
@@ -139,7 +130,7 @@ export const alerts = () => ({
   async atkSave() {
     const f = this.atkForm;
     const int = (n) => Math.max(0, Math.round(Number(n) || 0));
-    const body = { enabled: f.enabled, format: f.format, channel: this.atkChannel(), nolocal: f.nolocal, certs: f.certs, down: f.down, minutes: int(f.minutes), repeat: int(f.repeat), thresholds: { refused: int(f.refused), address: int(f.address), bans: int(f.bans), traffic: int(f.traffic) } };
+    const body = { enabled: f.enabled, nolocal: f.nolocal, certs: f.certs, down: f.down, minutes: int(f.minutes), repeat: int(f.repeat), thresholds: { refused: int(f.refused), address: int(f.address), bans: int(f.bans), traffic: int(f.traffic) } };
     if (!this.atkKept()) body.url = f.url;
     this.atkBusy = 'save';
     try {

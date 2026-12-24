@@ -1,9 +1,9 @@
 //! Alerts: every minute, while they are on, each agent is asked for its
-//! figures (`/api/attack`); a threshold crossed is told once through the
-//! webhook, then again at most every `repeat` minutes; certificates in
+//! figures (`/api/attack`); a threshold crossed is told once (`send`: by
+//! Apprise, to any service), then again at most every `repeat` minutes; certificates in
 //! trouble, in a message of their own, once a day; when set to, the targets
 //! that do not answer and the servers not read, then their return. Off (the
-//! default), nothing runs. One webhook for all servers, kept in `STATE_DIR`: in an
+//! default), nothing runs. One address for all servers, kept in `STATE_DIR`: in an
 //! agent's settings it would go to the forge with the backups.
 //!
 //! Reading the agents here is not a use of the central: their checks and the
@@ -16,7 +16,7 @@ mod settings;
 mod tests;
 
 use super::{proxy, Central, Server};
-use crate::domain::alerts::{certs_due, certs_message, certs_title, daily, evaluate, message, title, Measure, Rule};
+use crate::domain::alerts::{certs_due, certs_message, daily, evaluate, message, Measure, Rule};
 use crate::domain::outages::{self, Down};
 use crate::util::sync::{Locked, ReadWrite};
 use settings::Settings;
@@ -44,6 +44,9 @@ struct Told {
     sent: i64,
     /// Last sending that failed (empty: the last one went)
     error: String,
+    /// How many failed in a row, and nothing sent before then
+    failed: u32,
+    wait: i64,
     /// Why its figures were not read at the last look
     unread: String,
 }
@@ -72,13 +75,15 @@ impl Book {
 
 pub struct Alerts {
     file: std::path::PathBuf,
+    /// Apprise's command
+    bin: String,
     settings: RwLock<Settings>,
     /// The file could not be read: alerts off until saved again
     broken: AtomicBool,
     told: Mutex<Book>,
     /// The settings changed: the loop looks at them again
     changed: tokio::sync::Notify,
-    /// One test message at a time
+    /// One command asked for by the page at a time: a test, an address checked
     testing: tokio::sync::Semaphore,
 }
 
@@ -95,13 +100,20 @@ enum What {
 }
 
 impl What {
-    /// As the receiver gets it (`rules`)
+    /// For the log
     fn names(&self) -> Vec<&'static str> {
         match self {
             What::Attack(rules) => rules.iter().map(|r| r.name()).collect(),
             What::Certs(_) => vec!["certs"],
             What::Down(_) | What::Lost => vec!["down"],
             What::Up(_) | What::Back => vec!["up"],
+        }
+    }
+
+    fn kind(&self) -> send::Kind {
+        match self {
+            What::Up(_) | What::Back => send::Kind::Over,
+            _ => send::Kind::Trouble,
         }
     }
 
@@ -124,7 +136,6 @@ impl What {
 
 /// A message to send, and what it tells of
 struct Due {
-    title: String,
     message: String,
     what: What,
 }
@@ -138,13 +149,13 @@ fn lost(server: &str, s: &Settings, why: &str, told: &mut Told, now: i64) -> Vec
     if now.saturating_sub(l.since) < outages::AFTER || !daily(l.told, now) {
         return Vec::new();
     }
-    vec![Due { title: outages::lost_title(server), message: outages::lost_message(server, why, l.since, now), what: What::Lost }]
+    vec![Due { message: outages::lost_message(server, why, l.since, now), what: What::Lost }]
 }
 
 /// The server answers: said if it was told lost
 fn back(server: &str, told: &mut Told) -> Option<Due> {
     if told.lost.is_some_and(|l| l.told.is_some()) {
-        return Some(Due { title: outages::back_title(server), message: outages::back_message(server), what: What::Back });
+        return Some(Due { message: outages::back_message(server), what: What::Back });
     }
     told.lost = None;
     None
@@ -158,11 +169,11 @@ fn targets(server: &str, m: &Measure, told: &Told, now: i64) -> Vec<Due> {
     let mut over: Vec<&Down> = told.down.values().map(|(d, _)| d).filter(|d| !all.iter().any(|x| x.target == d.target)).collect();
     if !over.is_empty() {
         over.sort_by(|a, b| a.target.cmp(&b.target));
-        out.push(Due { title: outages::over_title(server), message: outages::over_message(server, &over), what: What::Up(over.iter().map(|d| d.target.clone()).collect()) });
+        out.push(Due { message: outages::over_message(server, &over), what: What::Up(over.iter().map(|d| d.target.clone()).collect()) });
     }
     let new: Vec<&Down> = all.iter().filter(|d| d.lasting(now) && daily(told.down.get(&d.target).map(|x| x.1), now)).collect();
     if !new.is_empty() {
-        out.push(Due { title: outages::title(server), message: outages::message(server, &new, now), what: What::Down(new.into_iter().cloned().collect()) });
+        out.push(Due { message: outages::message(server, &new, now), what: What::Down(new.into_iter().cloned().collect()) });
     }
     out
 }
@@ -172,11 +183,11 @@ fn due(server: &str, s: &Settings, m: &Measure, told: &Told, now: i64) -> Vec<Du
     let mut out = Vec::new();
     let crossed = evaluate(m, &s.thresholds, &told.rules, s.repeat * 60, now);
     if !crossed.is_empty() {
-        out.push(Due { title: title(server), message: message(server, s.minutes, &crossed, m), what: What::Attack(crossed.iter().map(|c| c.rule).collect()) });
+        out.push(Due { message: message(server, s.minutes, &crossed, m), what: What::Attack(crossed.iter().map(|c| c.rule).collect()) });
     }
     let certs = m.certs.as_deref().filter(|_| s.certs).unwrap_or_default();
     if certs_due(certs, &told.certs, now) {
-        out.push(Due { title: certs_title(server), message: certs_message(server, certs, now), what: What::Certs(certs.iter().map(|c| c.name.clone()).collect()) });
+        out.push(Due { message: certs_message(server, certs, now), what: What::Certs(certs.iter().map(|c| c.name.clone()).collect()) });
     }
     if s.down {
         out.extend(targets(server, m, told, now));
@@ -191,7 +202,7 @@ struct Unread {
 }
 
 impl Alerts {
-    pub fn new(state_dir: &std::path::Path) -> Alerts {
+    pub fn new(state_dir: &std::path::Path, bin: &str) -> Alerts {
         let file = state_dir.join("alerts.json");
         let (settings, broken) = match settings::load(&file) {
             Ok(s) => (s, false),
@@ -202,6 +213,7 @@ impl Alerts {
         };
         Alerts {
             file,
+            bin: bin.to_string(),
             settings: RwLock::new(settings),
             broken: AtomicBool::new(broken),
             told: Mutex::new(Book::default()),
@@ -219,7 +231,7 @@ impl Alerts {
         drop(cur);
         self.broken.store(false, Ordering::Relaxed);
         // Another destination, or on again: what goes on is told there
-        if (old.enabled, old.format, &old.url, &old.channel) != (s.enabled, s.format, &s.url, &s.channel) {
+        if (old.enabled, &old.url) != (s.enabled, &s.url) {
             let mut book = self.told.locked();
             book.servers.clear();
             book.turn += 1;
@@ -274,7 +286,7 @@ impl Central {
                 return;
             }
             let t = book.of(name);
-            match read {
+            let due = match read {
                 Ok(m) => {
                     t.unread.clear();
                     // Put right since: in trouble again, it is told again
@@ -294,27 +306,38 @@ impl Central {
                     }
                     all
                 }
+            };
+            if due.is_empty() {
+                (t.failed, t.wait) = (0, 0);
+            } else if now < t.wait {
+                return;
             }
+            due
         };
         for d in due {
             let rules = d.what.names();
-            let body = send::body(s.format, &s.channel, &send::Alert { title: &d.title, message: &d.message, server: name, rules: &rules, test: false });
-            let res = send::post(&s.url, body).await;
+            let res = send::send(&self.alerts.bin, &s.url, &d.message, d.what.kind()).await;
             let mut book = self.alerts.told.locked();
             if book.turn != turn {
                 return;
             }
             let t = book.of(name);
             if let Err(e) = res {
-                // Tried again at the next look, with what is left, if it still goes on
+                // Tried again at the next look, with what is left, if it still goes on;
+                // then less and less often: one address may name several people, those
+                // it reached would get it every minute
                 eprintln!("alerts: {name}: not sent: {e}");
                 t.error = e;
+                // 1, 2, 4, 8 then 15 minutes, a look every minute
+                t.wait = if t.failed == 0 { 0 } else { crate::util::time::now_secs() + ((60 << t.failed.min(4)) - 30).min(870) };
+                t.failed += 1;
                 return;
             }
             eprintln!("alerts: {name}: sent ({})", rules.join(", "));
             d.what.keep(t, now);
             t.sent = now;
             t.error.clear();
+            (t.failed, t.wait) = (0, 0);
         }
     }
 

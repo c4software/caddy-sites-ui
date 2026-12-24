@@ -54,7 +54,8 @@ agent (see [Several servers](#several-servers)). Coming from 0.x: [Migrating to 
 - **Settings page**: the snippets the form uses, the access restrictions, the snippets themselves.
 - **Monitoring**: a JSON status, `/api/status`, for your tools (see [Monitoring](#monitoring)).
 - **Alerts**, off by default: attacks (thresholds set on the page), certificates in trouble and outages, told
-  through a Slack or Home Assistant webhook (see [Alerts](#alerts)).
+  through [Apprise](https://github.com/caronc/apprise) to Telegram, Slack, mail, ntfy, Home Assistant… (see
+  [Alerts](#alerts)).
 - **Login, if you want one**: OpenID Connect, or one user and password, or none (see [Login](#login)).
 - **MCP server** for an agent, with **access tokens** per tool and per server (see [MCP server](#mcp-server)).
 - **Several servers** from one page, with an « all servers » view (see [Several servers](#several-servers)).
@@ -532,8 +533,9 @@ are ignored.
 
 ## Alerts
 
-**Réglages › Alertes**: when a server crosses a threshold, has a certificate in trouble or a target down, a message goes to a
-Slack or Home Assistant webhook. Off by default. One setting for the whole central; each server is measured on
+**Réglages › Alertes**: when a server crosses a threshold, has a certificate in trouble or a target down, a message goes to
+the service you choose: [Apprise](https://github.com/caronc/apprise), part of the image, sends it to Telegram, Slack,
+Discord, mail, ntfy, Gotify, a webhook and [about a hundred others](https://github.com/caronc/apprise/wiki). Off by default. One setting for the whole central; each server is measured on
 its own, over the last minutes (5 by default, 15 at most):
 
 | Threshold | Counts | Default |
@@ -547,7 +549,8 @@ The page shows each server's current figures next to the thresholds, alerts on o
 turns one off. **Ignorer le réseau local** (off by default) leaves the private networks and Tailscale out of
 *Requêtes refusées* and *Trafic total*; keep it off when a router or a proxy hides the visitors' addresses, or
 nothing would be counted. The thresholds crossed at the same time make one message; each is told again at most every 60
-minutes (5 to 1440) while it goes on. A sending that fails is tried again a minute later, and shown on the page.
+minutes (5 to 1440) while it goes on. A sending that fails is shown on the page and tried again a minute
+later, then less and less often (every 15 minutes at most).
 
 **Certificats** (on with the alerts, one box to leave them out) makes a message of its own, once a day while it
 lasts: the certificates of enabled sites that expire soon or have expired (`expiring`, `expired`, as in
@@ -560,39 +563,35 @@ agent cannot be read. Once, then once a day while it lasts, and a message when i
 their targets all the time (every `HEALTH_INTERVAL`; nothing is told with 0). A server restarted or a container
 updated within 5 minutes says nothing.
 
-- The agents measure (`GET /api/attack`), the central decides and sends: it needs a way out to the webhook, the
+- The agents measure (`GET /api/attack`), the central decides and sends: it needs a way out to the service, the
   agents do not. A central that is down sends nothing.
-- The webhook's address is a secret: kept in `alerts.json` of `STATE_DIR` (0600), out of the backups, shown on
-  the page as its host only. Slack: `https://hooks.slack.com/…`. Home Assistant:
-  `http(s)://<address>/api/webhook/<id>` or `https://hooks.nabu.casa/<id>`. Any other address is refused.
-  *Salon* names a channel (`#alertes`), for Slack's older webhooks only: an app's has its own, chosen when created.
-- Like the rest of the settings, whoever reaches a central without a login can change them (see [Login](#login)).
+- The address is a secret: kept in `alerts.json` of `STATE_DIR` (0600), out of the backups, shown on the page as
+  its service only, given to `apprise` in its environment. One address, that Apprise must know; none that would
+  have it read a file of the central (`template=`, a key by its path).
+- Like the rest of the settings, whoever reaches a central without a login can change them (see [Login](#login)), and
+  have the central send a message to any address, its own network included.
 - Update the agents too: one older than 1.11 tells nothing (the tab says so), 1.11 tells its attacks but not its
   certificates; before 1.13, an application's 403 and 429 count as refused and the local network is never left out;
   before 1.14, its targets down are not told.
 
-Home Assistant receives `title`, `message`, `server`, `rules` (`refused`, `address`, `bans`, `traffic`; `certs`
-alone for the certificates; `down` for an outage, `up` for its end), `test` and `ts`. An automation passes the message on, here to Telegram (*Settings ›
-Automations*, *Edit in YAML*):
+| Service | Address |
+| --- | --- |
+| Telegram | `tgram://<bot token>/<chat id>` (a group's id starts with `-`) |
+| Slack | the webhook as Slack gives it, `https://hooks.slack.com/services/A/B/C`; for an older one that takes a channel, `slack://A/B/C/#alertes`, or its ID when its name has an accent, `slack://A/B/C/+C0123ABCD` |
+| Mail | `mailto://<user>:<password>@example.com?to=me@example.com` |
+| ntfy | `ntfy://<topic>`, or `ntfys://<token>@ntfy.example/<topic>` |
+| Home Assistant | `json://<address>:8123/api/webhook/<id>`, `jsons://` over HTTPS |
 
-```yaml
-alias: Alertes de Caddy
-mode: queued                     # two servers may be attacked at once
-triggers:
-  - trigger: webhook
-    webhook_id: "<a long random id>"
-    allowed_methods: [POST]
-    local_only: true             # false when the central is not on Home Assistant's network
-actions:
-  - action: telegram_bot.send_message
-    data:
-      entity_id: notify.<your chat>
-      message: "{{ trigger.json.message }}"
-      parse_mode: plain_text     # a "_" in a site's name breaks Markdown
-```
+A special character of a password or a name is written `%xx`. Then **Envoyer un essai**: only the message received
+proves it works (Home Assistant answers the same when the id is unknown).
 
-Then **Envoyer un essai**. Home Assistant answers the same when the id is unknown or the sender is not local:
-only the message received proves it works.
+Home Assistant receives `title` (the first line), `message` (the rest) and `type` (`warning`, `success` when it is
+over, `info` for a test): an automation with a `webhook` trigger uses `{{ trigger.json.title }}` and
+`{{ trigger.json.message }}`.
+
+Up to 1.14 the alerts went to a Slack or Home Assistant webhook. Slack's goes on as it is, but its *Salon* is now
+part of the address. Home Assistant's must be saved again, `json://` in place of `http://` (`jsons://` for `https://`);
+until then no alert is sent, and the tab says so.
 
 ## Login
 
@@ -715,6 +714,7 @@ agent reads all the others.
 | `CADDYFILE` | `Caddyfile` | |
 | `SITES_SUBDIR` | `sites` | site files `<name>.caddy`; disabled ones are `<name>.caddy.off` |
 | `CADDY_BIN` | `caddy` | used for `validate` and `reload` |
+| `APPRISE_BIN` | `apprise` | central: sends the [alerts](#alerts) |
 | `CADDY_ADMIN` | `localhost:2019` | admin endpoint, e.g. `unix//config/admin.sock` |
 | `LOG_DIR`, `LOG_FILE` | `/logs`, `access.log` | JSON access log, as seen by the UI |
 | `BACKLOG_DAYS` | `7` | rotated logs read at startup |
@@ -867,7 +867,7 @@ Layout:
   - `agent/`: the agent: its gate, `app.rs` (shared state), `api/` (HTTP handlers), `service/` (what
     handlers and background work share: blocks, certificates, traffic), `workers.rs`
   - `central/`: the central: `router.rs`, `proxy.rs` and `mux.rs` (relay to the agents and their
-    merged event stream), `monitor.rs` (agents' state), `alerts/` (attacks, certificates and outages told by webhook), `backup/` (git history and forge), `auth/` (login), `tokens/`, `mcp/`, `web.rs`
+    merged event stream), `monitor.rs` (agents' state), `alerts/` (attacks, certificates and outages told by Apprise), `backup/` (git history and forge), `auth/` (login), `tokens/`, `mcp/`, `web.rs`
     (the page); it never uses the agent's code
   - `infra/`: the agent's links to the system: `caddy.rs` applies changes (write, `caddy validate`,
     reload, put back on failure), `logs/` (access log: parse, aggregate, follow, search),

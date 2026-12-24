@@ -84,45 +84,28 @@ fn lines(head: String, downs: &[&Down], line: impl Fn(&Down) -> String) -> Strin
     out
 }
 
-pub fn title(server: &str) -> String {
-    format!("Panne sur {server}")
-}
-
 pub fn message(server: &str, downs: &[&Down], now: i64) -> String {
-    lines(format!("🔌 {}", title(server)), downs, |d| {
+    lines(format!("🔌 Panne sur {server}"), downs, |d| {
         let why = if d.error.is_empty() { "ne répond pas" } else { &d.error };
         format!("{} : {why}, depuis {}", d.label(), lasted(now.saturating_sub(d.since)))
     })
 }
 
-pub fn over_title(server: &str) -> String {
-    format!("Fin de panne sur {server}")
-}
-
 /// Those told that are down no more: back, or their site changed since
 pub fn over_message(server: &str, downs: &[&Down]) -> String {
-    lines(format!("✅ {}", over_title(server)), downs, Down::label)
-}
-
-pub fn lost_title(server: &str) -> String {
-    format!("{server} injoignable")
+    lines(format!("✅ Fin de panne sur {server}"), downs, Down::label)
 }
 
 pub fn lost_message(server: &str, why: &str, since: i64, now: i64) -> String {
     format!(
-        "🔌 {}\n• son agent ne répond plus depuis {} ({}) : plus rien n'y est surveillé",
-        lost_title(server),
+        "🔌 {server} injoignable\n• son agent ne répond plus depuis {} ({}) : plus rien n'y est surveillé",
         lasted(now.saturating_sub(since)),
         cut(loggable(why), 160)
     )
 }
 
-pub fn back_title(server: &str) -> String {
-    format!("{server} répond de nouveau")
-}
-
 pub fn back_message(server: &str) -> String {
-    format!("✅ {}", back_title(server))
+    format!("✅ {server} répond de nouveau")
 }
 
 #[cfg(test)]

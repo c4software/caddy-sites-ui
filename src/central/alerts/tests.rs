@@ -1,29 +1,81 @@
-//! The loop's look, the routes and the webhook, with an agent and a
-//! receiver on ports of their own
+//! The loop's look, the routes and the sending, with an agent on a port of
+//! its own and a stand-in for Apprise's command
 
 use super::*;
 use crate::central::ServerCfg;
 use crate::config::Secret;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use axum::routing::{any, get};
+use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::{json, Value};
 use std::sync::atomic::AtomicU16;
 use tower::ServiceExt;
 
-/// What the agent answers and what the webhook received
+/// Keeps what it is given in `sent/`, one file each; fails with the text of
+/// `status`; waits while `hold` is there
+const APPRISE: &str = r#"#!/bin/sh
+d=${0%/*}
+for a; do
+  case $a in
+    --dry-run) case $APPRISE_URLS in bad*) echo "ERROR - Unparseable URL $APPRISE_URLS" >&2; exit 1;; esac
+      echo "   1. ${APPRISE_URLS%%:*}://1...x/"; echo "       uid: 1"
+      case $APPRISE_URLS in two*) echo "   2. json://1...y/";; half*) echo "ERROR - Unparseable URL x://" >&2;; esac; exit 0;;
+    --title=*) t=${a#--title=};;
+    --notification-type=*) k=${a#*=};;
+  esac
+done
+b=$(cat)
+n=$(ls "$d/sent" | wc -l)
+printf '%s\n%s\n%s\n%s' "$k" "$APPRISE_URLS" "$t" "$b" > "$d/new" && mv "$d/new" "$d/sent/$n"
+while [ -e "$d/hold" ]; do sleep 0.01; done
+[ -s "$d/status" ] || exit 0
+cat "$d/status" >&2
+exit 1
+"#;
+
+/// What the agent answers, what it was asked, and where Apprise's stand-in is
 #[derive(Default)]
 struct World {
     measure: Mutex<Value>,
     /// Protocol told by the agent (0: this central's)
     api: AtomicU16,
     asked: Mutex<Vec<String>>,
-    received: Mutex<Vec<Value>>,
-    /// Status of the webhook (0: 200)
-    status: AtomicU16,
-    /// The webhook waits for this before answering, when set
-    hold: Mutex<Option<Arc<tokio::sync::Notify>>>,
+    dir: std::path::PathBuf,
+}
+
+/// A message sent
+struct Sent {
+    kind: String,
+    url: String,
+    /// Its title, then the rest
+    text: String,
+}
+
+impl World {
+    fn sent(&self) -> Vec<Sent> {
+        let n = std::fs::read_dir(self.dir.join("sent")).unwrap().count();
+        let read = |i| std::fs::read_to_string(self.dir.join(format!("sent/{i}"))).unwrap();
+        (0..n)
+            .map(|i| {
+                let text = read(i);
+                let mut part = text.splitn(3, '\n').map(ToString::to_string);
+                Sent { kind: part.next().unwrap(), url: part.next().unwrap(), text: part.next().unwrap() }
+            })
+            .collect()
+    }
+    fn clear(&self) {
+        std::fs::remove_dir_all(self.dir.join("sent")).unwrap();
+        std::fs::create_dir(self.dir.join("sent")).unwrap();
+    }
+    /// What Apprise says when it fails (empty: it does not)
+    fn fails(&self, said: &str) {
+        std::fs::write(self.dir.join("status"), said).unwrap();
+    }
+    fn hold(&self, on: bool) {
+        let file = self.dir.join("hold");
+        if on { std::fs::write(file, "").unwrap() } else { std::fs::remove_file(file).unwrap() }
+    }
 }
 
 async fn serve(r: Router) -> std::net::SocketAddr {
@@ -33,11 +85,22 @@ async fn serve(r: Router) -> std::net::SocketAddr {
     a
 }
 
-/// The central, two servers (the second one too old: no `/api/attack`), and
-/// the address of the webhook
-async fn world(tag: &str) -> (std::path::PathBuf, Arc<Central>, Router, Arc<World>, String) {
-    let world = Arc::new(World::default());
-    let (asked, pinged, hooked) = (world.clone(), world.clone(), world.clone());
+/// The central and two servers (the second one too old: no `/api/attack`)
+async fn world(tag: &str) -> (std::path::PathBuf, Arc<Central>, Router, Arc<World>) {
+    // Written once for all tests, as the fake caddy; each finds its folder by its link
+    static BIN: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    let (dir, cfg) = crate::infra::caddy::tests::fake(tag);
+    let world = Arc::new(World { dir: dir.join("apprise"), ..World::default() });
+    std::fs::create_dir_all(world.dir.join("sent")).unwrap();
+    let real = BIN.get_or_init(|| {
+        let bin = std::env::temp_dir().join(format!("csu-fake-apprise-{}", std::process::id()));
+        std::fs::write(&bin, APPRISE).unwrap();
+        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        bin
+    });
+    let bin = world.dir.join("apprise");
+    std::os::unix::fs::symlink(real, &bin).unwrap();
+    let (asked, pinged) = (world.clone(), world.clone());
     let attack = get(move |u: axum::http::Uri| async move {
         asked.asked.locked().push(u.to_string());
         Json(asked.measure.locked().clone())
@@ -49,23 +112,13 @@ async fn world(tag: &str) -> (std::path::PathBuf, Arc<Central>, Router, Arc<Worl
     });
     let agent = serve(Router::new().route("/api/attack", attack).route("/api/ping", own_ping)).await;
     let old = serve(Router::new().route("/api/ping", ping())).await;
-    let hook = serve(Router::new().route("/api/webhook/{id}", any(move |Json(v): Json<Value>| async move {
-        hooked.received.locked().push(v);
-        let hold = hooked.hold.locked().clone();
-        if let Some(h) = hold {
-            h.notified().await;
-        }
-        let s = hooked.status.load(Ordering::Relaxed);
-        (StatusCode::from_u16(if s == 0 { 200 } else { s }).unwrap(), [("location", "/api/webhook/elsewhere")])
-    })))
-    .await;
-    let (dir, cfg) = crate::infra::caddy::tests::fake(tag);
     let mut cfg = (*cfg).clone();
+    cfg.apprise_bin = bin.to_string_lossy().into_owned();
     let server = |name: &str, a: std::net::SocketAddr| ServerCfg { name: name.into(), url: format!("http://{a}"), token: Secret("t".repeat(40)) };
     cfg.servers = vec![server("maison", agent), server("ancien", old)];
     let central = Arc::new(Central::new(&cfg, crate::central::auth::Auth::new(&cfg).unwrap()));
     let router = crate::central::router::api_router(central.clone()).with_state(central.clone());
-    (dir, central, router, world, format!("http://{hook}/api/webhook/s3cret"))
+    (dir, central, router, world)
 }
 
 async fn call(r: &Router, method: &str, path: &str, body: &Value) -> (StatusCode, Value) {
@@ -76,8 +129,10 @@ async fn call(r: &Router, method: &str, path: &str, body: &Value) -> (StatusCode
     (st, serde_json::from_slice(&b).unwrap_or_default())
 }
 
+const URL: &str = "tgram://s3cret/12";
+
 fn form(url: Option<&str>) -> Value {
-    let mut f = json!({ "enabled": true, "format": "home_assistant", "minutes": 5, "repeat": 60, "thresholds": { "refused": 100, "address": 50, "bans": 0, "traffic": 1000 }, "certs": true });
+    let mut f = json!({ "enabled": true, "minutes": 5, "repeat": 60, "thresholds": { "refused": 100, "address": 50, "bans": 0, "traffic": 1000 }, "certs": true });
     if let Some(u) = url {
         f["url"] = json!(u);
     }
@@ -86,89 +141,82 @@ fn form(url: Option<&str>) -> Value {
 
 #[tokio::test]
 async fn told_once_then_each_new_rule() {
-    let (dir, central, router, world, url) = world("alerts-loop").await;
+    let (dir, central, router, world) = world("alerts-loop").await;
     *world.measure.locked() = json!({ "ready": true, "total": 400, "refused": 120, "refused_sites": ["cloud"], "address": { "ip": "192.0.2.7", "country": "BR", "count": 60 }, "bans": null });
     // Off: no agent read
     central.look_for_attacks().await;
     assert!(world.asked.locked().is_empty());
-    assert_eq!(call(&router, "PUT", "/api/alerts", &form(Some(&url))).await.0, StatusCode::OK);
+    assert_eq!(call(&router, "PUT", "/api/alerts", &form(Some(URL))).await.0, StatusCode::OK);
     central.used.last.store(0, Ordering::Relaxed);
 
-    // The webhook fails: said, tried again at the next look
-    world.status.store(500, Ordering::Relaxed);
+    // The sending fails: said, tried again at the next look
+    world.fails("WARNING - Failed to send Telegram notification to s3cret: x, error=500.");
     central.look_for_attacks().await;
     let (_, v) = call(&router, "GET", "/api/alerts", &json!(null)).await;
-    assert_eq!((&v["servers"][0]["error"], &v["servers"][0]["sent"]), (&json!("réponse 500"), &json!(0)));
+    assert_eq!((&v["servers"][0]["error"], &v["servers"][0]["sent"]), (&json!("refusé par le service (réponse 500)"), &json!(0)));
     assert!(v["servers"][1]["unread"].as_str().unwrap().contains("trop ancien"), "{v}");
     central.used.last.store(0, Ordering::Relaxed);
-    world.status.store(0, Ordering::Relaxed);
+    world.fails("");
     central.look_for_attacks().await;
     central.look_for_attacks().await;
     assert!(!central.in_use(), "reading the agents is not a use of the central");
-    {
-        // Two rules, one message; then silence
-        let got = world.received.locked();
-        assert_eq!(got.len(), 2);
-        assert_eq!((&got[1]["server"], &got[1]["rules"], &got[1]["test"]), (&json!("maison"), &json!(["refused", "address"]), &json!(false)));
-        assert!(got[1]["message"].as_str().unwrap().contains("192.0.2.7 (BR) : 60"), "{}", got[1]);
-        assert_eq!(world.asked.locked()[0], "/api/attack?minutes=5&nolocal=false&down=false");
-    }
+    // Two rules, one message; then silence
+    let got = world.sent();
+    assert_eq!((got.len(), got[1].kind.as_str(), got[1].url.as_str()), (2, "warning", URL));
+    assert_eq!(got[1].text, "🛡️ Attaque probable sur maison (5 dernières minutes)\n• 120 requêtes refusées (seuil 100), surtout : cloud\n• 192.0.2.7 (BR) : 60 requêtes en échec (seuil 50)");
+    assert_eq!(world.asked.locked()[0], "/api/attack?minutes=5&nolocal=false&down=false");
     // A flood on top: told, the others not again
     world.measure.locked()["total"] = json!(5000);
     central.look_for_attacks().await;
-    assert_eq!(world.received.locked().last().unwrap()["rules"], json!(["traffic"]));
+    assert!(world.sent().last().unwrap().text.ends_with("minutes)\n• 5000 requêtes en tout (seuil 1000)"));
     let (_, v) = call(&router, "GET", "/api/alerts", &json!(null)).await;
     assert!(v["servers"][0]["sent"].as_i64().unwrap() > 0 && v["servers"][0]["error"] == json!(""), "{v}");
 
     // Same destination saved again: still silent; off then on: told again
-    let before = world.received.locked().len();
+    let before = world.sent().len();
     call(&router, "PUT", "/api/alerts", &form(None)).await;
     central.look_for_attacks().await;
-    assert_eq!(world.received.locked().len(), before);
+    assert_eq!(world.sent().len(), before);
     let mut off = form(None);
     off["enabled"] = json!(false);
     call(&router, "PUT", "/api/alerts", &off).await;
     call(&router, "PUT", "/api/alerts", &form(None)).await;
     central.look_for_attacks().await;
-    assert_eq!(world.received.locked().len(), before + 1);
+    assert_eq!(world.sent().len(), before + 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[tokio::test]
 async fn certificates_in_a_message_of_their_own() {
-    let (dir, central, router, world, url) = world("alerts-certs").await;
+    let (dir, central, router, world) = world("alerts-certs").await;
     let soon = crate::util::time::now_secs() + 3 * 86400 + 600;
     *world.measure.locked() = json!({ "ready": true, "refused": 120, "certs": [{ "name": "a.example", "not_after": soon }, { "name": "*.b.example", "why": "jeton\u{7} refusé" }] });
     let put = |f: Value| {
         let router = router.clone();
         async move { assert_eq!(call(&router, "PUT", "/api/alerts", &f).await.0, StatusCode::OK) }
     };
-    let mut f = form(Some(&url));
+    let mut f = form(Some(URL));
     f["certs"] = json!(false);
     put(f).await;
     central.look_for_attacks().await;
-    assert_eq!(world.received.locked().len(), 1, "certificates left out: the attack only");
+    assert_eq!(world.sent().len(), 1, "certificates left out: the attack only");
     // Taken in: told at the next look, once, the attack not again
     put(form(None)).await;
     central.look_for_attacks().await;
     central.look_for_attacks().await;
-    {
-        let got = world.received.locked();
-        assert_eq!((got.len(), &got[1]["rules"], &got[1]["server"]), (2, &json!(["certs"]), &json!("maison")));
-        assert_eq!(got[1]["message"], json!("📜 Certificats à surveiller sur maison\n• a.example : expire dans 3 jours\n• *.b.example : Caddy ne l'obtient pas (jeton? refusé)"));
-    }
-    // One more, the webhook failing: tried again. Told a day ago: told again
+    assert_eq!(world.sent()[1].text, "📜 Certificats à surveiller sur maison\n• a.example : expire dans 3 jours\n• *.b.example : Caddy ne l'obtient pas (jeton? refusé)");
+    // One more, the sending failing: tried again. Told a day ago: told again
     world.measure.locked()["certs"].as_array_mut().unwrap().push(json!({ "name": "c.example", "not_after": 0 }));
-    world.status.store(500, Ordering::Relaxed);
+    world.fails("error=500");
     central.look_for_attacks().await;
-    world.status.store(0, Ordering::Relaxed);
+    world.fails("");
     for _ in 0..2 {
         central.look_for_attacks().await;
     }
-    assert_eq!(world.received.locked().len(), 4);
+    assert_eq!(world.sent().len(), 4);
     central.alerts.told.locked().of("maison").certs.values_mut().for_each(|at| *at -= 86400);
     central.look_for_attacks().await;
-    assert_eq!(world.received.locked().len(), 5);
+    assert_eq!(world.sent().len(), 5);
     let (_, v) = call(&router, "GET", "/api/alerts/measures", &json!(null)).await;
     assert_eq!(v["servers"][0]["measure"]["certs"].as_array().unwrap().len(), 3);
     // Not read for a while: nothing new. Put right, then in trouble again: told
@@ -176,22 +224,21 @@ async fn certificates_in_a_message_of_their_own() {
     central.look_for_attacks().await;
     world.measure.locked()["certs"] = certs.clone();
     central.look_for_attacks().await;
-    assert_eq!(world.received.locked().len(), 5);
+    assert_eq!(world.sent().len(), 5);
     world.measure.locked()["certs"] = json!([]);
     central.look_for_attacks().await;
     world.measure.locked()["certs"] = certs;
     central.look_for_attacks().await;
-    assert_eq!(world.received.locked().len(), 6);
+    assert_eq!(world.sent().len(), 6);
     // Saved by an older page: what it does not know is left as it is
     let mut old = form(None);
     old["certs"] = json!(false);
-    old["channel"] = json!(" #alertes ");
     old["nolocal"] = json!(true);
     put(old.clone()).await;
-    old.as_object_mut().unwrap().retain(|k, _| !["certs", "channel", "nolocal"].contains(&k.as_str()));
+    old.as_object_mut().unwrap().retain(|k, _| !["certs", "nolocal"].contains(&k.as_str()));
     put(old).await;
     let s = central.alerts.settings.reading().clone();
-    assert_eq!((s.certs, s.nolocal, s.channel.as_str()), (false, true, "#alertes"));
+    assert_eq!((s.certs, s.nolocal, s.url.0.as_str()), (false, true, URL));
     // Asked of the agents as saved
     central.look_for_attacks().await;
     assert_eq!(world.asked.locked().last().unwrap(), "/api/attack?minutes=5&nolocal=true&down=false");
@@ -200,7 +247,7 @@ async fn certificates_in_a_message_of_their_own() {
 
 #[tokio::test]
 async fn outages_then_their_end() {
-    let (dir, central, router, world, url) = world("alerts-down").await;
+    let (dir, central, router, world) = world("alerts-down").await;
     let now = crate::util::time::now_secs();
     let down = |target: &str, since: i64| json!({ "target": target, "sites": ["nas"], "since": since, "error": "connexion refusée" });
     let look = |all: Value| {
@@ -208,11 +255,11 @@ async fn outages_then_their_end() {
         async move {
             *world.measure.locked() = json!({ "ready": true, "down": all });
             central.look_for_attacks().await;
-            world.received.locked().iter().map(|v| format!("{} {}", v["rules"][0].as_str().unwrap(), v["title"].as_str().unwrap())).collect::<Vec<_>>()
+            world.sent().iter().map(|m| format!("{} {}", m.kind, m.text.trim_start().lines().next().unwrap())).collect::<Vec<_>>()
         }
     };
     // Not asked for: neither read nor told
-    assert_eq!(call(&router, "PUT", "/api/alerts", &form(Some(&url))).await.0, StatusCode::OK);
+    assert_eq!(call(&router, "PUT", "/api/alerts", &form(Some(URL))).await.0, StatusCode::OK);
     assert!(look(json!([down("nas:5001", now - 900)])).await.is_empty());
     let mut f = form(None);
     f["down"] = json!(true);
@@ -225,20 +272,20 @@ async fn outages_then_their_end() {
     let both = json!([down("nas:5001", now - 900), down("app:80", now - 30)]);
     look(both.clone()).await;
     look(both).await;
-    assert_eq!(look(json!(null)).await, ["down Panne sur maison"]);
-    assert_eq!(world.received.locked()[0]["message"], json!("🔌 Panne sur maison\n• nas (nas:5001) : connexion refusée, depuis 15 min"));
+    assert_eq!(look(json!(null)).await, ["warning 🔌 Panne sur maison"]);
+    assert_eq!(world.sent()[0].text, "🔌 Panne sur maison\n• nas (nas:5001) : connexion refusée, depuis 15 min");
     // Its agent restarted, down since then: still the same outage. Over, the
     // sending failing: tried again
     look(json!([down("nas:5001", now)])).await;
-    world.status.store(500, Ordering::Relaxed);
+    world.fails("error=500");
     look(json!([])).await;
-    world.status.store(0, Ordering::Relaxed);
+    world.fails("");
     look(json!([])).await;
-    assert_eq!(look(json!([])).await, ["down Panne sur maison", "up Fin de panne sur maison", "up Fin de panne sur maison"]);
+    assert_eq!(look(json!([])).await, ["warning 🔌 Panne sur maison", "success ✅ Fin de panne sur maison", "success ✅ Fin de panne sur maison"]);
 
     // Not read any more: told once it has lasted, then that it is back; the
     // second server answers, too old: never
-    world.received.locked().clear();
+    world.clear();
     let lost = |ago: i64| {
         let t = Told { lost: Some(Lost { since: now - ago, told: None }), ..Told::default() };
         central.alerts.told.locked().servers.insert("maison".into(), t);
@@ -246,14 +293,14 @@ async fn outages_then_their_end() {
     lost(60);
     *world.measure.locked() = json!("unreadable");
     central.look_for_attacks().await;
-    assert!(world.received.locked().is_empty());
+    assert!(world.sent().is_empty());
     lost(400);
     for _ in 0..2 {
         central.look_for_attacks().await;
     }
-    assert!(world.received.locked()[0]["message"].as_str().unwrap().contains("ne répond plus depuis 6 min (réponse illisible)"));
+    assert!(world.sent()[0].text.contains("ne répond plus depuis 6 min (réponse illisible)"));
     look(json!([])).await;
-    assert_eq!(look(json!([])).await, ["down maison injoignable", "up maison répond de nouveau"]);
+    assert_eq!(look(json!([])).await, ["warning 🔌 maison injoignable", "success ✅ maison répond de nouveau"]);
     // Off while one lasts: forgotten, not said over
     look(json!([down("nas:5001", now - 900)])).await;
     f["down"] = json!(false);
@@ -264,19 +311,17 @@ async fn outages_then_their_end() {
     f["down"] = json!(true);
     call(&router, "PUT", "/api/alerts", &f).await;
     *world.measure.locked() = json!({ "ready": true, "down": [down("nas:5001", now - 900)] });
-    let hold = Arc::new(tokio::sync::Notify::new());
-    *world.hold.locked() = Some(hold.clone());
+    world.hold(true);
     let sending = tokio::spawn({
         let central = central.clone();
         async move { central.look_for_attacks().await }
     });
-    while world.received.locked().len() < 4 {
+    while world.sent().len() < 4 {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     f["down"] = json!(false);
     call(&router, "PUT", "/api/alerts", &f).await;
-    *world.hold.locked() = None;
-    hold.notify_one();
+    world.hold(false);
     sending.await.unwrap();
     assert!(central.alerts.told.locked().of("maison").down.is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
@@ -286,86 +331,123 @@ async fn outages_then_their_end() {
 /// back of it neither silences the new one nor shows its error there
 #[tokio::test]
 async fn changed_while_sending() {
-    let (dir, central, router, world, url) = world("alerts-turn").await;
+    let (dir, central, router, world) = world("alerts-turn").await;
     *world.measure.locked() = json!({ "ready": true, "refused": 120 });
-    for status in [0, 500] {
-        world.received.locked().clear();
-        world.status.store(status, Ordering::Relaxed);
-        let hold = Arc::new(tokio::sync::Notify::new());
-        *world.hold.locked() = Some(hold.clone());
-        assert_eq!(call(&router, "PUT", "/api/alerts", &form(Some(&url))).await.0, StatusCode::OK);
+    for (n, said) in ["", "error=500"].iter().enumerate() {
+        world.clear();
+        world.fails(said);
+        world.hold(true);
+        assert_eq!(call(&router, "PUT", "/api/alerts", &form(Some(URL))).await.0, StatusCode::OK);
         let sending = tokio::spawn({
             let central = central.clone();
             async move { central.look_for_attacks().await }
         });
-        while world.received.locked().is_empty() {
+        while world.sent().is_empty() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        assert_eq!(call(&router, "PUT", "/api/alerts", &form(Some(&format!("{url}-new{status}")))).await.0, StatusCode::OK);
-        *world.hold.locked() = None;
-        hold.notify_one();
+        assert_eq!(call(&router, "PUT", "/api/alerts", &form(Some(&format!("{URL}-new{n}")))).await.0, StatusCode::OK);
+        world.hold(false);
         sending.await.unwrap();
         let (_, v) = call(&router, "GET", "/api/alerts", &json!(null)).await;
         assert_eq!((&v["servers"][0]["sent"], &v["servers"][0]["error"]), (&json!(0), &json!("")));
-        world.status.store(0, Ordering::Relaxed);
+        world.fails("");
         central.look_for_attacks().await;
-        assert_eq!(world.received.locked().len(), 2, "told at the new address");
+        assert_eq!(world.sent().len(), 2, "told at the new address");
     }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A sending that keeps failing is tried less and less often: an address may
+/// name several people, some of them reached each time
+#[tokio::test]
+async fn failing_again_and_again() {
+    let (dir, central, router, world) = world("alerts-failing").await;
+    *world.measure.locked() = json!({ "ready": true, "refused": 120 });
+    call(&router, "PUT", "/api/alerts", &form(Some(URL))).await;
+    world.fails("error=400");
+    for (sent, wait) in [(1, 0), (2, 90), (3, 210), (4, 450), (5, 870), (6, 870)] {
+        let now = crate::util::time::now_secs();
+        central.look_for_attacks().await;
+        let until = central.alerts.told.locked().of("maison").wait;
+        let left = if until == 0 { 0 } else { until - now };
+        assert_eq!((world.sent().len(), (wait..wait + 3).contains(&left)), (sent, true), "{left}");
+        if wait > 0 {
+            central.look_for_attacks().await;
+            assert_eq!(world.sent().len(), sent, "waited for");
+        }
+        central.alerts.told.locked().of("maison").wait = 0;
+    }
+    // Over before it could be sent: the next one starts afresh
+    let state = || {
+        let mut told = central.alerts.told.locked();
+        let t = told.of("maison");
+        (t.failed, t.wait)
+    };
+    *world.measure.locked() = json!({ "ready": true });
+    central.look_for_attacks().await;
+    assert_eq!((state(), world.sent().len()), ((0, 0), 6));
+    *world.measure.locked() = json!({ "ready": true, "refused": 120 });
+    central.look_for_attacks().await;
+    world.fails("");
+    central.look_for_attacks().await;
+    assert_eq!((state(), world.sent().len()), ((0, 0), 8));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[tokio::test]
 async fn the_address_stays_here() {
-    let (dir, central, router, world, url) = world("alerts-api").await;
-    let body = |format: &str, url: Option<&str>| url.map_or_else(|| json!({ "format": format }), |u| json!({ "format": format, "url": u }));
-    let post = |b: Value| {
-        let router = router.clone();
+    let (dir, central, router, world) = world("alerts-api").await;
+    let post = |url: Option<&str>| {
+        let (router, b) = (router.clone(), url.map_or_else(|| json!({}), |u| json!({ "url": u })));
         async move { call(&router, "POST", "/api/alerts/test", &b).await }
     };
     // Nothing saved, nothing given; on without an address
-    assert_eq!(post(body("home_assistant", None)).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(post(None).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(call(&router, "PUT", "/api/alerts", &form(None)).await.0, StatusCode::BAD_REQUEST);
     // Tried without saving, then with the one saved
-    assert_eq!(post(body("home_assistant", Some(&url))).await, (StatusCode::OK, json!({ "ok": true })));
-    assert_eq!(world.received.locked()[0]["test"], json!(true));
+    assert_eq!(post(Some(URL)).await, (StatusCode::OK, json!({ "ok": true })));
+    assert_eq!((world.sent()[0].kind.as_str(), world.sent()[0].text.starts_with("\n✅ Essai")), ("info", true), "no title");
     assert_eq!(call(&router, "GET", "/api/alerts", &json!(null)).await.1["url_set"], json!(false));
-    assert_eq!(call(&router, "PUT", "/api/alerts", &form(Some(&url))).await.0, StatusCode::OK);
-    assert_eq!(post(body("home_assistant", None)).await.1, json!({ "ok": true }));
-    // The address saved is not one of the other format's
-    assert_eq!(post(body("slack", None)).await.0, StatusCode::BAD_REQUEST);
-    let mut slack = form(None);
-    slack["format"] = json!("slack");
-    assert_eq!(call(&router, "PUT", "/api/alerts", &slack).await.0, StatusCode::BAD_REQUEST);
-    // A redirection is not followed, an error says nothing of the address
-    let before = world.received.locked().len();
-    for (status, said) in [(302, "redirection refusée (réponse 302)"), (404, "réponse 404 : webhook inconnu ou révoqué")] {
-        world.status.store(status, Ordering::Relaxed);
-        assert_eq!(post(body("home_assistant", None)).await.1, json!({ "ok": false, "error": said }));
+    assert_eq!(call(&router, "PUT", "/api/alerts", &form(Some(URL))).await.0, StatusCode::OK);
+    assert_eq!(post(None).await.1, json!({ "ok": true }));
+    // Not an address, one Apprise does not know, one that would read a file: nothing saved, nothing repeated
+    for u in ["s3cret", "bad://s3cret", "two://s3cret", "half://s3cret", "json://a/s3cret?template=/state/session.key"] {
+        for (st, v) in [post(Some(u)).await, call(&router, "PUT", "/api/alerts", &form(Some(u))).await] {
+            assert!(st == StatusCode::BAD_REQUEST && !v.to_string().contains("s3cret"), "{v}");
+        }
     }
-    assert_eq!(world.received.locked().len(), before + 2);
-    let gone = post(body("home_assistant", Some("http://127.0.0.1:9/api/webhook/s3cret"))).await.1;
-    assert_eq!(gone["error"], json!("connexion impossible"));
-    // Read back: the host only, in a file of the central's own
+    assert_eq!(central.alerts.settings.reading().url.0, URL);
+    world.fails("ERROR - tgram://s3cret/12 is wrong");
+    assert_eq!(post(None).await.1, json!({ "ok": false, "error": "échec de l'envoi" }));
+    // Read back: the service only, in a file of the central's own
     let (_, v) = call(&router, "GET", "/api/alerts", &json!(null)).await;
     assert!(v["url_set"] == json!(true) && !v.to_string().contains("s3cret"), "{v}");
-    assert_eq!(v["url_host"], json!(url::Url::parse(&url).unwrap().authority()));
+    assert_eq!(v["service"], json!("tgram://…"));
     let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&central.alerts.file).unwrap().permissions());
     assert_eq!(mode & 0o777, 0o600);
-    assert_eq!(Alerts::new(central.alerts.file.parent().unwrap()).settings.reading().url.0, url);
+    let again = || Alerts::new(central.alerts.file.parent().unwrap(), "apprise");
+    assert_eq!(again().settings.reading().url.0, URL);
     // One test at a time
     let one = central.alerts.testing.try_acquire().unwrap();
-    assert_eq!(post(body("home_assistant", None)).await.0, StatusCode::CONFLICT);
+    assert_eq!(post(None).await.0, StatusCode::CONFLICT);
     drop(one);
-    // Unreadable: off, said; saving puts it right
-    std::fs::write(&central.alerts.file, "{ \"url\": \"s3cret").unwrap();
-    let broken = Alerts::new(central.alerts.file.parent().unwrap());
-    assert!(broken.broken.load(Ordering::Relaxed) && !broken.settings.reading().enabled);
+    // Unreadable, or a webhook of before Apprise: off, said; saving puts it right
+    for text in ["{ \"url\": \"s3cret", r#"{ "enabled": true, "format": "home_assistant", "url": "http://ha.lan:8123/api/webhook/x" }"#] {
+        std::fs::write(&central.alerts.file, text).unwrap();
+        assert!(again().broken.load(Ordering::Relaxed) && !again().settings.reading().enabled);
+    }
+    // Slack's, as given by Slack, still does
+    std::fs::write(&central.alerts.file, r#"{ "enabled": true, "format": "slack", "url": "https://hooks.slack.com/services/T/B/C", "channel": "" }"#).unwrap();
+    assert!(again().settings.reading().enabled);
+    // Without the command: said
+    let gone = send::known("/nonexistent/apprise", &Secret(URL.into())).await;
+    assert!(gone.unwrap_err().contains("introuvable"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[tokio::test]
 async fn figures_with_the_alerts_off() {
-    let (dir, _, router, world, _) = world("alerts-measures").await;
+    let (dir, _, router, world) = world("alerts-measures").await;
     *world.measure.locked() = json!({ "ready": true, "total": 7, "refused_sites": ["a\u{7}b"], "address": { "ip": "nope", "count": 3 } });
     let (st, v) = call(&router, "GET", "/api/alerts/measures?minutes=99&nolocal=true", &json!(null)).await;
     assert_eq!((st, &v["minutes"], &v["servers"][0]["measure"]["total"]), (StatusCode::OK, &json!(15), &json!(7)));
@@ -379,7 +461,7 @@ async fn figures_with_the_alerts_off() {
 /// agent speaks, at the start and once it is updated
 #[tokio::test]
 async fn another_protocol_is_not_read() {
-    let (dir, central, _, world, _) = world("alerts-protocol").await;
+    let (dir, central, _, world) = world("alerts-protocol").await;
     *world.measure.locked() = json!({ "ready": true, "total": 7 });
     world.api.store(99, Ordering::Relaxed);
     let read = central.measure(&central.servers[0], 5, false, false).await;

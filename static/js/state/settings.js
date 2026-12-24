@@ -36,7 +36,7 @@ export const SETTINGS_TABS = [
   ['mcp', 'MCP', 'agents journal'],
   ['jetons', 'Jetons', 'tokens accès'],
   ['supervision', 'Supervision', 'status monitoring'],
-  ['alertes', 'Alertes', 'attaques pannes webhook slack home assistant'],
+  ['alertes', 'Alertes', 'attaques pannes notifications apprise telegram slack mail ntfy webhook home assistant'],
   ['sauvegarde', 'Sauvegarde', 'git forge'],
 ];
 const SET_TAB = 'settings-tab';

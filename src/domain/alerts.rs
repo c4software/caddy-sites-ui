@@ -186,15 +186,11 @@ pub fn evaluate(m: &Measure, t: &Thresholds, last: &HashMap<Rule, i64>, repeat: 
     .collect()
 }
 
-pub fn title(server: &str) -> String {
-    format!("Attaque probable sur {server}")
-}
-
 /// The message, one line per threshold crossed
 pub fn message(server: &str, minutes: i64, crossed: &[Crossed], m: &Measure) -> String {
     let mostly = |sites: &[String]| if sites.is_empty() { String::new() } else { format!(", surtout : {}", sites.join(", ")) };
     let over = if minutes == 1 { "dernière minute".to_string() } else { format!("{minutes} dernières minutes") };
-    let mut out = format!("🛡️ {} ({over})", title(server));
+    let mut out = format!("🛡️ Attaque probable sur {server} ({over})");
     for Crossed { rule, count, threshold } in crossed {
         let s = if *count > 1 { "s" } else { "" };
         out += &match rule {
@@ -221,13 +217,9 @@ pub fn certs_due(certs: &[CertIssue], last: &HashMap<String, i64>, now: i64) -> 
     certs.iter().any(|c| daily(last.get(&c.name).copied(), now))
 }
 
-pub fn certs_title(server: &str) -> String {
-    format!("Certificats à surveiller sur {server}")
-}
-
 /// The message, one line per certificate
 pub fn certs_message(server: &str, certs: &[CertIssue], now: i64) -> String {
-    let mut out = format!("📜 {}", certs_title(server));
+    let mut out = format!("📜 Certificats à surveiller sur {server}");
     for c in certs.iter().take(TOLD_CERTS) {
         let mut said = Vec::new();
         if let Some(end) = c.not_after {

@@ -105,6 +105,8 @@ pub struct Config {
     pub ui_upstream: String,
     pub caddyfile: PathBuf,
     pub caddy_bin: String,
+    /// Central: the command that sends the alerts (`APPRISE_BIN`)
+    pub apprise_bin: String,
     /// Caddy admin endpoint, e.g. `unix//config/admin.sock` or `localhost:2019`
     pub admin: String,
     /// Directory of the JSON access log and its rotated .gz files
@@ -350,6 +352,7 @@ impl Config {
             ui_upstream: env("UI_UPSTREAM", "caddy-ui:8080"),
             caddyfile,
             caddy_bin: env("CADDY_BIN", "caddy"),
+            apprise_bin: env("APPRISE_BIN", "apprise"),
             admin: env("CADDY_ADMIN", "localhost:2019"),
             log_dir: PathBuf::from(env("LOG_DIR", "/logs")),
             log_file: env("LOG_FILE", "access.log"),
