@@ -1,11 +1,12 @@
-//! What tells of an attack, measured over the last minutes, and the
-//! certificates in trouble: the central reads this every minute when alerts
+//! What tells of an attack, measured over the last minutes, the certificates
+//! in trouble and the targets down: the central reads this every minute when alerts
 //! are on, compares it with the thresholds and sends
 //! (`crate::central::alerts`). Nothing is kept here.
 
 use super::Shared;
-use crate::agent::service::{certs, traffic::site_counts, unlimited};
+use crate::agent::service::{certs, targets, traffic::site_counts, unlimited};
 use crate::domain::alerts::{failed, Address, Measure, MINUTES, TOP_SITES};
+use crate::domain::outages;
 use crate::http::error::{internal, ApiResult};
 use crate::infra::logs::{since, Agg, Bucket};
 use crate::util::net::{unmapped, Range};
@@ -22,6 +23,9 @@ pub struct Window {
     /// Public addresses only
     #[serde(default)]
     nolocal: bool,
+    /// The targets too: they are checked while this is asked
+    #[serde(default)]
+    down: bool,
 }
 
 pub async fn get(State(app): Shared, Query(w): Query<Window>) -> ApiResult {
@@ -47,6 +51,12 @@ pub async fn get(State(app): Shared, Query(w): Query<Window>) -> ApiResult {
             ..Default::default()
         }
     };
+    if w.down {
+        m.down = targets::watched(&app, &list).map(|mut d| {
+            d.truncate(outages::MAX);
+            d
+        });
+    }
     let view = certs::certs_view(&app, &list);
     m.certs = view.readable.then(|| certs::to_tell(&view, now));
     if let Some(lapi) = app.lapi.clone() {

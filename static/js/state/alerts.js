@@ -1,4 +1,4 @@
-// Settings, Alertes tab: attacks and certificates in trouble told through a
+// Settings, Alertes tab: attacks, certificates in trouble and outages told through a
 // webhook (Slack or Home Assistant). The settings are the central's, the same
 // for every server; each server's current figures are shown next to them.
 
@@ -15,6 +15,9 @@ const RULES = [
 /** Certificates in trouble: told or not, no threshold; known before the log's history is read */
 const CERTS = { early: true, of: (m) => (m.certs ? m.certs.length : null), none: 'Certificats non lus : dossier de Caddy non monté, ou agent à mettre à jour' };
 
+/** Targets that do not answer: the agent checks them while they are asked for */
+const DOWN = { early: true, of: (m) => (m.down ? m.down.length : null), none: 'Cibles pas encore vérifiées : mesurez à nouveau dans une minute (HEALTH_INTERVAL=0 les laisse de côté, un ancien agent aussi)' };
+
 const FORMATS = {
   home_assistant: { label: 'Home Assistant', placeholder: 'http://homeassistant.lan:8123/api/webhook/<identifiant>' },
   slack: { label: 'Slack', placeholder: 'https://hooks.slack.com/services/…' },
@@ -24,7 +27,7 @@ export const alerts = () => ({
   ATK_RULES: RULES,
   /** As read from the central, the form, the servers' figures */
   atk: null,
-  atkForm: { enabled: false, format: 'home_assistant', url: '', forget: false, channel: '', minutes: 5, repeat: 60, refused: 0, address: 0, bans: 0, traffic: 0, nolocal: false, certs: true },
+  atkForm: { enabled: false, format: 'home_assistant', url: '', forget: false, channel: '', minutes: 5, repeat: 60, refused: 0, address: 0, bans: 0, traffic: 0, nolocal: false, certs: true, down: false },
   atkNow: null,
   atkBusy: '',
   /** Result of the last test: { ok, error } */
@@ -39,7 +42,7 @@ export const alerts = () => ({
       const c = await api('GET', '/api/alerts');
       if (seq !== this.atkLoadSeq) return;
       this.atk = c;
-      this.atkForm = { enabled: c.enabled, format: c.format, url: '', forget: false, channel: c.channel, minutes: c.minutes, repeat: c.repeat, nolocal: !!c.nolocal, certs: c.certs, ...c.thresholds };
+      this.atkForm = { enabled: c.enabled, format: c.format, url: '', forget: false, channel: c.channel, minutes: c.minutes, repeat: c.repeat, nolocal: !!c.nolocal, certs: c.certs, down: !!c.down, ...c.thresholds };
       this.atkTest = null;
     } catch (e) {
       if (seq === this.atkLoadSeq) this.toast('Réglage des alertes illisible', e);
@@ -53,7 +56,7 @@ export const alerts = () => ({
     const seq = ++this.atkSeq;
     this.atkNow = null;
     try {
-      const r = await api('GET', `/api/alerts/measures?minutes=${Math.round(Number(this.atkForm.minutes)) || 5}&nolocal=${this.atkForm.nolocal}`);
+      const r = await api('GET', `/api/alerts/measures?minutes=${Math.round(Number(this.atkForm.minutes)) || 5}&nolocal=${this.atkForm.nolocal}&down=${this.atkForm.down}`);
       if (seq === this.atkSeq) this.atkNow = r.servers;
     } catch (e) {
       if (seq !== this.atkSeq) return;
@@ -70,12 +73,14 @@ export const alerts = () => ({
     if (!known.length) return (read.length && rule.none) || 'Aucune mesure';
     return 'Actuellement : ' + known.map(([s, n]) => (this.multiServer ? `${s} ${num(n)}` : num(n))).join(' · ');
   },
-  /** The same for the certificates, those in trouble named */
-  atkCerts() {
-    const names = (this.atkNow || []).flatMap((s) => ((s.measure && s.measure.certs) || []).map((c) => c.name));
+  /** The same, what is in trouble named */
+  atkNamed(rule, list, name) {
+    const names = (this.atkNow || []).flatMap((s) => ((s.measure && s.measure[list]) || []).map(name));
     const more = names.length > 5 ? '…' : '';
-    return this.atkFigures(CERTS) + (names.length ? ` (${names.slice(0, 5).join(', ')}${more})` : '');
+    return this.atkFigures(rule) + (names.length ? ` (${names.slice(0, 5).join(', ')}${more})` : '');
   },
+  atkCerts() { return this.atkNamed(CERTS, 'certs', (c) => c.name); },
+  atkDown() { return this.atkNamed(DOWN, 'down', (d) => d.sites[0] || d.target); },
   /** Servers whose figures could not be read, and why */
   atkProblems() {
     const out = [];
@@ -134,7 +139,7 @@ export const alerts = () => ({
   async atkSave() {
     const f = this.atkForm;
     const int = (n) => Math.max(0, Math.round(Number(n) || 0));
-    const body = { enabled: f.enabled, format: f.format, channel: this.atkChannel(), nolocal: f.nolocal, certs: f.certs, minutes: int(f.minutes), repeat: int(f.repeat), thresholds: { refused: int(f.refused), address: int(f.address), bans: int(f.bans), traffic: int(f.traffic) } };
+    const body = { enabled: f.enabled, format: f.format, channel: this.atkChannel(), nolocal: f.nolocal, certs: f.certs, down: f.down, minutes: int(f.minutes), repeat: int(f.repeat), thresholds: { refused: int(f.refused), address: int(f.address), bans: int(f.bans), traffic: int(f.traffic) } };
     if (!this.atkKept()) body.url = f.url;
     this.atkBusy = 'save';
     try {

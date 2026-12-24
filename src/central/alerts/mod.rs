@@ -1,12 +1,13 @@
 //! Alerts: every minute, while they are on, each agent is asked for its
 //! figures (`/api/attack`); a threshold crossed is told once through the
 //! webhook, then again at most every `repeat` minutes; certificates in
-//! trouble, in a message of their own, once a day. Off (the default),
-//! nothing runs. One webhook for all servers, kept in `STATE_DIR`: in an
+//! trouble, in a message of their own, once a day; when set to, the targets
+//! that do not answer and the servers not read, then their return. Off (the
+//! default), nothing runs. One webhook for all servers, kept in `STATE_DIR`: in an
 //! agent's settings it would go to the forge with the backups.
 //!
-//! Reading the agents here is not a use of the central: their checks, their
-//! targets' and the backups stay asleep.
+//! Reading the agents here is not a use of the central: their checks and the
+//! backups stay asleep; their targets' too, unless the outages are told.
 
 pub mod api;
 mod send;
@@ -15,7 +16,8 @@ mod settings;
 mod tests;
 
 use super::{proxy, Central, Server};
-use crate::domain::alerts::{certs_due, certs_message, certs_title, evaluate, message, title, Measure, Rule};
+use crate::domain::alerts::{certs_due, certs_message, certs_title, daily, evaluate, message, title, Measure, Rule};
+use crate::domain::outages::{self, Down};
 use crate::util::sync::{Locked, ReadWrite};
 use settings::Settings;
 use std::collections::HashMap;
@@ -34,6 +36,10 @@ struct Told {
     rules: HashMap<Rule, i64>,
     /// When each certificate was
     certs: HashMap<String, i64>,
+    /// Each target told down, by its address, and when
+    down: HashMap<String, (Down, i64)>,
+    /// Its figures cannot be read
+    lost: Option<Lost>,
     /// Last alert sent (0: none since the start)
     sent: i64,
     /// Last sending that failed (empty: the last one went)
@@ -42,12 +48,19 @@ struct Told {
     unread: String,
 }
 
+/// A server not read: since when, and when it was told
+#[derive(Clone, Copy)]
+struct Lost {
+    since: i64,
+    told: Option<i64>,
+}
+
 /// Every server's, for the settings in use
 #[derive(Default)]
 struct Book {
     servers: HashMap<String, Told>,
     /// Grows when what was told no longer counts (another destination, off
-    /// then on): what was being read or sent before is not written here
+    /// then on, outages told or not): what was being read or sent before is not written here
     turn: u64,
 }
 
@@ -69,24 +82,104 @@ pub struct Alerts {
     testing: tokio::sync::Semaphore,
 }
 
+/// What a message tells of
+enum What {
+    Attack(Vec<Rule>),
+    Certs(Vec<String>),
+    Down(Vec<Down>),
+    /// Targets told down that are no more
+    Up(Vec<String>),
+    /// The server not read, then read again
+    Lost,
+    Back,
+}
+
+impl What {
+    /// As the receiver gets it (`rules`)
+    fn names(&self) -> Vec<&'static str> {
+        match self {
+            What::Attack(rules) => rules.iter().map(|r| r.name()).collect(),
+            What::Certs(_) => vec!["certs"],
+            What::Down(_) | What::Lost => vec!["down"],
+            What::Up(_) | What::Back => vec!["up"],
+        }
+    }
+
+    /// Sent: not told again before long
+    fn keep(self, t: &mut Told, now: i64) {
+        match self {
+            What::Attack(rules) => t.rules.extend(rules.into_iter().map(|r| (r, now))),
+            What::Certs(names) => t.certs = names.into_iter().map(|c| (c, now)).collect(),
+            What::Down(all) => t.down.extend(all.into_iter().map(|d| (d.target.clone(), (d, now)))),
+            What::Up(all) => t.down.retain(|target, _| !all.contains(target)),
+            What::Lost => {
+                if let Some(l) = &mut t.lost {
+                    l.told = Some(now);
+                }
+            }
+            What::Back => t.lost = None,
+        }
+    }
+}
+
 /// A message to send, and what it tells of
 struct Due {
     title: String,
     message: String,
-    rules: Vec<Rule>,
-    certs: Vec<String>,
+    what: What,
 }
 
-/// What a server's figures give to tell now: an attack, certificates
+/// A server's figures not read: told once it has lasted
+fn lost(server: &str, s: &Settings, why: &str, told: &mut Told, now: i64) -> Vec<Due> {
+    if !s.down {
+        return Vec::new();
+    }
+    let l = *told.lost.get_or_insert(Lost { since: now, told: None });
+    if now.saturating_sub(l.since) < outages::AFTER || !daily(l.told, now) {
+        return Vec::new();
+    }
+    vec![Due { title: outages::lost_title(server), message: outages::lost_message(server, why, l.since, now), what: What::Lost }]
+}
+
+/// The server answers: said if it was told lost
+fn back(server: &str, told: &mut Told) -> Option<Due> {
+    if told.lost.is_some_and(|l| l.told.is_some()) {
+        return Some(Due { title: outages::back_title(server), message: outages::back_message(server), what: What::Back });
+    }
+    told.lost = None;
+    None
+}
+
+/// Targets down for a while, each told once a day; those told that are down
+/// no more. Not checked this time: nothing is known of them
+fn targets(server: &str, m: &Measure, told: &Told, now: i64) -> Vec<Due> {
+    let Some(all) = &m.down else { return Vec::new() };
+    let mut out = Vec::new();
+    let mut over: Vec<&Down> = told.down.values().map(|(d, _)| d).filter(|d| !all.iter().any(|x| x.target == d.target)).collect();
+    if !over.is_empty() {
+        over.sort_by(|a, b| a.target.cmp(&b.target));
+        out.push(Due { title: outages::over_title(server), message: outages::over_message(server, &over), what: What::Up(over.iter().map(|d| d.target.clone()).collect()) });
+    }
+    let new: Vec<&Down> = all.iter().filter(|d| d.lasting(now) && daily(told.down.get(&d.target).map(|x| x.1), now)).collect();
+    if !new.is_empty() {
+        out.push(Due { title: outages::title(server), message: outages::message(server, &new, now), what: What::Down(new.into_iter().cloned().collect()) });
+    }
+    out
+}
+
+/// What a server's figures give to tell now: an attack, certificates, outages
 fn due(server: &str, s: &Settings, m: &Measure, told: &Told, now: i64) -> Vec<Due> {
     let mut out = Vec::new();
     let crossed = evaluate(m, &s.thresholds, &told.rules, s.repeat * 60, now);
     if !crossed.is_empty() {
-        out.push(Due { title: title(server), message: message(server, s.minutes, &crossed, m), rules: crossed.iter().map(|c| c.rule).collect(), certs: Vec::new() });
+        out.push(Due { title: title(server), message: message(server, s.minutes, &crossed, m), what: What::Attack(crossed.iter().map(|c| c.rule).collect()) });
     }
     let certs = m.certs.as_deref().filter(|_| s.certs).unwrap_or_default();
     if certs_due(certs, &told.certs, now) {
-        out.push(Due { title: certs_title(server), message: certs_message(server, certs, now), rules: Vec::new(), certs: certs.iter().map(|c| c.name.clone()).collect() });
+        out.push(Due { title: certs_title(server), message: certs_message(server, certs, now), what: What::Certs(certs.iter().map(|c| c.name.clone()).collect()) });
+    }
+    if s.down {
+        out.extend(targets(server, m, told, now));
     }
     out
 }
@@ -130,6 +223,14 @@ impl Alerts {
             let mut book = self.told.locked();
             book.servers.clear();
             book.turn += 1;
+        } else if old.down != s.down {
+            // The outages alone: what was told of them is forgotten, not said over
+            let mut book = self.told.locked();
+            for t in book.servers.values_mut() {
+                t.down.clear();
+                t.lost = None;
+            }
+            book.turn += 1;
         }
         self.changed.notify_one();
         Ok(())
@@ -165,21 +266,7 @@ impl Central {
 
     async fn look_at(&self, srv: &Server, s: &Settings, turn: u64) {
         let name = &srv.cfg.name;
-        let m = match self.measure(srv, s.minutes, s.nolocal).await {
-            Ok(m) => m,
-            Err(e) => {
-                let mut book = self.alerts.told.locked();
-                if book.turn != turn {
-                    return;
-                }
-                let t = book.of(name);
-                if t.unread != e.message {
-                    eprintln!("alerts: {name} not read: {}", crate::util::text::loggable(&e.message));
-                    t.unread = e.message;
-                }
-                return;
-            }
-        };
+        let read = self.measure(srv, s.minutes, s.nolocal, s.down).await;
         let now = crate::util::time::now_secs();
         let due = {
             let mut book = self.alerts.told.locked();
@@ -187,15 +274,30 @@ impl Central {
                 return;
             }
             let t = book.of(name);
-            t.unread.clear();
-            // Put right since: in trouble again, it is told again
-            if let Some(certs) = &m.certs {
-                t.certs.retain(|name, _| certs.iter().any(|c| c.name == *name));
+            match read {
+                Ok(m) => {
+                    t.unread.clear();
+                    // Put right since: in trouble again, it is told again
+                    if let Some(certs) = &m.certs {
+                        t.certs.retain(|name, _| certs.iter().any(|c| c.name == *name));
+                    }
+                    let mut all: Vec<Due> = back(name, t).into_iter().collect();
+                    all.extend(due(name, s, &m, t, now));
+                    all
+                }
+                Err(e) => {
+                    // Too old, it answers all the same
+                    let all = if e.outdated { back(name, t).into_iter().collect() } else { lost(name, s, &e.message, t, now) };
+                    if t.unread != e.message {
+                        eprintln!("alerts: {name} not read: {}", crate::util::text::loggable(&e.message));
+                        t.unread = e.message;
+                    }
+                    all
+                }
             }
-            due(name, s, &m, t, now)
         };
         for d in due {
-            let rules: Vec<&str> = if d.rules.is_empty() { vec!["certs"] } else { d.rules.iter().map(|r| r.name()).collect() };
+            let rules = d.what.names();
             let body = send::body(s.format, &s.channel, &send::Alert { title: &d.title, message: &d.message, server: name, rules: &rules, test: false });
             let res = send::post(&s.url, body).await;
             let mut book = self.alerts.told.locked();
@@ -210,18 +312,16 @@ impl Central {
                 return;
             }
             eprintln!("alerts: {name}: sent ({})", rules.join(", "));
-            t.rules.extend(d.rules.into_iter().map(|r| (r, now)));
-            if !d.certs.is_empty() {
-                t.certs = d.certs.into_iter().map(|c| (c, now)).collect();
-            }
+            d.what.keep(t, now);
             t.sent = now;
             t.error.clear();
         }
     }
 
     /// An agent's figures over the last minutes, with or without its local
-    /// network (an agent older than 1.13 counts it all the same)
-    async fn measure(&self, s: &Server, minutes: i64, nolocal: bool) -> Result<Measure, Unread> {
+    /// network (an agent older than 1.13 counts it all the same); `down`: the
+    /// targets too, which it then checks (older than 1.14: it does not)
+    async fn measure(&self, s: &Server, minutes: i64, nolocal: bool, down: bool) -> Result<Measure, Unread> {
         // Never looked at, or seen with another protocol: checked first (nobody
         // else does while the central is unused), and left alone if it has one
         let unsure = {
@@ -235,7 +335,7 @@ impl Central {
                 return Err(Unread { outdated: seen.incompatible, message: seen.error.clone() });
             }
         }
-        let v = proxy::read_json(self, s, &format!("/api/attack?minutes={minutes}&nolocal={nolocal}"), READ_WAIT, 1 << 16).await.map_err(|e| {
+        let v = proxy::read_json(self, s, &format!("/api/attack?minutes={minutes}&nolocal={nolocal}&down={down}"), READ_WAIT, 1 << 18).await.map_err(|e| {
             let outdated = e.status == Some(axum::http::StatusCode::NOT_FOUND);
             Unread { outdated, message: if outdated { "agent trop ancien pour les alertes, mettez-le à jour".into() } else { e.message } }
         })?;

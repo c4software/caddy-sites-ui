@@ -1,6 +1,6 @@
 <div>
   <h2 class="text-sm font-semibold text-neutral-200">Alertes</h2>
-  <p class="text-xs text-neutral-500 mt-1 max-w-4xl">Quand un serveur semble attaqué ou qu’un de ses certificats pose problème, un message part vers Slack ou Home Assistant. Le réglage vaut pour tous les serveurs, chacun étant mesuré à part. Pour les pannes, voir l’onglet <button type="button" @click="openSetTab('supervision')" class="underline" x-show="!allMode">Supervision</button><span x-show="allMode">Supervision d’un serveur</span>.</p>
+  <p class="text-xs text-neutral-500 mt-1 max-w-4xl">Quand un serveur semble attaqué, qu’un de ses certificats pose problème ou qu’une cible tombe en panne, un message part vers Slack ou Home Assistant. Le réglage vaut pour tous les serveurs, chacun étant mesuré à part. Un outil de supervision peut aussi tout lire : onglet <button type="button" @click="openSetTab('supervision')" class="underline" x-show="!allMode">Supervision</button><span x-show="allMode">Supervision d’un serveur</span>.</p>
   <template x-if="atk">
     <div class="mt-4 max-w-4xl space-y-4">
       <div x-show="atk.broken" role="alert" class="rounded-md border border-rose-800 bg-rose-950/50 px-4 py-3 text-sm text-rose-200">Le fichier des alertes est illisible : aucune ne part. Enregistrer ce réglage le remplace.</div>
@@ -49,6 +49,11 @@
           <label class="flex-1 min-w-64" for="atk-certs"><span class="block text-sm text-neutral-200">Certificats</span><span class="block text-xs text-neutral-500">qui expirent bientôt ou ont expiré, ou que Caddy n’obtient pas depuis une heure ; rappel une fois par jour</span></label>
           <label class="switch"><input type="checkbox" id="atk-certs" x-model="atkForm.certs"><span></span></label>
           <div class="w-full text-xs text-neutral-400 tabular-nums" x-text="atkCerts()"></div>
+        </div>
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-neutral-800 pt-3">
+          <label class="flex-1 min-w-64" for="atk-down"><span class="block text-sm text-neutral-200">Pannes</span><span class="block text-xs text-neutral-500">cible d’un site qui ne répond plus, ou serveur injoignable, depuis 5 minutes ; rappel une fois par jour, et un message quand tout est rentré dans l’ordre</span></label>
+          <label class="switch"><input type="checkbox" id="atk-down" x-model="atkForm.down" @change="loadAtkNow()"><span></span></label>
+          <div x-show="atkForm.down" class="w-full text-xs text-neutral-400 tabular-nums" x-text="atkDown()"></div>
         </div>
         <template x-for="p in atkProblems()" :key="p.id"><p class="text-xs text-amber-400" x-text="p.text"></p></template>
       </div>

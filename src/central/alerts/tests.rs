@@ -111,7 +111,7 @@ async fn told_once_then_each_new_rule() {
         assert_eq!(got.len(), 2);
         assert_eq!((&got[1]["server"], &got[1]["rules"], &got[1]["test"]), (&json!("maison"), &json!(["refused", "address"]), &json!(false)));
         assert!(got[1]["message"].as_str().unwrap().contains("192.0.2.7 (BR) : 60"), "{}", got[1]);
-        assert_eq!(world.asked.locked()[0], "/api/attack?minutes=5&nolocal=false");
+        assert_eq!(world.asked.locked()[0], "/api/attack?minutes=5&nolocal=false&down=false");
     }
     // A flood on top: told, the others not again
     world.measure.locked()["total"] = json!(5000);
@@ -194,7 +194,91 @@ async fn certificates_in_a_message_of_their_own() {
     assert_eq!((s.certs, s.nolocal, s.channel.as_str()), (false, true, "#alertes"));
     // Asked of the agents as saved
     central.look_for_attacks().await;
-    assert_eq!(world.asked.locked().last().unwrap(), "/api/attack?minutes=5&nolocal=true");
+    assert_eq!(world.asked.locked().last().unwrap(), "/api/attack?minutes=5&nolocal=true&down=false");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn outages_then_their_end() {
+    let (dir, central, router, world, url) = world("alerts-down").await;
+    let now = crate::util::time::now_secs();
+    let down = |target: &str, since: i64| json!({ "target": target, "sites": ["nas"], "since": since, "error": "connexion refusée" });
+    let look = |all: Value| {
+        let (central, world) = (central.clone(), world.clone());
+        async move {
+            *world.measure.locked() = json!({ "ready": true, "down": all });
+            central.look_for_attacks().await;
+            world.received.locked().iter().map(|v| format!("{} {}", v["rules"][0].as_str().unwrap(), v["title"].as_str().unwrap())).collect::<Vec<_>>()
+        }
+    };
+    // Not asked for: neither read nor told
+    assert_eq!(call(&router, "PUT", "/api/alerts", &form(Some(&url))).await.0, StatusCode::OK);
+    assert!(look(json!([down("nas:5001", now - 900)])).await.is_empty());
+    let mut f = form(None);
+    f["down"] = json!(true);
+    assert_eq!(call(&router, "PUT", "/api/alerts", &f).await.0, StatusCode::OK);
+    // A page of before the update leaves it on
+    assert_eq!(call(&router, "PUT", "/api/alerts", &form(None)).await.0, StatusCode::OK);
+    // Lately down: waited for. Then told once, not checked: nothing new
+    assert!(look(json!([down("nas:5001", now - 60)])).await.is_empty());
+    assert!(world.asked.locked().last().unwrap().ends_with("&down=true"));
+    let both = json!([down("nas:5001", now - 900), down("app:80", now - 30)]);
+    look(both.clone()).await;
+    look(both).await;
+    assert_eq!(look(json!(null)).await, ["down Panne sur maison"]);
+    assert_eq!(world.received.locked()[0]["message"], json!("🔌 Panne sur maison\n• nas (nas:5001) : connexion refusée, depuis 15 min"));
+    // Its agent restarted, down since then: still the same outage. Over, the
+    // sending failing: tried again
+    look(json!([down("nas:5001", now)])).await;
+    world.status.store(500, Ordering::Relaxed);
+    look(json!([])).await;
+    world.status.store(0, Ordering::Relaxed);
+    look(json!([])).await;
+    assert_eq!(look(json!([])).await, ["down Panne sur maison", "up Fin de panne sur maison", "up Fin de panne sur maison"]);
+
+    // Not read any more: told once it has lasted, then that it is back; the
+    // second server answers, too old: never
+    world.received.locked().clear();
+    let lost = |ago: i64| {
+        let t = Told { lost: Some(Lost { since: now - ago, told: None }), ..Told::default() };
+        central.alerts.told.locked().servers.insert("maison".into(), t);
+    };
+    lost(60);
+    *world.measure.locked() = json!("unreadable");
+    central.look_for_attacks().await;
+    assert!(world.received.locked().is_empty());
+    lost(400);
+    for _ in 0..2 {
+        central.look_for_attacks().await;
+    }
+    assert!(world.received.locked()[0]["message"].as_str().unwrap().contains("ne répond plus depuis 6 min (réponse illisible)"));
+    look(json!([])).await;
+    assert_eq!(look(json!([])).await, ["down maison injoignable", "up maison répond de nouveau"]);
+    // Off while one lasts: forgotten, not said over
+    look(json!([down("nas:5001", now - 900)])).await;
+    f["down"] = json!(false);
+    assert_eq!(call(&router, "PUT", "/api/alerts", &f).await.0, StatusCode::OK);
+    assert_eq!(look(json!([])).await.len(), 3);
+    assert!(central.alerts.told.locked().of("maison").down.is_empty());
+    // Left out while its message goes: nothing kept of it
+    f["down"] = json!(true);
+    call(&router, "PUT", "/api/alerts", &f).await;
+    *world.measure.locked() = json!({ "ready": true, "down": [down("nas:5001", now - 900)] });
+    let hold = Arc::new(tokio::sync::Notify::new());
+    *world.hold.locked() = Some(hold.clone());
+    let sending = tokio::spawn({
+        let central = central.clone();
+        async move { central.look_for_attacks().await }
+    });
+    while world.received.locked().len() < 4 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    f["down"] = json!(false);
+    call(&router, "PUT", "/api/alerts", &f).await;
+    *world.hold.locked() = None;
+    hold.notify_one();
+    sending.await.unwrap();
+    assert!(central.alerts.told.locked().of("maison").down.is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -285,7 +369,7 @@ async fn figures_with_the_alerts_off() {
     *world.measure.locked() = json!({ "ready": true, "total": 7, "refused_sites": ["a\u{7}b"], "address": { "ip": "nope", "count": 3 } });
     let (st, v) = call(&router, "GET", "/api/alerts/measures?minutes=99&nolocal=true", &json!(null)).await;
     assert_eq!((st, &v["minutes"], &v["servers"][0]["measure"]["total"]), (StatusCode::OK, &json!(15), &json!(7)));
-    assert_eq!(world.asked.locked()[0], "/api/attack?minutes=15&nolocal=true");
+    assert_eq!(world.asked.locked()[0], "/api/attack?minutes=15&nolocal=true&down=false");
     assert_eq!((&v["servers"][0]["measure"]["address"], &v["servers"][0]["measure"]["refused_sites"]), (&json!(null), &json!(["a?b"])));
     assert_eq!((&v["servers"][1]["outdated"], &v["servers"][0]["error"]), (&json!(true), &json!(null)));
     std::fs::remove_dir_all(&dir).unwrap();
@@ -298,11 +382,11 @@ async fn another_protocol_is_not_read() {
     let (dir, central, _, world, _) = world("alerts-protocol").await;
     *world.measure.locked() = json!({ "ready": true, "total": 7 });
     world.api.store(99, Ordering::Relaxed);
-    let read = central.measure(&central.servers[0], 5, false).await;
+    let read = central.measure(&central.servers[0], 5, false, false).await;
     assert!(read.is_err_and(|e| e.outdated && e.message.contains("protocole 99")));
     assert!(world.asked.locked().is_empty(), "its figures are not asked for");
     world.api.store(0, Ordering::Relaxed);
-    let read = central.measure(&central.servers[0], 5, false).await;
+    let read = central.measure(&central.servers[0], 5, false, false).await;
     assert!(read.is_ok_and(|m| m.total == 7), "an agent back in line is read");
     std::fs::remove_dir_all(&dir).unwrap();
 }

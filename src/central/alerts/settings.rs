@@ -40,6 +40,8 @@ pub struct Settings {
     pub nolocal: bool,
     /// Certificates in trouble told too
     pub certs: bool,
+    /// Outages told too: targets that do not answer, servers not read
+    pub down: bool,
 }
 
 mod secret {
@@ -56,7 +58,7 @@ mod secret {
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { enabled: false, format: Format::HomeAssistant, url: Secret::default(), channel: String::new(), minutes: 5, repeat: 60, thresholds: Thresholds::default(), nolocal: false, certs: true }
+        Settings { enabled: false, format: Format::HomeAssistant, url: Secret::default(), channel: String::new(), minutes: 5, repeat: 60, thresholds: Thresholds::default(), nolocal: false, certs: true, down: false }
     }
 }
 
@@ -77,8 +79,8 @@ impl Settings {
         if self.enabled && self.url.0.is_empty() {
             return Err("Adresse du webhook nécessaire pour activer les alertes".into());
         }
-        if self.enabled && self.thresholds.all_off() && !self.certs {
-            return Err("Tous les seuils sont à 0 et les certificats ignorés : aucune alerte ne partirait".into());
+        if self.enabled && self.thresholds.all_off() && !self.certs && !self.down {
+            return Err("Tous les seuils sont à 0, certificats et pannes sont ignorés : aucune alerte ne partirait".into());
         }
         Ok(())
     }
@@ -173,9 +175,10 @@ mod tests {
         assert!(Settings { channel: "#cercle-sécurité".into(), ..s.clone() }.check().is_ok() && Settings { channel: "#a b".into(), ..s.clone() }.check().is_err());
         // Certificates alone are enough
         let none = Settings { thresholds: Thresholds { refused: 0, address: 0, bans: 0, traffic: 0 }, ..s };
-        assert!(none.check().is_ok() && Settings { certs: false, ..none }.check().is_err());
-        // Saved by 1.11.0: the certificates come with the update
+        assert!(none.check().is_ok() && Settings { certs: false, ..none.clone() }.check().is_err());
+        assert!(Settings { certs: false, down: true, ..none }.check().is_ok());
+        // Saved by 1.11.0: the certificates come with the update, the outages are asked for
         let old: Settings = serde_json::from_str(r#"{ "enabled": false, "minutes": 7 }"#).unwrap();
-        assert!(old.certs && !old.nolocal && old.channel.is_empty() && old.minutes == 7);
+        assert!(old.certs && !old.down && !old.nolocal && old.channel.is_empty() && old.minutes == 7);
     }
 }

@@ -1,18 +1,17 @@
 //! State for a monitoring tool (Home Assistant, Uptime Kuma, Gatus…):
 //! targets that do not answer, server errors and refused requests over the
 //! last 5 minutes, certificates that expire or that Caddy fails to obtain.
-//! Read-only: the monitoring tool polls this and decides when to warn (only
-//! attacks and certificates are told by this tool itself: `crate::central::alerts`).
+//! Read-only: the monitoring tool polls this and decides when to warn (this
+//! tool tells some of it itself, when set to: `crate::central::alerts`).
 
 use crate::util::sync::Locked;
-use crate::agent::service::traffic::site_counts;
+use crate::agent::service::{targets, traffic::site_counts};
 use super::Shared;
 use crate::http::error::{internal, ApiResult};
 use crate::util::time::now_secs;
 use axum::extract::State;
 use axum::Json;
 use serde_json::{json, Value};
-use std::collections::HashMap;
 
 pub async fn get(State(app): Shared) -> ApiResult {
     let t = now_secs();
@@ -26,25 +25,9 @@ pub async fn get(State(app): Shared) -> ApiResult {
             app.push("health", &json!(app.health.snapshot()));
         }
     }
-    let health = app.health.snapshot();
-    let mut by_target: HashMap<&str, Vec<String>> = HashMap::new();
-    for site in list.iter().filter(|x| x.enabled) {
-        for u in &site.features.upstreams {
-            by_target.entry(u.as_str()).or_default().push(site.name.clone());
-        }
-    }
-    let ports = app.port_targets();
-    for (name, target) in &ports {
-        by_target.entry(target.as_str()).or_default().push(format!("port {name}"));
-    }
-    let mut down: Vec<(&str, Vec<String>, i64, String)> = by_target
+    let down: Vec<Value> = targets::down(&app, &list)
         .into_iter()
-        .filter_map(|(u, sites)| health.get(u).filter(|h| !h.ok).map(|h| (u, sites, h.since, h.error.clone())))
-        .collect();
-    down.sort();
-    let down: Vec<Value> = down
-        .into_iter()
-        .map(|(u, sites, since, error)| json!({ "target": u, "sites": sites, "since": since, "minutes": (t - since).max(0) / 60, "error": error }))
+        .map(|d| json!({ "target": d.target, "sites": d.sites, "since": d.since, "minutes": (t - d.since).max(0) / 60, "error": d.error }))
         .collect();
 
     // Last 5 whole minutes and the current one

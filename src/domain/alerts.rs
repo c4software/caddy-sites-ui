@@ -1,6 +1,6 @@
 //! Alerts: what an agent measures over the last minutes, the thresholds the
 //! settings page gives, which ones are crossed, and how it is told; the
-//! certificates in trouble too. The agent only measures; the central decides
+//! certificates in trouble too (the outages: `super::outages`). The agent only measures; the central decides
 //! (`crate::central::alerts`).
 
 use serde::{Deserialize, Serialize};
@@ -12,8 +12,8 @@ pub const MINUTES: std::ops::RangeInclusive<i64> = 1..=15;
 pub const REPEAT: std::ops::RangeInclusive<i64> = 5..=1440;
 /// Sites named by a measure
 pub const TOP_SITES: usize = 3;
-/// Seconds before certificates still in trouble are told again: it lasts for days
-const CERTS_REPEAT: i64 = 86400;
+/// Seconds before a certificate still in trouble, or an outage, is told again: it lasts for days
+const DAY: i64 = 86400;
 /// Certificates given by a measure, and named by a message (Telegram takes
 /// 4096 characters)
 pub const MAX_CERTS: usize = 50;
@@ -39,6 +39,9 @@ pub struct Measure {
     /// Certificates in trouble (none: Caddy's are not read, or by an agent
     /// too old to tell)
     pub certs: Option<Vec<CertIssue>>,
+    /// Targets that do not answer (none: not asked, not checked, or by an
+    /// agent too old to tell)
+    pub down: Option<Vec<super::outages::Down>>,
 }
 
 /// A certificate in use that expires soon, has expired, or that Caddy fails
@@ -92,6 +95,7 @@ impl Measure {
             c.name = crate::util::text::cut(crate::util::text::loggable(&c.name), 100);
             c.why = crate::util::text::cut(crate::util::text::loggable(&c.why), 160);
         }
+        self.down = self.down.map(super::outages::cleaned);
         self
     }
 }
@@ -207,10 +211,14 @@ pub fn message(server: &str, minutes: i64, crossed: &[Crossed], m: &Measure) -> 
     out
 }
 
-/// Whether certificates are to tell of now: one in trouble was not in the
-/// last day (`last`: when each was, for this server)
+/// Whether what lasts is told now: never was, or not in the last day
+pub fn daily(told: Option<i64>, now: i64) -> bool {
+    told.is_none_or(|at| now.saturating_sub(at) >= DAY)
+}
+
+/// Whether certificates are to tell of now (`last`: when each was, for this server)
 pub fn certs_due(certs: &[CertIssue], last: &HashMap<String, i64>, now: i64) -> bool {
-    certs.iter().any(|c| last.get(&c.name).is_none_or(|at| now.saturating_sub(*at) >= CERTS_REPEAT))
+    certs.iter().any(|c| daily(last.get(&c.name).copied(), now))
 }
 
 pub fn certs_title(server: &str) -> String {

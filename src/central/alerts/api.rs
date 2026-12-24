@@ -41,6 +41,7 @@ pub async fn get(State(c): Shared) -> ApiResult {
         "thresholds": s.thresholds,
         "nolocal": s.nolocal,
         "certs": s.certs,
+        "down": s.down,
         "broken": c.alerts.broken.load(Ordering::Relaxed),
         "servers": servers,
     })))
@@ -53,13 +54,14 @@ pub struct Form {
     /// Absent: the one saved is kept; empty: taken away
     url: Option<String>,
     /// Absent (a page opened before the update): as saved; so are
-    /// `nolocal` and `certs`
+    /// `nolocal`, `certs` and `down`
     channel: Option<String>,
     minutes: i64,
     repeat: i64,
     thresholds: Thresholds,
     nolocal: Option<bool>,
     certs: Option<bool>,
+    down: Option<bool>,
 }
 
 /// The address given, or the one saved
@@ -70,7 +72,7 @@ fn address(c: &Central, given: Option<String>) -> Secret {
 pub async fn put(State(c): Shared, Json(f): Json<Form>) -> ApiResult {
     let old = c.alerts.settings.reading().clone();
     let channel = f.channel.map_or(old.channel, |n| n.trim().to_string());
-    let s = Settings { enabled: f.enabled, format: f.format, url: address(&c, f.url), channel, minutes: f.minutes, repeat: f.repeat, thresholds: f.thresholds, nolocal: f.nolocal.unwrap_or(old.nolocal), certs: f.certs.unwrap_or(old.certs) };
+    let s = Settings { enabled: f.enabled, format: f.format, url: address(&c, f.url), channel, minutes: f.minutes, repeat: f.repeat, thresholds: f.thresholds, nolocal: f.nolocal.unwrap_or(old.nolocal), certs: f.certs.unwrap_or(old.certs), down: f.down.unwrap_or(old.down) };
     s.check().map_err(bad)?;
     c.alerts.save(&s).map_err(|e| internal("Réglage non enregistré", e))?;
     ok()
@@ -81,13 +83,15 @@ pub struct Window {
     minutes: Option<i64>,
     #[serde(default)]
     nolocal: bool,
+    #[serde(default)]
+    down: bool,
 }
 
 /// Each server's figures now, alerts on or off: what to set the thresholds from
 pub async fn measures(State(c): Shared, Query(w): Query<Window>) -> ApiResult {
     let minutes = w.minutes.unwrap_or(5).clamp(*MINUTES.start(), *MINUTES.end());
     let all = c.servers.iter().map(|s| async {
-        match c.measure(s, minutes, w.nolocal).await {
+        match c.measure(s, minutes, w.nolocal, w.down).await {
             Ok(m) => json!({ "server": s.cfg.name, "measure": m }),
             Err(e) => json!({ "server": s.cfg.name, "outdated": e.outdated, "error": e.message }),
         }
