@@ -18,11 +18,20 @@ const CERTS = { early: true, of: (m) => (m.certs ? m.certs.length : null), none:
 /** Targets that do not answer: the agent checks them while they are asked for */
 const DOWN = { early: true, of: (m) => (m.down ? m.down.length : null), none: 'Cibles pas encore vérifiées : mesurez à nouveau dans une minute (HEALTH_INTERVAL=0 les laisse de côté, un ancien agent aussi)' };
 
+/** The messages' texts: key, label, the variables they may hold */
+const TEXTS = [
+  { key: 'attack', label: 'Attaque', vars: '{serveur} {details} {etat} {duree}' },
+  { key: 'certs', label: 'Certificats', vars: '{serveur} {details}' },
+  { key: 'down', label: 'Panne', vars: '{serveur} {details}' },
+  { key: 'up', label: 'Fin de panne', vars: '{serveur} {details}' },
+];
+
 export const alerts = () => ({
   ATK_RULES: RULES,
+  ATK_TEXTS: TEXTS,
   /** As read from the central, the form, the servers' figures */
   atk: null,
-  atkForm: { enabled: false, url: '', minutes: 5, repeat: 60, refused: 0, address: 0, bans: 0, traffic: 0, nolocal: false, certs: true, down: false },
+  atkForm: { enabled: false, url: '', minutes: 5, repeat: 60, refused: 0, address: 0, bans: 0, traffic: 0, nolocal: false, certs: true, down: false, texts: {} },
   atkNow: null,
   atkBusy: '',
   /** Result of the last test: { ok, error } */
@@ -37,7 +46,7 @@ export const alerts = () => ({
       const c = await api('GET', '/api/alerts');
       if (seq !== this.atkLoadSeq) return;
       this.atk = c;
-      this.atkForm = { enabled: c.enabled, url: c.url, minutes: c.minutes, repeat: c.repeat, nolocal: !!c.nolocal, certs: c.certs, down: !!c.down, ...c.thresholds };
+      this.atkForm = { enabled: c.enabled, url: c.url, minutes: c.minutes, repeat: c.repeat, nolocal: !!c.nolocal, certs: c.certs, down: !!c.down, texts: { ...c.texts }, ...c.thresholds };
       this.atkTest = null;
     } catch (e) {
       if (seq === this.atkLoadSeq) this.toast('Réglage des alertes illisible', e);
@@ -114,7 +123,7 @@ export const alerts = () => ({
   async atkSave() {
     const f = this.atkForm;
     const int = (n) => Math.max(0, Math.round(Number(n) || 0));
-    const body = { enabled: f.enabled, url: f.url, nolocal: f.nolocal, certs: f.certs, down: f.down, minutes: int(f.minutes), repeat: int(f.repeat), thresholds: { refused: int(f.refused), address: int(f.address), bans: int(f.bans), traffic: int(f.traffic) } };
+    const body = { enabled: f.enabled, url: f.url, nolocal: f.nolocal, certs: f.certs, down: f.down, texts: f.texts, minutes: int(f.minutes), repeat: int(f.repeat), thresholds: { refused: int(f.refused), address: int(f.address), bans: int(f.bans), traffic: int(f.traffic) } };
     this.atkBusy = 'save';
     try {
       await api('PUT', '/api/alerts', body);

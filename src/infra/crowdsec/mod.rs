@@ -125,6 +125,14 @@ impl Lapi {
         Ok(engine_bans(&v))
     }
 
+    /// Whether an address is banned now: by the engine or by hand (what the
+    /// community lists ban is not asked: an alert of theirs has thousands)
+    pub fn banned(&self, ip: &std::net::IpAddr) -> Result<bool, String> {
+        let q: String = url::form_urlencoded::Serializer::new(String::new()).append_pair("ip", &ip.to_string()).finish();
+        let v = self.call("GET", &format!("/v1/alerts?has_active_decision=true&include_capi=false&limit=20&{q}"))?;
+        Ok(decisions_of(&v).iter().any(|b| b.kind == "ban"))
+    }
+
     /// `AppSec` alerts of the last hours, newest first (as the LAPI gives
     /// them: `crate::domain::crowdsec` keeps what may be shown)
     pub fn waf(&self, hours: u32, limit: usize, ip: Option<&str>) -> Result<Value, String> {

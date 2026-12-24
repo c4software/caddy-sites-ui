@@ -73,40 +73,33 @@ fn lasted(seconds: i64) -> String {
 }
 
 /// One line for each, the rest counted
-fn lines(head: String, downs: &[&Down], line: impl Fn(&Down) -> String) -> String {
-    let mut out = head;
-    for d in downs.iter().take(TOLD) {
-        out += &format!("\n• {}", line(d));
-    }
+fn lines(downs: &[&Down], line: impl Fn(&Down) -> String) -> String {
+    let mut out: Vec<String> = downs.iter().take(TOLD).map(|d| format!("• {}", line(d))).collect();
     if downs.len() > TOLD {
-        out += &format!("\n… et {} de plus", downs.len() - TOLD);
+        out.push(format!("… et {} de plus", downs.len() - TOLD));
     }
-    out
+    out.join("\n")
 }
 
-pub fn message(server: &str, downs: &[&Down], now: i64) -> String {
-    lines(format!("🔌 Panne sur {server}"), downs, |d| {
+pub fn details(downs: &[&Down], now: i64) -> String {
+    lines(downs, |d| {
         let why = if d.error.is_empty() { "ne répond pas" } else { &d.error };
         format!("{} : {why}, depuis {}", d.label(), lasted(now.saturating_sub(d.since)))
     })
 }
 
 /// Those told that are down no more: back, or their site changed since
-pub fn over_message(server: &str, downs: &[&Down]) -> String {
-    lines(format!("✅ Fin de panne sur {server}"), downs, Down::label)
+pub fn over(downs: &[&Down]) -> String {
+    lines(downs, Down::label)
 }
 
-pub fn lost_message(server: &str, why: &str, since: i64, now: i64) -> String {
-    format!(
-        "🔌 {server} injoignable\n• son agent ne répond plus depuis {} ({}) : plus rien n'y est surveillé",
-        lasted(now.saturating_sub(since)),
-        cut(loggable(why), 160)
-    )
+/// A server not read
+pub fn lost(why: &str, since: i64, now: i64) -> String {
+    format!("• serveur injoignable : son agent ne répond plus depuis {} ({}), plus rien n'y est surveillé", lasted(now.saturating_sub(since)), cut(loggable(why), 160))
 }
 
-pub fn back_message(server: &str) -> String {
-    format!("✅ {server} répond de nouveau")
-}
+/// Then read again
+pub const BACK: &str = "• le serveur répond de nouveau";
 
 #[cfg(test)]
 mod tests {
@@ -118,17 +111,17 @@ mod tests {
         let (one, many) = (d(&["nas"], 1000, "connexion refusée"), d(&["a", "b", "c", "d"], 1000, ""));
         assert!(!one.lasting(1299) && one.lasting(1300));
         assert_eq!(
-            message("maison", &[&one, &many], 1000 + 3 * 3600),
-            "🔌 Panne sur maison\n• nas (nas:5001) : connexion refusée, depuis 3 h\n• a, b, c… (nas:5001) : ne répond pas, depuis 3 h"
+            details(&[&one, &many], 1000 + 3 * 3600),
+            "• nas (nas:5001) : connexion refusée, depuis 3 h\n• a, b, c… (nas:5001) : ne répond pas, depuis 3 h"
         );
-        assert_eq!(over_message("maison", &[&one]), "✅ Fin de panne sur maison\n• nas (nas:5001)");
-        assert!(message("maison", &[&one; 12], 1300).ends_with("\n… et 2 de plus"));
+        assert_eq!(over(&[&one]), "• nas (nas:5001)");
+        assert!(details(&[&one; 12], 1300).ends_with("\n… et 2 de plus"));
         assert_eq!([lasted(719), lasted(7200), lasted(172_800)], ["11 min", "2 h", "2 jours"]);
-        assert!(lost_message("maison", "délai\u{7} dépassé", 0, 360).contains("depuis 6 min (délai? dépassé)"));
+        assert!(lost("délai\u{7} dépassé", 0, 360).contains("depuis 6 min (délai? dépassé)"));
         let bad = d(&["", " ", "x\ny"], 5, "\u{1b}[31m");
         let (never, nameless, bare) = (d(&["a"], 0, ""), Down { since: 5, ..Down::default() }, Down { target: "b:1".into(), since: 5, ..Down::default() });
         let all = cleaned(vec![bad.clone(), never, nameless, bare, bad]);
         assert_eq!((all.len(), all[1].sites[0].as_str(), all[1].error.as_str()), (2, "x?y", "?[31m"));
-        assert_eq!(over_message("maison", &[&all[0]]), "✅ Fin de panne sur maison\n• b:1");
+        assert_eq!(over(&[&all[0]]), "• b:1");
     }
 }

@@ -298,9 +298,10 @@ async fn outages_then_their_end() {
     for _ in 0..2 {
         central.look_for_attacks().await;
     }
-    assert!(world.sent()[0].text.contains("ne répond plus depuis 6 min (réponse illisible)"));
+    assert!(world.sent()[0].text.contains("\n• serveur injoignable : son agent ne répond plus depuis 6 min (réponse illisible), plus rien"));
     look(json!([])).await;
-    assert_eq!(look(json!([])).await, ["warning 🔌 maison injoignable", "success ✅ maison répond de nouveau"]);
+    assert_eq!(look(json!([])).await, ["warning 🔌 Panne sur maison", "success ✅ Fin de panne sur maison"]);
+    assert_eq!(world.sent()[1].text, "✅ Fin de panne sur maison\n• le serveur répond de nouveau");
     // Off while one lasts: forgotten, not said over
     look(json!([down("nas:5001", now - 900)])).await;
     f["down"] = json!(false);
@@ -441,6 +442,32 @@ async fn the_address_saved_and_read_back() {
     // Without the command: said
     let gone = send::known("/nonexistent/apprise", &Secret(URL.into())).await;
     assert!(gone.unwrap_err().contains("introuvable"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// One's own words, and whether the attack is over
+#[tokio::test]
+async fn texts_of_ones_own() {
+    let (dir, central, router, world) = world("alerts-texts").await;
+    *world.measure.locked() = json!({ "ready": true, "total": 90, "refused": 0, "address": { "ip": "192.0.2.7", "country": "BR", "count": 60, "refused": 40, "blocked": true, "banned": true } });
+    let texts = |v: &Value| v["texts"].clone();
+    let (_, v) = call(&router, "GET", "/api/alerts", &json!(null)).await;
+    let usual = texts(&v);
+    assert_eq!(usual["up"], json!("✅ Fin de panne sur {serveur}\n{details}"));
+    let mut f = form(Some(URL));
+    f["texts"] = json!({ "attack": "{serveur} : attaque {etat}\n{details}", "certs": usual["certs"], "down": "" });
+    assert_eq!(call(&router, "PUT", "/api/alerts", &f).await.0, StatusCode::OK);
+    central.look_for_attacks().await;
+    assert_eq!(world.sent()[0].text, "maison : attaque bloquée\n• 192.0.2.7 (BR) : 60 requêtes en échec (seuil 50), bannie par CrowdSec");
+    // Shown as saved, the others as usual; not given: kept; a wrong one: refused
+    let (_, v) = call(&router, "GET", "/api/alerts", &json!(null)).await;
+    assert_eq!((&texts(&v)["attack"], &texts(&v)["certs"], &texts(&v)["down"]), (&f["texts"]["attack"], &usual["certs"], &usual["down"]));
+    assert!(central.alerts.settings.reading().texts.certs.is_empty());
+    assert_eq!(call(&router, "PUT", "/api/alerts", &form(None)).await.0, StatusCode::OK);
+    f["texts"] = json!({ "down": "{duree}" });
+    let (st, v) = call(&router, "PUT", "/api/alerts", &f).await;
+    assert!(st == StatusCode::BAD_REQUEST && v["error"].as_str().unwrap().contains("« Panne »"), "{v}");
+    assert_eq!(central.alerts.settings.reading().texts.attack, "{serveur} : attaque {etat}\n{details}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

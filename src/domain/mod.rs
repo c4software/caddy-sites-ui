@@ -9,6 +9,7 @@ pub mod caddyfile;
 pub mod certs;
 pub mod crowdsec;
 pub mod invalid;
+pub mod messages;
 pub mod outages;
 pub mod ports;
 pub mod settings;

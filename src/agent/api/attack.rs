@@ -6,9 +6,9 @@
 use super::Shared;
 use crate::agent::service::{certs, targets, traffic::site_counts, unlimited};
 use crate::domain::alerts::{failed, Address, Measure, MINUTES, TOP_SITES};
-use crate::domain::outages;
+use crate::domain::{outages, stats::refused};
 use crate::http::error::{internal, ApiResult};
-use crate::infra::logs::{since, Agg, Bucket};
+use crate::infra::logs::{since, Agg, Bucket, RECENT};
 use crate::util::net::{unmapped, Range};
 use crate::util::sync::Locked;
 use axum::extract::{Query, State};
@@ -16,6 +16,11 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
+
+/// Last requests of an address all refused: it is blocked, not one page closed to it
+const BLOCKED: u64 = 10;
+/// `CrowdSec` asked about one address: said without it when it takes longer
+const BAN_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[derive(Deserialize)]
 pub struct Window {
@@ -36,18 +41,20 @@ pub async fn get(State(app): Shared, Query(w): Query<Window>) -> ApiResult {
     let list = app.site_list().map_err(|e| internal("sites illisibles", e))?;
     let spared: Vec<Range> = unlimited::entries(&app).iter().filter_map(|r| Range::parse(r)).collect();
     let total = |b: &Bucket| if w.nolocal { b.public } else { b.total };
-    let refused = |b: &Bucket| if w.nolocal { b.public_blocked } else { b.blocked };
+    let stopped = |b: &Bucket| if w.nolocal { b.public_blocked } else { b.blocked };
     let mut m = {
         let agg = app.logs.agg.locked();
         let all = since(&agg.minutes, from);
         let sites = site_counts(&agg, &list, from);
+        let (address, passing) = worst(&agg, from, &spared);
         Measure {
             ready: !app.logs.loading.load(std::sync::atomic::Ordering::Relaxed),
             total: total(&all),
-            refused: refused(&all),
-            refused_sites: top(&sites, refused),
+            refused: stopped(&all),
+            refused_sites: top(&sites, stopped),
             total_sites: top(&sites, total),
-            address: worst(&agg, from, &spared),
+            address,
+            passing,
             ..Default::default()
         }
     };
@@ -60,9 +67,18 @@ pub async fn get(State(app): Shared, Query(w): Query<Window>) -> ApiResult {
     let view = certs::certs_view(&app, &list);
     m.certs = view.readable.then(|| certs::to_tell(&view, now));
     if let Some(lapi) = app.lapi.clone() {
-        match tokio::task::spawn_blocking(move || lapi.recent_bans(minutes)).await.map_err(|e| e.to_string()).and_then(|r| r) {
+        // Together: the central does not wait for one after the other
+        let (one, ip) = (lapi.clone(), m.address.as_ref().filter(|a| a.count >= BLOCKED).and_then(|a| a.ip.parse().ok()).map(unmapped));
+        let (bans, banned) = tokio::join!(
+            tokio::task::spawn_blocking(move || lapi.recent_bans(minutes)),
+            tokio::time::timeout(BAN_WAIT, tokio::task::spawn_blocking(move || ip.is_some_and(|ip| one.banned(&ip).unwrap_or(false))))
+        );
+        match bans.map_err(|e| e.to_string()).and_then(|r| r) {
             Ok(n) => m.bans = Some(n),
             Err(e) => m.bans_error = e,
+        }
+        if let Some(a) = &mut m.address {
+            a.banned = matches!(banned, Ok(Ok(true)));
         }
     }
     Ok(Json(json!(m)))
@@ -76,14 +92,56 @@ fn top(sites: &[(String, Bucket)], count: impl Fn(&Bucket) -> u64) -> Vec<String
     v.into_iter().take(TOP_SITES).map(|(_, n)| n.clone()).collect()
 }
 
+/// What the requests kept tell of an address
+#[derive(Default)]
+struct Seen<'a> {
+    failed: u64,
+    all: u64,
+    /// By Caddy
+    refused: u64,
+    /// Its last ones, closed or 403 by Caddy without a break (429: slowed
+    /// down, some of them get through)
+    stopped: u64,
+    country: &'a str,
+}
+
+impl Seen<'_> {
+    fn address(&self, ip: &str) -> Address {
+        let blocked = match self.stopped {
+            n if n >= BLOCKED => Some(true),
+            // All of them, but too few to tell
+            n if n == self.all => None,
+            _ => Some(false),
+        };
+        Address { ip: ip.into(), country: self.country.into(), count: self.failed, refused: self.refused, blocked, banned: false }
+    }
+}
+
 /// The public address with the most failed requests, among the requests
-/// kept, the addresses without rate limit left out
-fn worst(agg: &Agg, from: i64, spared: &[Range]) -> Option<Address> {
+/// kept, the addresses without rate limit left out; and, when that one is
+/// blocked, the first that still gets through
+fn worst(agg: &Agg, from: i64, spared: &[Range]) -> (Option<Address>, Option<Address>) {
     let start = (from * 60) as f64;
-    let mut counts: HashMap<&str, (u64, &str)> = HashMap::new();
-    for e in agg.recent.iter().filter(|e| e.ts >= start && e.kind == "public" && failed(e.status)) {
-        counts.entry(&e.ip).or_insert((0, &e.cc)).0 += 1;
+    let mut seen: HashMap<&str, Seen> = HashMap::new();
+    // (oldest first)
+    for e in agg.recent.iter().filter(|e| e.ts >= start && e.kind == "public") {
+        let s = seen.entry(&e.ip).or_default();
+        s.all += 1;
+        s.failed += u64::from(failed(e.status));
+        let no = refused(e.status, e.by_app);
+        s.refused += u64::from(no);
+        s.stopped = if no && e.status != 429 { s.stopped + 1 } else { 0 };
+        s.country = &e.cc;
     }
     let free = |ip: &str| ip.parse().is_ok_and(|a| spared.iter().any(|r| r.contains(unmapped(a))));
-    counts.into_iter().filter(|(ip, _)| !free(ip)).max_by(|a, b| a.1 .0.cmp(&b.1 .0).then_with(|| b.0.cmp(a.0))).map(|(ip, (count, cc))| Address { ip: ip.into(), country: cc.into(), count })
+    let mut all: Vec<Address> = seen.iter().filter(|(_, s)| s.failed > 0).map(|(ip, s)| s.address(ip)).collect();
+    all.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.ip.cmp(&b.ip)));
+    let mut all = all.into_iter().filter(|a| !free(&a.ip));
+    let mut first = all.next();
+    // More requests than are kept: another address may be missing, nothing is said of this one
+    if let Some(a) = first.as_mut().filter(|_| agg.recent.len() >= RECENT && agg.recent.front().is_some_and(|e| e.ts > start)) {
+        a.blocked = None;
+    }
+    let passing = if first.as_ref().is_some_and(|a| a.blocked == Some(true)) { all.find(|a| a.blocked == Some(false)) } else { None };
+    (first, passing)
 }

@@ -3,6 +3,7 @@
 
 use crate::config::Secret;
 use crate::domain::alerts::{Thresholds, MINUTES, REPEAT};
+use crate::domain::messages::Texts;
 use serde::{Deserialize, Serialize};
 
 const MAX_URL: usize = 2000;
@@ -26,6 +27,8 @@ pub struct Settings {
     pub certs: bool,
     /// Outages told too: targets that do not answer, servers not read
     pub down: bool,
+    /// The messages' own words
+    pub texts: Texts,
 }
 
 mod secret {
@@ -42,7 +45,7 @@ mod secret {
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { enabled: false, url: Secret::default(), minutes: 5, repeat: 60, thresholds: Thresholds::default(), nolocal: false, certs: true, down: false }
+        Settings { enabled: false, url: Secret::default(), minutes: 5, repeat: 60, thresholds: Thresholds::default(), nolocal: false, certs: true, down: false, texts: Texts::default() }
     }
 }
 
@@ -77,7 +80,8 @@ pub fn load(file: &std::path::Path) -> Result<Settings, String> {
         Err(e) => return Err(e.to_string()),
     };
     // Where it stopped, not what it read: the address may be in it
-    let s: Settings = serde_json::from_str(&text).map_err(|e| format!("line {}, column {}", e.line(), e.column()))?;
+    let mut s: Settings = serde_json::from_str(&text).map_err(|e| format!("line {}, column {}", e.line(), e.column()))?;
+    s.texts = s.texts.kept()?;
     s.check()?;
     Ok(s)
 }

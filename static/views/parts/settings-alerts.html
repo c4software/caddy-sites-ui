@@ -51,6 +51,20 @@
         <template x-for="p in atkProblems()" :key="p.id"><p class="text-xs text-amber-400" x-text="p.text"></p></template>
       </div>
 
+      <details class="rounded-lg border border-neutral-800">
+        <summary class="px-4 py-3 cursor-pointer text-sm text-neutral-200">Textes des messages</summary>
+        <div class="px-4 pb-4 space-y-3">
+          <div class="text-xs text-neutral-500 space-y-1">
+            <p>La première ligne sert de titre. Un texte vidé revient à celui d’origine.</p>
+            <p><code>{serveur}</code> son nom · <code>{details}</code> ce qui a été relevé, par exemple « 192.0.2.7 (FR) : 411 requêtes en échec (seuil 200), bannie par CrowdSec » · <code>{etat}</code> « bloquée » quand Caddy refuse tout à l’adresse en cause, sinon « probable » · <code>{duree}</code> « 5 dernières minutes »</p>
+          </div>
+          <template x-for="t in ATK_TEXTS" :key="t.key">
+            <label class="block"><span class="flex flex-wrap items-baseline gap-x-3 text-xs text-neutral-400"><span x-text="t.label"></span><code class="text-[11px] text-neutral-500" x-text="t.vars"></code></span>
+              <textarea x-model="atkForm.texts[t.key]" maxlength="500" class="mt-1 w-full h-20 inp text-[13px]"></textarea></label>
+          </template>
+        </div>
+      </details>
+
       <template x-if="atkTest">
         <div role="status" class="rounded-md border px-4 py-3 text-sm" :class="atkTest.ok ? 'border-emerald-800 bg-emerald-950/40 text-emerald-200' : 'border-rose-800 bg-rose-950/50 text-rose-200'">
           <p x-show="atkTest.ok">Envoyé : vérifiez que le message est arrivé.</p>

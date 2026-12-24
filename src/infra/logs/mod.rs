@@ -33,7 +33,7 @@ type Place = (String, String, String, Option<f64>, Option<f64>);
 const SEARCH_PLACES: usize = 50_000;
 
 /// Requests kept in memory for the feed (all sites)
-const RECENT: usize = 20_000;
+pub const RECENT: usize = 20_000;
 /// Sent to a page at once
 pub const RECENT_SENT: usize = 600;
 

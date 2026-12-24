@@ -6,6 +6,7 @@ use super::send;
 use crate::central::Central;
 use crate::config::Secret;
 use crate::domain::alerts::{Thresholds, MINUTES};
+use crate::domain::messages::Texts;
 use crate::http::error::{bad, internal, ok, ApiError, ApiResult};
 use crate::util::sync::{Locked, ReadWrite};
 use axum::extract::{Query, State};
@@ -41,6 +42,7 @@ pub async fn get(State(c): Shared) -> ApiResult {
         "nolocal": s.nolocal,
         "certs": s.certs,
         "down": s.down,
+        "texts": s.texts.shown(),
         "broken": c.alerts.broken.load(Ordering::Relaxed),
         "servers": servers,
     })))
@@ -58,6 +60,8 @@ pub struct Form {
     nolocal: Option<bool>,
     certs: Option<bool>,
     down: Option<bool>,
+    /// Each one empty: the usual one
+    texts: Option<Texts>,
 }
 
 /// The address given, which Apprise must know (none: taken away)
@@ -71,6 +75,7 @@ async fn checked(c: &Central, given: &str) -> Result<Secret, ApiError> {
 }
 
 pub async fn put(State(c): Shared, Json(f): Json<Form>) -> ApiResult {
+    let texts = f.texts.map(Texts::kept).transpose().map_err(bad)?;
     let url = match f.url {
         Some(u) => {
             let _one = c.alerts.testing.acquire().await.map_err(|e| internal("Réglage non enregistré", e))?;
@@ -79,7 +84,7 @@ pub async fn put(State(c): Shared, Json(f): Json<Form>) -> ApiResult {
         None => None,
     };
     let old = c.alerts.settings.reading().clone();
-    let s = Settings { enabled: f.enabled, url: url.unwrap_or(old.url), minutes: f.minutes, repeat: f.repeat, thresholds: f.thresholds, nolocal: f.nolocal.unwrap_or(old.nolocal), certs: f.certs.unwrap_or(old.certs), down: f.down.unwrap_or(old.down) };
+    let s = Settings { enabled: f.enabled, url: url.unwrap_or(old.url), minutes: f.minutes, repeat: f.repeat, thresholds: f.thresholds, nolocal: f.nolocal.unwrap_or(old.nolocal), certs: f.certs.unwrap_or(old.certs), down: f.down.unwrap_or(old.down), texts: texts.unwrap_or(old.texts) };
     s.check().map_err(bad)?;
     c.alerts.save(&s).map_err(|e| internal("Réglage non enregistré", e))?;
     ok()

@@ -563,6 +563,11 @@ agent cannot be read. Once, then once a day while it lasts, and a message when i
 their targets all the time (every `HEALTH_INTERVAL`; nothing is told with 0). A server restarted or a container
 updated within 5 minutes says nothing.
 
+An attack's message says whether the address behind it still gets through: « bannie par CrowdSec », « bloquée par
+Caddy » (its last requests were all refused) or « non bloquée ». **Textes des messages** sets the words of each
+message (attack, certificates, outage, its end) around `{serveur}` and `{details}`, and for an attack `{etat}`
+(« bloquée » or « probable ») and `{duree}`; the first line is the title, an emptied text goes back to the usual one.
+
 - The agents measure (`GET /api/attack`), the central decides and sends: it needs a way out to the service, the
   agents do not. A central that is down sends nothing.
 - The address holds a secret (a bot's token, a webhook): kept in `alerts.json` of `STATE_DIR` (0600), out of the
@@ -573,7 +578,7 @@ updated within 5 minutes says nothing.
   have the central send a message to any address, its own network included.
 - Update the agents too: one older than 1.11 tells nothing (the tab says so), 1.11 tells its attacks but not its
   certificates; before 1.13, an application's 403 and 429 count as refused and the local network is never left out;
-  before 1.14, its targets down are not told.
+  before 1.14, its targets down are not told; before 1.16, a message does not say whether the address is blocked.
 
 | Service | Address |
 | --- | --- |

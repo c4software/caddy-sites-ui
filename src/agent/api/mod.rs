@@ -273,6 +273,44 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The worst address: blocked once Caddy refuses all it asks for
+    #[tokio::test]
+    async fn blocked_or_not() {
+        let (dir, r, app) = app_state("attack-blocked");
+        let t = crate::util::time::now();
+        let feed = |status: u16, n: usize, more: &str| {
+            for _ in 0..n {
+                app.logs.feed(&format!(r#"{{"ts":{t},"request":{{"remote_ip":"192.0.2.7","host":"a.example","method":"GET","uri":"/"}},"status":{status}{more}}}"#));
+            }
+        };
+        let blocked = || async { call(&r, "GET", "/api/attack", &serde_json::Value::Null).await.1["address"]["blocked"].clone() };
+        feed(403, 3, "");
+        assert_eq!(blocked().await, json!(null), "too few to tell");
+        feed(404, 30, "");
+        feed(403, 9, "");
+        assert_eq!(blocked().await, json!(false));
+        feed(0, 1, "");
+        assert_eq!(blocked().await, json!(true));
+        // Another one goes on: told too, while the first is blocked only
+        for _ in 0..5 {
+            app.logs.feed(&format!(r#"{{"ts":{t},"request":{{"remote_ip":"198.51.100.9","host":"a.example","method":"GET","uri":"/"}},"status":404}}"#));
+        }
+        let passing = || async { call(&r, "GET", "/api/attack", &serde_json::Value::Null).await.1["passing"].clone() };
+        assert_eq!((&passing().await["ip"], &passing().await["count"]), (&json!("198.51.100.9"), &json!(5)));
+        assert_eq!(call(&r, "GET", "/api/attack", &serde_json::Value::Null).await.1["address"]["refused"], json!(13));
+        // Something served, slowed down, or refused by the application: it still gets through
+        feed(200, 1, "");
+        assert_eq!((blocked().await, passing().await), (json!(false), json!(null)));
+        feed(429, 20, "");
+        assert_eq!(blocked().await, json!(false));
+        feed(403, 20, r#","resp_headers":{"Via":["1.1 Caddy"]}"#);
+        assert_eq!(blocked().await, json!(false));
+        // More than is kept in memory: not said
+        feed(403, crate::infra::logs::RECENT, "");
+        assert_eq!((blocked().await, passing().await), (json!(null), json!(null)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// The targets down, for the alerts that ask for them
     #[tokio::test]
     async fn targets_down() {

@@ -16,7 +16,7 @@ mod settings;
 mod tests;
 
 use super::{proxy, Central, Server};
-use crate::domain::alerts::{certs_due, certs_message, daily, evaluate, message, Measure, Rule};
+use crate::domain::alerts::{certs_details, certs_due, daily, details, evaluate, state, window, Measure, Rule};
 use crate::domain::outages::{self, Down};
 use crate::util::sync::{Locked, ReadWrite};
 use settings::Settings;
@@ -149,13 +149,13 @@ fn lost(server: &str, s: &Settings, why: &str, told: &mut Told, now: i64) -> Vec
     if now.saturating_sub(l.since) < outages::AFTER || !daily(l.told, now) {
         return Vec::new();
     }
-    vec![Due { message: outages::lost_message(server, why, l.since, now), what: What::Lost }]
+    vec![Due { message: s.texts.down(server, &outages::lost(why, l.since, now)), what: What::Lost }]
 }
 
 /// The server answers: said if it was told lost
-fn back(server: &str, told: &mut Told) -> Option<Due> {
+fn back(server: &str, s: &Settings, told: &mut Told) -> Option<Due> {
     if told.lost.is_some_and(|l| l.told.is_some()) {
-        return Some(Due { message: outages::back_message(server), what: What::Back });
+        return Some(Due { message: s.texts.up(server, outages::BACK), what: What::Back });
     }
     told.lost = None;
     None
@@ -163,17 +163,17 @@ fn back(server: &str, told: &mut Told) -> Option<Due> {
 
 /// Targets down for a while, each told once a day; those told that are down
 /// no more. Not checked this time: nothing is known of them
-fn targets(server: &str, m: &Measure, told: &Told, now: i64) -> Vec<Due> {
+fn targets(server: &str, s: &Settings, m: &Measure, told: &Told, now: i64) -> Vec<Due> {
     let Some(all) = &m.down else { return Vec::new() };
     let mut out = Vec::new();
     let mut over: Vec<&Down> = told.down.values().map(|(d, _)| d).filter(|d| !all.iter().any(|x| x.target == d.target)).collect();
     if !over.is_empty() {
         over.sort_by(|a, b| a.target.cmp(&b.target));
-        out.push(Due { message: outages::over_message(server, &over), what: What::Up(over.iter().map(|d| d.target.clone()).collect()) });
+        out.push(Due { message: s.texts.up(server, &outages::over(&over)), what: What::Up(over.iter().map(|d| d.target.clone()).collect()) });
     }
     let new: Vec<&Down> = all.iter().filter(|d| d.lasting(now) && daily(told.down.get(&d.target).map(|x| x.1), now)).collect();
     if !new.is_empty() {
-        out.push(Due { message: outages::message(server, &new, now), what: What::Down(new.into_iter().cloned().collect()) });
+        out.push(Due { message: s.texts.down(server, &outages::details(&new, now)), what: What::Down(new.into_iter().cloned().collect()) });
     }
     out
 }
@@ -183,14 +183,15 @@ fn due(server: &str, s: &Settings, m: &Measure, told: &Told, now: i64) -> Vec<Du
     let mut out = Vec::new();
     let crossed = evaluate(m, &s.thresholds, &told.rules, s.repeat * 60, now);
     if !crossed.is_empty() {
-        out.push(Due { message: message(server, s.minutes, &crossed, m), what: What::Attack(crossed.iter().map(|c| c.rule).collect()) });
+        let message = s.texts.attack(server, state(&crossed, m, &s.thresholds), &window(s.minutes), &details(&crossed, m));
+        out.push(Due { message, what: What::Attack(crossed.iter().map(|c| c.rule).collect()) });
     }
     let certs = m.certs.as_deref().filter(|_| s.certs).unwrap_or_default();
     if certs_due(certs, &told.certs, now) {
-        out.push(Due { message: certs_message(server, certs, now), what: What::Certs(certs.iter().map(|c| c.name.clone()).collect()) });
+        out.push(Due { message: s.texts.certs(server, &certs_details(certs, now)), what: What::Certs(certs.iter().map(|c| c.name.clone()).collect()) });
     }
     if s.down {
-        out.extend(targets(server, m, told, now));
+        out.extend(targets(server, s, m, told, now));
     }
     out
 }
@@ -293,13 +294,13 @@ impl Central {
                     if let Some(certs) = &m.certs {
                         t.certs.retain(|name, _| certs.iter().any(|c| c.name == *name));
                     }
-                    let mut all: Vec<Due> = back(name, t).into_iter().collect();
+                    let mut all: Vec<Due> = back(name, s, t).into_iter().collect();
                     all.extend(due(name, s, &m, t, now));
                     all
                 }
                 Err(e) => {
                     // Too old, it answers all the same
-                    let all = if e.outdated { back(name, t).into_iter().collect() } else { lost(name, s, &e.message, t, now) };
+                    let all = if e.outdated { back(name, s, t).into_iter().collect() } else { lost(name, s, &e.message, t, now) };
                     if t.unread != e.message {
                         eprintln!("alerts: {name} not read: {}", crate::util::text::loggable(&e.message));
                         t.unread = e.message;
