@@ -1,6 +1,7 @@
 //! The central's routes: its own API, the agents' behind it, the login,
 //! MCP and the page
 
+use super::alerts::api as alerts;
 use super::backup::api as backup;
 use super::backup::forge;
 use super::{auth, mcp, mux, proxy, tokens, web, Central, Server};
@@ -101,6 +102,9 @@ pub fn api_router(c: Arc<Central>) -> Router<Arc<Central>> {
         .route("/api/tokens/{id}", put(tokens::api::edit).delete(tokens::api::revoke))
         .route("/api/tokens/env/{var}", put(tokens::api::env))
         .route("/api/all/events", get(mux::events))
+        .route("/api/alerts", get(alerts::get).put(alerts::put))
+        .route("/api/alerts/measures", get(alerts::measures))
+        .route("/api/alerts/test", axum::routing::post(alerts::test))
         .route("/api/backup/status", get(backup::status))
         .route("/api/backup/config", get(forge::get_config).put(forge::put_config))
         .route("/api/backup/key", axum::routing::post(forge::key))

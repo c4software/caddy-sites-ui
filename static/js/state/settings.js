@@ -34,6 +34,7 @@ export const SETTINGS_TABS = [
   ['mcp', 'MCP'],
   ['jetons', 'Jetons'],
   ['supervision', 'Supervision'],
+  ['alertes', 'Alertes'],
   ['sauvegarde', 'Sauvegarde'],
 ];
 const SET_TAB = 'settings-tab';
@@ -54,12 +55,13 @@ export const settings = () => ({
     store(SET_TAB, id);
     if (id === 'mcp') this.refreshMcp();
     if (id === 'acme') this.loadAcme();
+    if (id === 'alertes') this.loadAlerts();
     if (this.$refs.setBody) this.$refs.setBody.scrollTop = 0;
     this.$nextTick(() => this.centerTab(this.$refs.setTabs));
   },
   /** Tabs shown: all servers, only the page's own (a server's settings need it chosen) */
   setTabs() { return this.allMode ? SETTINGS_TABS.filter((x) => !this.serverTabId(x[0])) : SETTINGS_TABS; },
-  serverTabId(id) { return id !== 'mcp' && id !== 'jetons' && id !== 'sauvegarde'; },
+  serverTabId(id) { return id !== 'mcp' && id !== 'jetons' && id !== 'sauvegarde' && id !== 'alertes'; },
   /** A tab of the server shown (not the page's own tokens and MCP) */
   serverTab() { return this.serverTabId(this.setTab); },
   /** Arrows, Home and End move between the tabs */
@@ -131,6 +133,8 @@ export const settings = () => ({
     this.loadTokens().catch((e) => this.toast('Jetons illisibles', e));
     this.loadMcp().catch((e) => this.toast('Serveur MCP illisible', e));
     this.bkForgeLoad();
+    // Reads every server: only when shown
+    if (this.setTab === 'alertes') this.loadAlerts();
   },
 
   roleLine(r, name) {

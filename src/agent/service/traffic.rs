@@ -16,6 +16,24 @@ pub fn hosts_of(site: &crate::domain::sites::SiteInfo) -> Vec<String> {
     hosts
 }
 
+/// Counters of each enabled site since a minute (a host shared by two sites
+/// counts for both)
+pub fn site_counts(agg: &logs::Agg, sites: &[crate::domain::sites::SiteInfo], from: i64) -> Vec<(String, logs::Bucket)> {
+    sites
+        .iter()
+        .filter(|s| s.enabled)
+        .map(|site| {
+            let hosts = hosts_of(site);
+            let mut sum = logs::Bucket::default();
+            // `*.example.com` covers the hosts one label below
+            for (_, m) in agg.hosts.iter().filter(|(h, _)| hosts.iter().any(|s| crate::util::net::covers(s, h))) {
+                sum.add(&logs::since(m, from));
+            }
+            (site.name.clone(), sum)
+        })
+        .collect()
+}
+
 /// Last requests, all of them or those of some hosts
 pub fn recent_events(app: &App, hosts: &[String]) -> Value {
     let agg = app.logs.agg.locked();

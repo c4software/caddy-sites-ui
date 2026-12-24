@@ -251,7 +251,7 @@ mod tests {
         for open in ["/auth/login", "/mcp", "/healthz", "/js/main.js", "/css/app.css", "/views/site.html", "/login.html", "/favicon.png"] {
             assert!(open_path(open), "{open}");
         }
-        for closed in ["/", "/index.html", "/sites", "/site/x", "/api/sites", "/api/status", "/mcp/x", "/api/backup/log", "/api/backup/restore"] {
+        for closed in ["/", "/index.html", "/sites", "/site/x", "/api/sites", "/api/status", "/mcp/x", "/api/backup/log", "/api/backup/restore", "/api/alerts", "/api/alerts/measures", "/api/alerts/test"] {
             assert!(!open_path(closed), "{closed}");
         }
         assert_eq!(local_next(Some("/site/a?x=1")), "/site/a?x=1");

@@ -2,6 +2,7 @@
 //! I/O of its own beyond reading the files it is given
 
 pub mod acme;
+pub mod alerts;
 pub mod backup;
 pub mod blocks;
 pub mod caddyfile;

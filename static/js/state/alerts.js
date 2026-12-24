@@ -1,0 +1,139 @@
+// Settings, Alertes tab: attacks told through a webhook (Slack or Home
+// Assistant). The thresholds are the central's, the same for every server;
+// each server's current figures are shown next to them.
+
+import { api } from '../lib/api.js';
+import { ago, num } from '../lib/format.js';
+
+/** Thresholds: key, label, what is counted, the figure of a measure */
+const RULES = [
+  { key: 'refused', label: 'Requêtes refusées', help: 'par Caddy, tous sites : connexion fermée, 403, 429', of: (m) => m.refused },
+  { key: 'address', label: 'Échecs d’une même adresse', help: 'publique : refus, 404 et autres erreurs 4xx, sauf 401 ; les adresses « sans limite de débit » sont ignorées', of: (m) => (m.address ? m.address.count : 0) },
+  { key: 'bans', label: 'Adresses bannies par CrowdSec', help: 'par son moteur, sans les bans à la main ni les listes', of: (m) => m.bans },
+  { key: 'traffic', label: 'Trafic total', help: 'toutes les requêtes : voit aussi une avalanche servie normalement', of: (m) => m.total },
+];
+
+const FORMATS = {
+  home_assistant: { label: 'Home Assistant', placeholder: 'http://homeassistant.lan:8123/api/webhook/<identifiant>' },
+  slack: { label: 'Slack', placeholder: 'https://hooks.slack.com/services/…' },
+};
+
+export const alerts = () => ({
+  ATK_RULES: RULES,
+  /** As read from the central, the form, the servers' figures */
+  atk: null,
+  atkForm: { enabled: false, format: 'home_assistant', url: '', forget: false, minutes: 5, repeat: 60, refused: 0, address: 0, bans: 0, traffic: 0 },
+  atkNow: null,
+  atkBusy: '',
+  /** Result of the last test: { ok, error } */
+  atkTest: null,
+  /** Reads started, of the settings and of the figures: only the last one of each counts */
+  atkLoadSeq: 0,
+  atkSeq: 0,
+
+  async loadAlerts() {
+    const seq = ++this.atkLoadSeq;
+    try {
+      const c = await api('GET', '/api/alerts');
+      if (seq !== this.atkLoadSeq) return;
+      this.atk = c;
+      this.atkForm = { enabled: c.enabled, format: c.format, url: '', forget: false, minutes: c.minutes, repeat: c.repeat, ...c.thresholds };
+      this.atkTest = null;
+    } catch (e) {
+      if (seq === this.atkLoadSeq) this.toast('Réglage des alertes illisible', e);
+      return;
+    }
+    this.loadAtkNow();
+  },
+
+  /** The figures over the window of the form */
+  async loadAtkNow() {
+    const seq = ++this.atkSeq;
+    this.atkNow = null;
+    try {
+      const r = await api('GET', `/api/alerts/measures?minutes=${Math.round(Number(this.atkForm.minutes)) || 5}`);
+      if (seq === this.atkSeq) this.atkNow = r.servers;
+    } catch (e) {
+      if (seq !== this.atkSeq) return;
+      this.atkNow = [];
+      this.toast('Mesures illisibles', e);
+    }
+  },
+
+  /** « Actuellement : maison 12 · forge 3 » */
+  atkFigures(rule) {
+    if (!this.atkNow) return 'Mesure en cours…';
+    const read = this.atkNow.filter((s) => s.measure && s.measure.ready);
+    const known = read.map((s) => [s.server, rule.of(s.measure)]).filter((x) => x[1] !== null && x[1] !== undefined);
+    if (!known.length) return rule.key === 'bans' && read.length ? 'CrowdSec non relié' : 'Aucune mesure';
+    return 'Actuellement : ' + known.map(([s, n]) => (this.multiServer ? `${s} ${num(n)}` : num(n))).join(' · ');
+  },
+  /** Servers whose figures could not be read, and why */
+  atkProblems() {
+    const out = [];
+    for (const s of this.atkNow || []) {
+      if (s.outdated) out.push({ id: s.server, text: `${s.server} : agent à mettre à jour, ses attaques ne sont pas vues` });
+      else if (s.error) out.push({ id: s.server, text: `${s.server} : ${s.error}` });
+      else if (!s.measure.ready) out.push({ id: s.server, text: `${s.server} : historique du journal en cours de lecture` });
+      else if (s.measure.bans_error) out.push({ id: s.server, text: `${s.server} : CrowdSec non lu (${s.measure.bans_error})` });
+    }
+    return out;
+  },
+  /** Last alert of each server, and a sending that failed */
+  atkHistory() {
+    const list = (this.atk && this.atk.servers) || [];
+    return list.filter((s) => s.sent || s.error).map((s) => ({
+      id: s.server,
+      failed: !!s.error,
+      text: s.error ? `${s.server} : dernier envoi en échec (${s.error})` : `${s.server} : dernière alerte ${ago(s.sent)}`,
+    }));
+  },
+
+  atkFormats() { return Object.entries(FORMATS).map(([id, f]) => ({ id, label: f.label })); },
+  /** The address saved is kept: nothing typed in, not taken away, same kind of webhook */
+  atkKept() {
+    const f = this.atkForm;
+    return !!(this.atk && this.atk.url_set && !f.forget && !f.url.trim() && this.atk.format === f.format);
+  },
+  atkPlaceholder() {
+    return this.atkKept() ? `enregistrée (${this.atk.url_host}) : laisser vide pour la garder` : FORMATS[this.atkForm.format].placeholder;
+  },
+  /** An address to send to: typed in, or saved and kept */
+  atkHasUrl() { return !!this.atkForm.url.trim() || this.atkKept(); },
+  atkForget() {
+    this.atkForm.url = '';
+    this.atkForm.forget = true;
+    this.atkForm.enabled = false;
+  },
+
+  async atkSend() {
+    const body = { format: this.atkForm.format };
+    if (!this.atkKept()) body.url = this.atkForm.url;
+    this.atkBusy = 'test';
+    this.atkTest = null;
+    try {
+      this.atkTest = await api('POST', '/api/alerts/test', body);
+    } catch (e) {
+      this.atkTest = { ok: false, error: e.message };
+    } finally {
+      this.atkBusy = '';
+    }
+  },
+
+  async atkSave() {
+    const f = this.atkForm;
+    const int = (n) => Math.max(0, Math.round(Number(n) || 0));
+    const body = { enabled: f.enabled, format: f.format, minutes: int(f.minutes), repeat: int(f.repeat), thresholds: { refused: int(f.refused), address: int(f.address), bans: int(f.bans), traffic: int(f.traffic) } };
+    if (!this.atkKept()) body.url = f.url;
+    this.atkBusy = 'save';
+    try {
+      await api('PUT', '/api/alerts', body);
+      this.toast(f.enabled ? 'Alertes activées' : 'Réglage enregistré, alertes désactivées');
+      await this.loadAlerts();
+    } catch (e) {
+      this.toast(e.message, e);
+    } finally {
+      this.atkBusy = '';
+    }
+  },
+});

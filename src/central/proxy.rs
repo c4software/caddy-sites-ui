@@ -236,22 +236,39 @@ pub async fn get_json(c: &Central, s: &Server, path: &str, wait: Duration) -> Re
 
 /// A GET to the agent's API, read up to `max` bytes
 pub async fn get_json_max(c: &Central, s: &Server, path: &str, wait: Duration, max: usize) -> Result<Value, String> {
+    read_json(c, s, path, wait, max).await.map_err(|e| e.message)
+}
+
+/// Why an agent gave no answer to use, with its status when it refused
+pub struct Refused {
+    pub status: Option<StatusCode>,
+    pub message: String,
+}
+
+impl From<String> for Refused {
+    fn from(message: String) -> Refused {
+        Refused { status: None, message }
+    }
+}
+
+/// The same, a refusal told by its status
+pub async fn read_json(c: &Central, s: &Server, path: &str, wait: Duration, max: usize) -> Result<Value, Refused> {
     let req = axum::http::Request::get(format!("{}{path}", s.cfg.url))
         .header(header::AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {}", s.cfg.token.0)).map_err(|_| "jeton illisible".to_string())?)
         .body(Body::empty())
         .map_err(|e| e.to_string())?;
     let res = match tokio::time::timeout(wait, c.client.request(req)).await {
         Ok(Ok(r)) => r,
-        Ok(Err(e)) => return Err(reason(&e)),
-        Err(_) => return Err(format!("pas de réponse en {} s", wait.as_secs())),
+        Ok(Err(e)) => return Err(reason(&e).into()),
+        Err(_) => return Err(format!("pas de réponse en {} s", wait.as_secs()).into()),
     };
     match res.status() {
-        StatusCode::UNAUTHORIZED => return Err("jeton d'agent refusé".into()),
-        s if !s.is_success() => return Err(format!("réponse {s}")),
+        StatusCode::UNAUTHORIZED => return Err("jeton d'agent refusé".to_string().into()),
+        s if !s.is_success() => return Err(Refused { status: Some(s), message: format!("réponse {s}") }),
         _ => {}
     }
     let bytes = tokio::time::timeout(wait, axum::body::to_bytes(Body::new(res.into_body()), max)).await.map_err(|_| "réponse trop lente".to_string())?.map_err(|e| e.to_string())?;
-    serde_json::from_slice(&bytes).map_err(|_| "réponse illisible".into())
+    serde_json::from_slice(&bytes).map_err(|_| "réponse illisible".to_string().into())
 }
 
 #[cfg(test)]

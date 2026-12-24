@@ -1,0 +1,238 @@
+//! Attacks: what an agent measures over the last minutes, the thresholds
+//! the settings page gives, which ones are crossed, and how it is told.
+//! The agent only measures; the central decides (`crate::central::alerts`).
+
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+/// Minutes measured: whole ones, and the current one on top
+pub const MINUTES: std::ops::RangeInclusive<i64> = 1..=15;
+/// Minutes before the same alert is sent again
+pub const REPEAT: std::ops::RangeInclusive<i64> = 5..=1440;
+/// Sites named by a measure
+pub const TOP_SITES: usize = 3;
+
+/// A server's figures over the window
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Measure {
+    /// False while the agent still reads the log's history
+    pub ready: bool,
+    pub total: u64,
+    /// Refused by Caddy: connection closed, 403, 429
+    pub refused: u64,
+    /// Names of the sites with the most requests refused, and the most requests
+    pub refused_sites: Vec<String>,
+    pub total_sites: Vec<String>,
+    /// The public address with the most failed requests
+    pub address: Option<Address>,
+    /// Addresses banned by `CrowdSec`'s engine (none: no `CrowdSec`, or not read)
+    pub bans: Option<u64>,
+    pub bans_error: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Address {
+    pub ip: String,
+    /// Two letters, empty when unknown
+    pub country: String,
+    pub count: u64,
+}
+
+/// A request that failed because of its client: refused, closed, not found…
+/// Not 401: a registry's or an API's normal login starts with one
+pub fn failed(status: u16) -> bool {
+    matches!(status, 0 | 400 | 402..=499)
+}
+
+impl Measure {
+    /// As an agent gave it, made safe to put in a message
+    #[must_use]
+    pub fn cleaned(mut self) -> Measure {
+        for names in [&mut self.refused_sites, &mut self.total_sites] {
+            names.truncate(TOP_SITES);
+            for n in names {
+                *n = crate::util::text::cut(crate::util::text::loggable(n), 64);
+            }
+        }
+        // An address, or nothing: never a text the agent chose
+        self.address = self.address.and_then(|a| {
+            let ip: std::net::IpAddr = a.ip.parse().ok()?;
+            let known = a.country.len() == 2 && a.country.bytes().all(|b| b.is_ascii_uppercase());
+            Some(Address { ip: ip.to_string(), country: if known { a.country } else { String::new() }, count: a.count })
+        });
+        self.bans_error = crate::util::text::loggable(&self.bans_error);
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rule {
+    Refused,
+    Address,
+    Bans,
+    Traffic,
+}
+
+/// Counts from which a server is said attacked, over the window (0: off)
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Thresholds {
+    pub refused: u64,
+    pub address: u64,
+    pub bans: u64,
+    pub traffic: u64,
+}
+
+impl Default for Thresholds {
+    fn default() -> Thresholds {
+        // traffic: as many requests as the agent keeps one by one, so that it
+        // takes over when `address` starts to miss some
+        Thresholds { refused: 500, address: 200, bans: 10, traffic: 20_000 }
+    }
+}
+
+impl Thresholds {
+    /// Refuses the ones no measure could reach
+    pub fn check(&self) -> Result<(), String> {
+        for (what, n, max) in [
+            ("requêtes refusées", self.refused, 100_000_000),
+            // Requests the agent keeps, alerts read from CrowdSec
+            ("requêtes d'une même adresse", self.address, 20_000),
+            ("adresses bannies", self.bans, 500),
+            ("trafic total", self.traffic, 100_000_000),
+        ] {
+            if n > max {
+                return Err(format!("Seuil trop grand ({what}) : au plus {max}"));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn all_off(&self) -> bool {
+        [self.refused, self.address, self.bans, self.traffic].iter().all(|n| *n == 0)
+    }
+}
+
+/// A threshold crossed
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Crossed {
+    pub rule: Rule,
+    pub count: u64,
+    pub threshold: u64,
+}
+
+/// The thresholds a server crosses now and was not told of in the last
+/// `repeat` seconds (`last`: when each rule was, for this server)
+pub fn evaluate(m: &Measure, t: &Thresholds, last: &HashMap<Rule, i64>, repeat: i64, now: i64) -> Vec<Crossed> {
+    if !m.ready {
+        return Vec::new();
+    }
+    [
+        (Rule::Refused, Some(m.refused), t.refused),
+        (Rule::Address, m.address.as_ref().map(|a| a.count), t.address),
+        (Rule::Bans, m.bans, t.bans),
+        (Rule::Traffic, Some(m.total), t.traffic),
+    ]
+    .into_iter()
+    .filter_map(|(rule, count, threshold)| Some(Crossed { rule, count: count.filter(|n| threshold > 0 && *n >= threshold)?, threshold }))
+    .filter(|c| last.get(&c.rule).is_none_or(|at| now.saturating_sub(*at) >= repeat))
+    .collect()
+}
+
+pub fn title(server: &str) -> String {
+    format!("Attaque probable sur {server}")
+}
+
+/// The message, one line per threshold crossed
+pub fn message(server: &str, minutes: i64, crossed: &[Crossed], m: &Measure) -> String {
+    let mostly = |sites: &[String]| if sites.is_empty() { String::new() } else { format!(", surtout : {}", sites.join(", ")) };
+    let over = if minutes == 1 { "dernière minute".to_string() } else { format!("{minutes} dernières minutes") };
+    let mut out = format!("🛡️ {} ({over})", title(server));
+    for Crossed { rule, count, threshold } in crossed {
+        let s = if *count > 1 { "s" } else { "" };
+        out += &match rule {
+            Rule::Refused => format!("\n• {count} requête{s} refusée{s} (seuil {threshold}){}", mostly(&m.refused_sites)),
+            Rule::Address => {
+                let a = m.address.clone().unwrap_or_default();
+                let country = if a.country.is_empty() { String::new() } else { format!(" ({})", a.country) };
+                format!("\n• {}{country} : {count} requête{s} en échec (seuil {threshold})", a.ip)
+            }
+            Rule::Bans => format!("\n• {count} adresse{s} bannie{s} par CrowdSec (seuil {threshold})"),
+            Rule::Traffic => format!("\n• {count} requête{s} en tout (seuil {threshold}){}", mostly(&m.total_sites)),
+        };
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn measure() -> Measure {
+        Measure {
+            ready: true,
+            total: 5210,
+            refused: 1240,
+            refused_sites: vec!["cloud".into(), "forge".into()],
+            address: Some(Address { ip: "192.0.2.7".into(), country: "BR".into(), count: 640 }),
+            bans: Some(3),
+            ..Default::default()
+        }
+    }
+
+    fn rules(c: &[Crossed]) -> Vec<Rule> {
+        c.iter().map(|c| c.rule).collect()
+    }
+
+    #[test]
+    fn crossed_then_repeated() {
+        let (m, t) = (measure(), Thresholds::default());
+        let mut last = HashMap::new();
+        let c = evaluate(&m, &t, &last, 3600, 10_000);
+        assert_eq!(rules(&c), [Rule::Refused, Rule::Address]);
+        assert_eq!(
+            message("maison", 5, &c, &m),
+            "🛡️ Attaque probable sur maison (5 dernières minutes)\n• 1240 requêtes refusées (seuil 500), surtout : cloud, forge\n• 192.0.2.7 (BR) : 640 requêtes en échec (seuil 200)"
+        );
+        let one = [Crossed { rule: Rule::Bans, count: 1, threshold: 1 }];
+        assert_eq!(message("maison", 1, &one, &m), "🛡️ Attaque probable sur maison (dernière minute)\n• 1 adresse bannie par CrowdSec (seuil 1)");
+        // Told: silent until the delay is over, each rule on its own
+        last.insert(Rule::Address, 10_000);
+        assert_eq!(rules(&evaluate(&m, &t, &last, 3600, 10_060)), [Rule::Refused]);
+        last.insert(Rule::Refused, 10_060);
+        assert!(evaluate(&m, &t, &last, 3600, 13_599).is_empty());
+        assert_eq!(rules(&evaluate(&m, &t, &last, 3600, 13_600)), [Rule::Address]);
+        // A scanner already told does not hide a flood
+        let flood = Measure { total: 20_000, ..m };
+        assert_eq!(rules(&evaluate(&flood, &t, &last, 3600, 10_120)), [Rule::Traffic]);
+    }
+
+    #[test]
+    fn limits() {
+        let none = HashMap::new();
+        let t = Thresholds { refused: 1240, address: 641, bans: 0, traffic: 0 };
+        // Reached counts; just under does not; 0 is off
+        assert_eq!(rules(&evaluate(&measure(), &t, &none, 3600, 0)), [Rule::Refused]);
+        // History still being read, CrowdSec not read, no address
+        assert!(evaluate(&Measure { ready: false, ..measure() }, &t, &none, 3600, 0).is_empty());
+        let t = Thresholds { refused: 0, address: 1, bans: 1, traffic: 0 };
+        assert!(evaluate(&Measure { bans: None, address: None, ..measure() }, &t, &none, 3600, 0).is_empty());
+        assert!(Thresholds::default().check().is_ok() && !Thresholds::default().all_off());
+        assert!(Thresholds { address: 20_001, ..Default::default() }.check().is_err());
+        assert!(Thresholds { bans: 501, ..Default::default() }.check().is_err());
+        assert!(Thresholds { refused: 0, address: 0, bans: 0, traffic: 0 }.all_off());
+        assert!([0, 400, 403, 404, 429].into_iter().all(failed) && ![200, 301, 401, 500, 502].into_iter().any(failed));
+    }
+
+    #[test]
+    fn nothing_an_agent_chose() {
+        let m: Measure = serde_json::from_str(r#"{ "ready": true, "refused_sites": ["a\nb", "b", "c", "d"], "address": { "ip": "<!channel>", "count": 9 }, "later": 1 }"#).unwrap();
+        let m = m.cleaned();
+        assert_eq!((m.refused_sites, m.address), (vec!["a?b".to_string(), "b".into(), "c".into()], None));
+        let m = Measure { address: Some(Address { ip: "2001:db8::1".into(), country: "<b>".into(), count: 1 }), ..Default::default() }.cleaned();
+        assert_eq!(m.address, Some(Address { ip: "2001:db8::1".into(), country: String::new(), count: 1 }));
+    }
+}

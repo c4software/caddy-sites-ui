@@ -280,7 +280,7 @@
 
     <section role="tabpanel" id="panel-supervision" aria-labelledby="tab-supervision" x-show="setTab === 'supervision'">
       <h2 class="text-sm font-semibold text-neutral-200">Supervision</h2>
-      <p class="text-xs text-neutral-500 mt-1">Cette interface n'envoie pas d'alertes. Son état est lisible en JSON sur <a :href="statusUrl()" target="_blank" class="text-emerald-400 hover:underline font-mono" x-text="statusUrl()"></a> : cibles injoignables, erreurs serveur et requêtes refusées sur 5 minutes, certificats qui expirent ou que Caddy n’obtient pas. Un outil de supervision (Home Assistant, Uptime Kuma, Gatus…) l'interroge et décide quand prévenir ; exemple dans le README.</p>
+      <p class="text-xs text-neutral-500 mt-1">Cette interface n'envoie d'alertes que pour les attaques (onglet Alertes). Son état est lisible en JSON sur <a :href="statusUrl()" target="_blank" class="text-emerald-400 hover:underline font-mono" x-text="statusUrl()"></a> : cibles injoignables, erreurs serveur et requêtes refusées sur 5 minutes, certificats qui expirent ou que Caddy n’obtient pas. Un outil de supervision (Home Assistant, Uptime Kuma, Gatus…) l'interroge et décide quand prévenir ; exemple dans le README.</p>
       <p class="text-xs text-neutral-500 mt-2">Avec la connexion active, l'outil lit cette adresse sans session avec un jeton de l'onglet Jetons (droits « Supervision » suffisent).</p>
       <div class="mt-3 space-y-1">
         <div class="text-xs text-neutral-400">Test depuis un terminal</div>
@@ -290,6 +290,10 @@
         </div>
         <p x-show="tok && !hasActiveTok()" class="text-xs text-amber-400">Aucun jeton actif : créez-en un dans l'onglet <button type="button" @click="openSetTab('jetons')" class="underline">Jetons</button>.</p>
       </div>
+    </section>
+
+    <section role="tabpanel" id="panel-alertes" aria-labelledby="tab-alertes" x-show="setTab === 'alertes'">
+      <div x-include="/views/parts/settings-alerts.html"></div>
     </section>
 
     <section role="tabpanel" id="panel-sauvegarde" aria-labelledby="tab-sauvegarde" x-show="setTab === 'sauvegarde'">

@@ -53,6 +53,11 @@ fn current(found: &[snippets::SnippetInfo]) -> Option<Vec<String>> {
     }
 }
 
+/// The addresses alone, without looking at the protections
+pub fn entries(app: &App) -> Vec<String> {
+    current(&snippets::discover(&app.cfg.conf_dir, &app.cfg.caddyfile)).unwrap_or_default()
+}
+
 pub fn state(app: &App) -> State {
     let found = snippets::discover(&app.cfg.conf_dir, &app.cfg.caddyfile);
     let protections = protection_names(app, &found)

@@ -1,11 +1,11 @@
 //! State for a monitoring tool (Home Assistant, Uptime Kuma, Gatus…):
 //! targets that do not answer, server errors and refused requests over the
 //! last 5 minutes, certificates that expire or that Caddy fails to obtain.
-//! Read-only: this tool sends nothing, the monitoring tool polls this and
-//! decides when to warn.
+//! Read-only: the monitoring tool polls this and decides when to warn (only
+//! attacks are told by this tool itself: `crate::central::alerts`).
 
 use crate::util::sync::Locked;
-use crate::agent::service::traffic::hosts_of;
+use crate::agent::service::traffic::site_counts;
 use super::Shared;
 use crate::http::error::{internal, ApiResult};
 use crate::util::time::now_secs;
@@ -49,28 +49,11 @@ pub async fn get(State(app): Shared) -> ApiResult {
 
     // Last 5 whole minutes and the current one
     let from = t / 60 - 5;
-    let (mut refused, mut error_total, mut errors) = (0u64, 0u64, Vec::new());
-    {
+    let (all, mut errors) = {
         let agg = app.logs.agg.locked();
-        for m in agg.hosts.values() {
-            refused += m.range(from..).map(|(_, b)| b.blocked).sum::<u64>();
-            error_total += m.range(from..).map(|(_, b)| b.errors).sum::<u64>();
-        }
-        // Per enabled site (a host shared by two sites counts for both)
-        for site in list.iter().filter(|x| x.enabled) {
-            let hosts = hosts_of(site);
-            // `*.example.com` covers the hosts one label below
-            let n: u64 = agg
-                .hosts
-                .iter()
-                .filter(|(h, _)| hosts.iter().any(|s| crate::util::net::covers(s, h)))
-                .map(|(_, m)| m.range(from..).map(|(_, b)| b.errors).sum::<u64>())
-                .sum();
-            if n > 0 {
-                errors.push((site.name.clone(), n));
-            }
-        }
-    }
+        let sites = site_counts(&agg, &list, from).into_iter().filter(|(_, b)| b.errors > 0).map(|(n, b)| (n, b.errors));
+        (crate::infra::logs::since(&agg.minutes, from), sites.collect::<Vec<_>>())
+    };
     errors.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
     // Certificates in use that expire soon or have expired
@@ -94,9 +77,9 @@ pub async fn get(State(app): Shared) -> ApiResult {
         "health_checks": app.cfg.health_interval.is_some(),
         "targets_down": down.len(),
         "down": down,
-        "errors_5min": error_total,
+        "errors_5min": all.errors,
         "errors": errors.into_iter().map(|(site, count)| json!({ "site": site, "count": count })).collect::<Vec<_>>(),
-        "refused_5min": refused,
+        "refused_5min": all.blocked,
         "certs_expiring": certs.len(),
         "certs": certs,
         "certs_failing": failing.len(),

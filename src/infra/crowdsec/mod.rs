@@ -118,6 +118,13 @@ impl Lapi {
         Ok(bans_of(&v))
     }
 
+    /// Addresses the engine banned lately: those of the alerts started within
+    /// `minutes` (the LAPI filters on the start of an alert, not on its ban)
+    pub fn recent_bans(&self, minutes: i64) -> Result<u64, String> {
+        let v = self.call("GET", &format!("/v1/alerts?has_active_decision=true&include_capi=false&since={minutes}m&limit={MAX_ALERTS}"))?;
+        Ok(engine_bans(&v))
+    }
+
     /// `AppSec` alerts of the last hours, newest first (as the LAPI gives
     /// them: `crate::domain::crowdsec` keeps what may be shown)
     pub fn waf(&self, hours: u32, limit: usize, ip: Option<&str>) -> Result<Value, String> {
@@ -191,8 +198,19 @@ pub fn allowlists_of(v: &Value) -> Vec<Allowlist> {
         .collect()
 }
 
-/// Decisions of alerts as the LAPI lists them
+/// Decisions of alerts as the LAPI lists them, one per address
 pub fn bans_of(v: &Value) -> Vec<Ban> {
+    one_per_address(decisions_of(v))
+}
+
+/// Addresses banned by the engine itself: neither by hand (cscli), nor from
+/// a list imported or subscribed to (cscli-import, lists, CAPI, console)
+fn engine_bans(v: &Value) -> u64 {
+    let all = decisions_of(v);
+    all.iter().filter(|b| b.kind == "ban" && b.origin == "crowdsec").map(|b| b.value.as_str()).collect::<std::collections::HashSet<_>>().len() as u64
+}
+
+fn decisions_of(v: &Value) -> Vec<Ban> {
     let mut out = Vec::new();
     for a in v.as_array().into_iter().flatten() {
         for d in a["decisions"].as_array().into_iter().flatten() {
@@ -219,7 +237,7 @@ pub fn bans_of(v: &Value) -> Vec<Ban> {
             });
         }
     }
-    one_per_address(out)
+    out
 }
 
 /// One entry per address and kind of decision: the one that lasts longest
@@ -309,6 +327,17 @@ mod tests {
         assert_eq!(go_duration("150ms"), Some(0));
         assert_eq!(go_duration("4x"), None);
         assert_eq!(go_duration("12"), None);
+    }
+
+    #[test]
+    fn bans_of_the_engine() {
+        let d = |value: &str, kind: &str, origin: &str| json!({ "decisions": [{ "id": 1, "scope": "Ip", "value": value, "type": kind, "origin": origin, "duration": "1h" }] });
+        let v = json!([
+            d("192.0.2.1", "ban", "crowdsec"), d("192.0.2.1", "ban", "crowdsec"), d("192.0.2.2", "ban", "crowdsec"),
+            d("192.0.2.3", "captcha", "crowdsec"), d("192.0.2.4", "ban", "cscli"), d("192.0.2.5", "ban", "cscli-import"), d("192.0.2.6", "ban", "lists"),
+        ]);
+        assert_eq!(engine_bans(&v), 2);
+        assert_eq!(engine_bans(&json!([])), 0);
     }
 
     #[test]

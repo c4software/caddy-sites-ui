@@ -7,7 +7,7 @@ mod follower;
 mod parser;
 pub mod search;
 
-pub use agg::{Agg, Bucket};
+pub use agg::{since, Agg, Bucket};
 pub use parser::{kind, l4_host, status_class, Event};
 
 use crate::config::Config;

@@ -11,7 +11,7 @@ let server = '';
 /** « All servers »: reads go to each one (apiAll), nothing is changed */
 export const ALL = '*';
 /** The central's own data: never a server's */
-const CENTRAL = ['/api/servers', '/api/tokens', '/api/mcp', '/api/backup'];
+const CENTRAL = ['/api/servers', '/api/tokens', '/api/mcp', '/api/backup', '/api/alerts'];
 const central = (url) => !url.startsWith('/api/') || CENTRAL.some((p) => url === p || url.startsWith(p + '/') || url.startsWith(p + '?'));
 
 export function setServer(name) { server = name; }

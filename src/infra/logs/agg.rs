@@ -38,11 +38,40 @@ pub struct Bucket {
     pub errors: u64,
 }
 
+impl Bucket {
+    fn count(&mut self, status: u16) {
+        self.total += 1;
+        match status {
+            0 | 403 | 429 => self.blocked += 1,
+            500.. => self.errors += 1,
+            _ => {}
+        }
+    }
+
+    pub fn add(&mut self, b: &Bucket) {
+        self.total += b.total;
+        self.blocked += b.blocked;
+        self.errors += b.errors;
+    }
+}
+
+/// Counters since a minute (it included)
+pub fn since(minutes: &BTreeMap<i64, Bucket>, from: i64) -> Bucket {
+    let mut sum = Bucket::default();
+    for b in minutes.range(from..).map(|(_, b)| b) {
+        sum.add(b);
+    }
+    sum
+}
+
 #[derive(Default)]
 pub struct Agg {
     pub ips: HashMap<String, IpStat>,
     pub recent: VecDeque<Event>,
     pub hosts: HashMap<String, BTreeMap<i64, Bucket>>,
+    /// All hosts together, over the same 24 h: `hosts` is bounded, and hosts
+    /// a client makes up push each other's counters out
+    pub minutes: BTreeMap<i64, Bucket>,
     /// Per site and per hour, over the days of history kept
     pub detail: crate::domain::stats::Detail,
 }
@@ -74,6 +103,12 @@ impl Logs {
         if let Some(p) = parse_line(line) {
             self.handle_parsed(p, live);
         }
+    }
+
+    /// A line of the access log, as if just written
+    #[cfg(test)]
+    pub fn feed(&self, line: &str) {
+        self.handle(line, true);
     }
 
     /// One request (or connection relayed) counted, kept and sent to the pages
@@ -132,6 +167,8 @@ impl Logs {
         };
 
         if l.ts > now() - 86400.0 {
+            let minute = crate::util::time::slot(l.ts, 60);
+            agg.minutes.entry(minute).or_default().count(l.status);
             if agg.hosts.len() >= MAX_HOSTS && !agg.hosts.contains_key(&host) {
                 // The host seen least recently makes room, one that is no
                 // site's: made-up hosts of a scanner replace each other, the sites stay
@@ -153,14 +190,7 @@ impl Logs {
                 }
             }
             if agg.hosts.len() < MAX_HOSTS || agg.hosts.contains_key(&host) {
-                let minutes = agg.hosts.entry(host).or_default();
-                let b = minutes.entry(crate::util::time::slot(l.ts, 60)).or_default();
-                b.total += 1;
-                match l.status {
-                    0 | 403 | 429 => b.blocked += 1,
-                    500.. => b.errors += 1,
-                    _ => {}
-                }
+                agg.hosts.entry(host).or_default().entry(minute).or_default().count(l.status);
             }
         }
         if l.ts > now() - self.cfg.backlog_days as f64 * 86400.0 {
@@ -241,6 +271,7 @@ impl Logs {
             *m = m.split_off(&minute_limit);
         }
         agg.hosts.retain(|_, m| !m.is_empty());
+        agg.minutes = agg.minutes.split_off(&minute_limit);
         agg.detail.prune(crate::util::time::slot(ip_limit, 1));
     }
 

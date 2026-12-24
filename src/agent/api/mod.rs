@@ -1,6 +1,7 @@
 //! HTTP API, under /api. Reads are GET; every change goes through `guard`.
 
 mod acme;
+mod attack;
 mod backup;
 mod blocks;
 mod certs;
@@ -128,6 +129,7 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
         .route("/api/ports/render", post(ports::render))
         .route("/api/ports/{name}", put(ports::update).delete(ports::delete))
         .route("/api/status", get(status::get))
+        .route("/api/attack", get(attack::get))
         .route("/api/ips", get(traffic::ips))
         .route("/api/recent", get(traffic::recent))
         .route("/api/search", get(traffic::search))
@@ -140,6 +142,7 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
 mod tests {
     use super::*;
     use crate::http::testing::send;
+    use serde_json::json;
 
     fn app(tag: &str) -> (std::path::PathBuf, Router) {
         let (dir, r, _) = app_state(tag);
@@ -201,6 +204,56 @@ mod tests {
             assert_eq!(st, StatusCode::BAD_REQUEST);
             assert!(v.to_string().contains("Décision inconnue"), "{v}");
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The figures the alerts are decided on
+    #[tokio::test]
+    async fn attack_measured() {
+        let (dir, r, app) = app_state("attack");
+        std::fs::write(dir.join("sites/cloud.caddy"), "cloud.example {\n}\n").unwrap();
+        std::fs::write(dir.join("snippets.caddy"), crate::domain::unlimited::render(&["198.51.100.0/24".into()])).unwrap();
+        let t = crate::util::time::now();
+        let feed = |ts: f64, ip: &str, host: &str, status: u16, n: usize| {
+            for _ in 0..n {
+                app.logs.feed(&format!(r#"{{"ts":{ts},"request":{{"remote_ip":"{ip}","host":"{host}","method":"GET","uri":"/"}},"status":{status}}}"#));
+            }
+        };
+        let measured = |minutes: &str| {
+            let (r, uri) = (r.clone(), format!("/api/attack{minutes}"));
+            async move { call(&r, "GET", &uri, &serde_json::Value::Null).await }
+        };
+        let (st, v) = measured("").await;
+        assert_eq!((st, &v["total"], &v["address"], &v["bans"], &v["ready"]), (StatusCode::OK, &json!(0), &json!(null), &json!(null), &json!(false)));
+        app.logs.loading.store(false, std::sync::atomic::Ordering::Relaxed);
+
+        feed(t, "192.0.2.7", "cloud.example", 404, 6);
+        feed(t, "192.0.2.7", "cloud.example", 403, 2);
+        // A login, a private address, one without rate limit, a flood served
+        feed(t, "203.0.113.9", "cloud.example", 401, 30);
+        feed(t, "192.168.1.5", "cloud.example", 404, 30);
+        feed(t, "198.51.100.7", "cloud.example", 404, 30);
+        feed(t, "203.0.113.10", "cloud.example", 200, 30);
+        // Before the window
+        feed(t - 700.0, "203.0.113.11", "cloud.example", 403, 50);
+        let (_, v) = measured("?minutes=5").await;
+        assert_eq!((&v["ready"], &v["total"], &v["refused"]), (&json!(true), &json!(128), &json!(2)));
+        assert_eq!((&v["address"]["ip"], &v["address"]["count"]), (&json!("192.0.2.7"), &json!(8)));
+        assert_eq!((&v["refused_sites"], &v["total_sites"]), (&json!(["cloud"]), &json!(["cloud"])));
+        let (_, v) = measured("?minutes=15").await;
+        assert_eq!((&v["refused"], &v["address"]["ip"]), (&json!(52), &json!("203.0.113.11")));
+        // Brought back between the bounds
+        assert_eq!(measured("?minutes=100000").await.1["refused"], json!(52));
+
+        // Hosts made up: all counted, here and in the status, none named
+        for i in 0..2500 {
+            feed(t, "203.0.113.12", &format!("x{i}.invalid"), 403, 1);
+        }
+        let (_, v) = measured("").await;
+        assert_eq!((&v["refused"], &v["total"]), (&json!(2502), &json!(2628)));
+        assert!(!v.to_string().contains("invalid"), "{v}");
+        let (_, s) = call(&r, "GET", "/api/status", &serde_json::Value::Null).await;
+        assert_eq!(s["refused_5min"], json!(2502));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

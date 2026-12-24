@@ -5,6 +5,7 @@
 //! The agents are listed in SERVERS, each with its token; they are asked
 //! every few seconds whether they answer, and in which version.
 
+pub mod alerts;
 pub mod auth;
 pub mod backup;
 pub mod mcp;
@@ -27,8 +28,9 @@ use hyper_util::rt::TokioExecutor;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-/// Nothing runs in the background: the agents are checked while the page,
-/// MCP or a monitoring tool was used this recently, or a stream is open
+/// Nothing runs in the background (alerts aside, when they are on): the
+/// agents are checked while the page, MCP or a monitoring tool was used this
+/// recently, or a stream is open
 const IN_USE: i64 = 60;
 
 pub type HttpClient = Client<HttpConnector, axum::body::Body>;
@@ -102,6 +104,8 @@ pub struct Central {
     pub used: Use,
     /// History and backups of the configurations
     pub backup: Arc<backup::Backup>,
+    /// Attacks told through a webhook
+    pub alerts: alerts::Alerts,
 }
 
 impl Central {
@@ -120,6 +124,7 @@ impl Central {
             client,
             closing: tokio::sync::watch::Sender::new(false),
             used: Use::default(),
+            alerts: alerts::Alerts::new(&cfg.state_dir),
             backup: Arc::new(backup::Backup::new(&cfg.state_dir, &cfg.servers.iter().map(|s| s.name.clone()).collect::<Vec<_>>())),
         }
     }
@@ -242,6 +247,7 @@ pub async fn run(cfg: Arc<Config>) -> anyhow::Result<()> {
     central.spawn_checks();
     central.backup.start();
     central.spawn_backup_looks();
+    central.spawn_alerts();
     let router = router::app(central.clone());
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
     let names: Vec<&str> = central.servers.iter().map(|s| s.cfg.name.as_str()).collect();

@@ -1,0 +1,59 @@
+<div>
+  <h2 class="text-sm font-semibold text-neutral-200">Alertes d’attaque</h2>
+  <p class="text-xs text-neutral-500 mt-1 max-w-4xl">Quand un serveur dépasse un seuil, un message part vers Slack ou Home Assistant. Le réglage vaut pour tous les serveurs, chacun étant mesuré à part. Les pannes et les certificats restent dans l’onglet <button type="button" @click="openSetTab('supervision')" class="underline" x-show="!allMode">Supervision</button><span x-show="allMode">Supervision d’un serveur</span>.</p>
+  <template x-if="atk">
+    <div class="mt-4 max-w-4xl space-y-4">
+      <div x-show="atk.broken" role="alert" class="rounded-md border border-rose-800 bg-rose-950/50 px-4 py-3 text-sm text-rose-200">Le fichier des alertes est illisible : aucune ne part. Enregistrer ce réglage le remplace.</div>
+
+      <div class="rounded-lg border border-neutral-800 p-4 space-y-3">
+        <label class="flex items-center gap-3 text-sm text-neutral-200">
+          <span class="switch"><input type="checkbox" x-model="atkForm.enabled"><span></span></span>
+          Envoyer les alertes
+        </label>
+        <div class="flex flex-wrap gap-3">
+          <label class="block w-48"><span class="block text-xs text-neutral-400">Destinataire</span>
+            <select x-model="atkForm.format" @change="atkTest = null" class="mt-1 w-full inp">
+              <template x-for="f in atkFormats()" :key="f.id"><option :value="f.id" x-text="f.label" :selected="f.id === atkForm.format"></option></template>
+            </select></label>
+          <label class="block flex-1 min-w-64"><span class="block text-xs text-neutral-400">Adresse du webhook (secrète)</span>
+            <input type="password" x-model="atkForm.url" :placeholder="atkPlaceholder()" class="mt-1 w-full inp font-mono text-[13px]" spellcheck="false" autocomplete="off"></label>
+        </div>
+        <button x-show="atkKept()" type="button" @click="atkForget()" class="text-xs text-rose-400 hover:underline">Effacer l’adresse enregistrée</button>
+        <p x-show="atkForm.format === 'home_assistant'" class="text-xs text-neutral-500">Une automatisation déclenchée par ce webhook relaie <code>trigger.json.message</code> où vous voulez (Telegram, téléphone…) ; exemple dans le README.</p>
+      </div>
+
+      <div class="rounded-lg border border-neutral-800 p-4 space-y-4">
+        <div class="flex flex-wrap items-end gap-3">
+          <label class="block w-48"><span class="block text-xs text-neutral-400">Durée mesurée (minutes)</span><input type="number" min="1" max="15" x-model.number="atkForm.minutes" @change="loadAtkNow()" class="mt-1 w-full inp"></label>
+          <label class="block w-48"><span class="block text-xs text-neutral-400">Rappel au plus tôt après (minutes)</span><input type="number" min="5" max="1440" x-model.number="atkForm.repeat" class="mt-1 w-full inp"></label>
+          <button type="button" @click="loadAtkNow()" :disabled="!atkNow" class="btn ml-auto">Mesurer à nouveau</button>
+        </div>
+        <div class="divide-y divide-neutral-800 border-t border-neutral-800">
+          <template x-for="r in ATK_RULES" :key="r.key">
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-1 py-3">
+              <label class="flex-1 min-w-64" :for="'atk-' + r.key"><span class="block text-sm text-neutral-200" x-text="r.label"></span><span class="block text-xs text-neutral-500" x-text="r.help"></span></label>
+              <input type="number" min="0" :id="'atk-' + r.key" x-model.number="atkForm[r.key]" class="w-32 inp tabular-nums">
+              <div class="w-full text-xs text-neutral-400 tabular-nums" x-text="atkFigures(r)"></div>
+            </div>
+          </template>
+        </div>
+        <p class="text-xs text-neutral-500">0 désactive un seuil.</p>
+        <template x-for="p in atkProblems()" :key="p.id"><p class="text-xs text-amber-400" x-text="p.text"></p></template>
+      </div>
+
+      <template x-if="atkTest">
+        <div role="status" class="rounded-md border px-4 py-3 text-sm" :class="atkTest.ok ? 'border-emerald-800 bg-emerald-950/40 text-emerald-200' : 'border-rose-800 bg-rose-950/50 text-rose-200'">
+          <p x-show="atkTest.ok">Envoyé : vérifiez que le message est arrivé.</p>
+          <p x-show="atkTest.ok && atkForm.format === 'home_assistant'" class="mt-1 text-xs opacity-80">Home Assistant répond de la même façon si l’identifiant est inconnu, ou si le webhook est réservé au réseau local et que ce serveur n’y est pas.</p>
+          <p x-show="!atkTest.ok" x-text="'Essai en échec : ' + atkTest.error"></p>
+        </div>
+      </template>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" @click="atkSend()" :disabled="!!atkBusy || !atkHasUrl()" class="btn" x-text="atkBusy === 'test' ? 'Envoi…' : 'Envoyer un essai'"></button>
+        <button type="button" @click="atkSave()" :disabled="!!atkBusy" class="btn-ok" x-text="atkBusy === 'save' ? 'Enregistrement…' : 'Enregistrer'"></button>
+      </div>
+      <template x-for="h in atkHistory()" :key="h.id"><p class="text-xs" :class="h.failed ? 'text-rose-400' : 'text-neutral-400'" x-text="h.text"></p></template>
+    </div>
+  </template>
+</div>
