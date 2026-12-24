@@ -18,11 +18,10 @@ use std::sync::Arc;
 
 type Shared = State<Arc<Central>>;
 
-/// The settings, the address as its service and who receives, and how the sending goes
+/// The settings, the address as it was given, and how the sending goes
 pub async fn get(State(c): Shared) -> ApiResult {
     let s = c.alerts.settings.reading().clone();
     let told = c.alerts.told.locked().servers.clone();
-    let (service, to) = super::shown::destination(&s.url);
     let servers: Vec<Value> = c
         .servers
         .iter()
@@ -33,9 +32,9 @@ pub async fn get(State(c): Shared) -> ApiResult {
         .collect();
     Ok(Json(json!({
         "enabled": s.enabled,
+        "url": s.url.0,
+        // (for a page opened before an update: it keeps the address)
         "url_set": !s.url.0.is_empty(),
-        "service": service,
-        "to": to,
         "minutes": s.minutes,
         "repeat": s.repeat,
         "thresholds": s.thresholds,

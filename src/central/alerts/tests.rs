@@ -395,7 +395,7 @@ async fn failing_again_and_again() {
 }
 
 #[tokio::test]
-async fn the_address_stays_here() {
+async fn the_address_saved_and_read_back() {
     let (dir, central, router, world) = world("alerts-api").await;
     let post = |url: Option<&str>| {
         let (router, b) = (router.clone(), url.map_or_else(|| json!({}), |u| json!({ "url": u })));
@@ -419,10 +419,9 @@ async fn the_address_stays_here() {
     assert_eq!(central.alerts.settings.reading().url.0, URL);
     world.fails("ERROR - tgram://s3cret/12 is wrong");
     assert_eq!(post(None).await.1, json!({ "ok": false, "error": "échec de l'envoi" }));
-    // Read back: the service and the chat only, in a file of the central's own
+    // Read back as it was given, in a file of the central's own
     let (_, v) = call(&router, "GET", "/api/alerts", &json!(null)).await;
-    assert!(v["url_set"] == json!(true) && !v.to_string().contains("s3cret"), "{v}");
-    assert_eq!((&v["service"], &v["to"]), (&json!("Telegram"), &json!("12")));
+    assert_eq!((&v["url"], &v["url_set"]), (&json!(URL), &json!(true)));
     let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&central.alerts.file).unwrap().permissions());
     assert_eq!(mode & 0o777, 0o600);
     let again = || Alerts::new(central.alerts.file.parent().unwrap(), "apprise");

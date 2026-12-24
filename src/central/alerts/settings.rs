@@ -116,7 +116,7 @@ pub fn address(url: &Secret) -> Result<&str, String> {
 }
 
 /// Every `%xx` read, those written twice too: Apprise reads some again
-pub fn decoded(query: &str) -> String {
+fn decoded(query: &str) -> String {
     let mut text = query.to_string();
     for _ in 0..8 {
         // (as one value, where a « + » is one)
