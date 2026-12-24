@@ -31,7 +31,7 @@
             <td class="py-1.5 pr-3 truncate font-mono text-neutral-400" :title="ev.path" x-text="ev.path"></td>
             <td class="py-1.5 pr-3 truncate" :title="where(ev)"><button @click="feed.q = ev.ip" class="font-mono text-neutral-300 hover:text-emerald-400" x-text="ev.ip"></button>
               <span x-show="blockedBy(ev.ip)" class="ml-1 px-1 rounded bg-rose-950 text-rose-300 text-[10px]" title="Adresse bloquée">bloquée</span>
-              <button x-show="!noWrite && !blockedBy(ev.ip)" @click="askBlock(ev.ip, ev.kind)" class="ml-1 hidden group-hover:inline text-[11px] text-rose-400 hover:underline">bloquer</button></td>
+              <button x-show="!noWrite && !blockedBy(ev.ip)" @click="askBlock(ev.ip, ev.kind)" class="ml-1 hidden group-hover:inline group-focus-within:inline [@media(hover:none)]:inline text-[11px] text-rose-400 hover:underline">bloquer</button></td>
             <td class="py-1.5 pr-3 truncate text-neutral-500 text-xs hidden xl:table-cell" :title="where(ev)" x-text="where(ev)"></td>
             <td class="py-1.5 pr-3 text-right font-mono text-neutral-500 text-xs whitespace-nowrap" x-text="ev.ms + ' ms'"></td>
             <td class="py-1.5 pr-6 text-right font-mono text-neutral-500 text-xs whitespace-nowrap" x-text="size(ev.size)"></td>

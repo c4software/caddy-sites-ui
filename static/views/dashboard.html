@@ -49,7 +49,8 @@
         <div class="text-xs text-neutral-500">Sites</div>
         <div class="mt-1 text-2xl font-semibold" x-text="(dash && dash.sites.enabled) + ' actifs'"></div>
         <div class="text-[11px] text-neutral-500" x-text="(dash && dash.sites.disabled) + ' désactivés · ' + (dash && dash.targets.checked) + ' cibles vérifiées'"></div>
-        <div x-show="!(dash && dash.targets.down.length)" class="mt-2 text-sm text-neutral-300"><span class="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-1.5"></span>Toutes les cibles répondent</div>
+        <div x-show="dash && dash.targets.checked && !dash.targets.down.length" class="mt-2 text-sm text-neutral-300"><span class="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-1.5"></span>Toutes les cibles vérifiées répondent</div>
+        <div x-show="dash && !dash.targets.checked" class="mt-2 text-sm text-neutral-400"><span class="inline-block w-2 h-2 rounded-full bg-neutral-600 mr-1.5"></span>Aucune cible vérifiée</div>
         <template x-for="d in ((dash && dash.targets.down) || []).slice(0, 4)" :key="dashRowKey(d)">
           <div class="mt-1.5 text-sm text-neutral-200 truncate"><span class="inline-block w-2 h-2 rounded-full bg-rose-500 mr-1.5"></span><span x-show="serverTag(d)" class="srv-tag mr-1" x-text="serverTag(d)"></span><span x-text="d.site"></span> <span class="font-mono text-xs text-neutral-500" x-text="d.upstream + ' · ' + d.error"></span></div>
         </template>

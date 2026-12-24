@@ -1,4 +1,4 @@
-<div x-show="ed" x-transition.opacity class="fixed inset-0 z-[1000] bg-black/70 backdrop-blur-sm overflow-y-auto py-10 px-4" @mousedown.self="closeEditor()" @keydown.escape.window="closeEditor()">
+<div x-show="ed" x-transition.opacity class="fixed inset-0 z-[1000] bg-black/70 backdrop-blur-sm overflow-y-auto py-10 px-4" @mousedown.self="closeEditor()" @keydown.escape.window.capture="edEscape()">
   <template x-if="ed">
     <div class="mx-auto w-full max-w-5xl rounded-xl border border-neutral-800 bg-neutral-900 shadow-2xl">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 lg:px-6 py-4 border-b border-neutral-800">

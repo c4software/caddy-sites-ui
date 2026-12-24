@@ -4,12 +4,12 @@ import { api, apiAll } from '../lib/api.js';
 import { mergeCerts } from '../lib/merge.js';
 import { ago } from '../lib/format.js';
 
-/** State computed by the server: label and colour */
+/** State computed by the server: label, colour of the text and of the bar (class names whole: Tailwind reads them here) */
 const STATES = {
-  ok: ['valide', 'text-emerald-400'],
-  renew: ['renouvellement en retard', 'text-amber-400'],
-  expiring: ['expire bientôt', 'text-rose-400'],
-  expired: ['expiré', 'text-rose-400'],
+  ok: ['valide', 'text-emerald-400', 'bg-emerald-400'],
+  renew: ['renouvellement en retard', 'text-amber-400', 'bg-amber-400'],
+  expiring: ['expire bientôt', 'text-rose-400', 'bg-rose-400'],
+  expired: ['expiré', 'text-rose-400', 'bg-rose-400'],
 };
 
 const DAY = 86400;

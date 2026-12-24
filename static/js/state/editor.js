@@ -65,6 +65,9 @@ export const editor = () => ({
       /** Paths AppSec does not inspect, one per line */
       skip: (spec.protect?.appsec_skip || []).join('\n'),
       raw: site?.raw || '',
+      // As opened: what is typed since is not lost without asking
+      formBase: '',
+      rawBase: site?.raw || '',
       preview: '',
       previewErr: false,
       error: '',
@@ -74,6 +77,7 @@ export const editor = () => ({
       tab: 'site',
       errTab: '',
     };
+    this.ed.formBase = this.edForm();
     this.previewSoon();
     this.loadContainers();
   },
@@ -248,9 +252,36 @@ export const editor = () => ({
   toggleLabel(k) { return TOGGLES.find((t) => t.key === k).label; },
   toggleHelp(k) { return TOGGLES.find((t) => t.key === k).help; },
 
+  /** The fields as typed, to compare. Not typed: the kind picked on a new site, CrowdSec
+   *  put on by itself, a path left blank */
+  edForm() {
+    const { spec, pf, name, hosts, protectOn, rate, zone, skip, site, portOld } = this.ed;
+    return JSON.stringify([name, hosts, protectOn, rate, zone, skip, {
+      ...spec,
+      kind: site || portOld ? spec.kind : '',
+      locations: spec.locations.filter((l) => l.path.trim() || l.upstream.trim() || l.access),
+    }, { ...pf, crowdsec: pf.touched && pf.crowdsec, touched: false }]);
+  },
+  edTextChanged() { const e = this.ed; return e.mode === 'text' && e.raw !== e.rawBase; },
+
+  /** Before the other dialogs hear of the key (capture): one of them above the editor closes alone */
+  edEscape() {
+    if (!this.hist && !this.confirm) this.closeEditor();
+  },
   closeEditor() {
-    // Escape with a confirmation above it (activation of the ports): that one only
-    if (!this.ed || this.ed.saving || this.confirm) return;
+    const e = this.ed;
+    if (!e || e.saving || this.confirm) return;
+    if (!this.edTextChanged() && this.edForm() === e.formBase) return this.dropEditor();
+    this.edAsk('Abandonner la saisie ?', 'Vos modifications ne sont pas enregistrées.', 'Abandonner', () => this.dropEditor());
+  },
+  /** Asked once the key or the click is over: it would close the question too */
+  edAsk(title, text, ok, action) {
+    const e = this.ed;
+    setTimeout(() => {
+      if (this.ed === e && !this.confirm) this.confirm = { title, text, ok, cancel: 'Continuer la saisie', action };
+    });
+  },
+  dropEditor() {
     previewAbort?.abort();
     clearTimeout(previewTimer);
     this.ed = null;
@@ -377,7 +408,7 @@ export const editor = () => ({
     }
   },
 
-  async editorMode(mode) {
+  async editorMode(mode, sure = false) {
     const e = this.ed;
     // The latest choice wins: a late answer for the text does not undo a return
     // to the form, even when the form was still shown
@@ -388,6 +419,7 @@ export const editor = () => ({
       try { text = (await api('POST', '/api/render', this.readSpec())).text; } catch { /* incomplete form: current text */ }
       if (this.ed !== e || e.modeSeq !== seq) return;
       if (text != null) e.raw = text;
+      e.rawBase = e.raw;
       e.mode = 'text';
     } else {
       if (e.site && !e.site.spec) {
@@ -395,6 +427,9 @@ export const editor = () => ({
         return;
       }
       // The edited text is not read back by the form: it starts again from its own values
+      if (!sure && this.edTextChanged()) {
+        return this.edAsk('Revenir au formulaire ?', 'Le formulaire ne relit pas le texte : ce que vous y avez modifié sera perdu.', 'Revenir au formulaire', () => this.editorMode('form', true));
+      }
       e.mode = 'form';
       this.previewSoon();
     }
@@ -412,7 +447,7 @@ export const editor = () => ({
       else await api('POST', '/api/sites', { ...body, name: e.name.trim() });
       this.toast(`${e.site ? 'Site modifié' : 'Site créé'} · Caddy rechargé`);
       e.saving = false;
-      if (this.ed === e) this.closeEditor();
+      if (this.ed === e) this.dropEditor();
       await this.refreshSites();
     } catch (err) {
       e.error = err.message;
@@ -443,7 +478,7 @@ export const editor = () => ({
       else await api('POST', '/api/ports', body);
       this.toast(`${body.name} : port ${body.port}/${this.portProto(body)} enregistré · Caddy rechargé`);
       e.saving = false;
-      if (this.ed === e) this.closeEditor();
+      if (this.ed === e) this.dropEditor();
       if (this.conn !== 'on') await this.loadPorts();
     } catch (err) {
       e.error = err.message;

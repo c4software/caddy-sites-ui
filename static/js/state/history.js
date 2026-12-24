@@ -86,7 +86,7 @@ export const history = () => ({
       h.busy = false;
       this.hist = null;
       // The editor under it holds the file as it was: closed, to be opened again
-      this.closeEditor();
+      this.dropEditor();
       if (h.server === this.server) await this.refreshSites();
       if (this.view === 'reglages') this.settingsEnter();
       if (this.view === 'sauvegardes') await Promise.all([this.loadBackupStatus(), this.bkLoad()]);

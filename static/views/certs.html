@@ -53,7 +53,7 @@
             </div>
             <div class="w-full sm:w-64">
               <div class="flex justify-between text-xs text-neutral-500"><span x-text="certDate(c.not_before, c)"></span><span x-text="certDate(c.not_after, c)"></span></div>
-              <div class="mt-1 h-1.5 rounded-full bg-neutral-800 overflow-hidden"><div class="h-full rounded-full" :class="certState(c)[1].replace('text-', 'bg-')" :style="{ width: certLife(c) + '%' }"></div></div>
+              <div class="mt-1 h-1.5 rounded-full bg-neutral-800 overflow-hidden"><div class="h-full rounded-full" :class="certState(c)[2]" :style="{ width: certLife(c) + '%' }"></div></div>
             </div>
             <div class="ml-auto sm:w-20 text-right" :title="certState(c)[0]">
               <div class="text-lg font-semibold tabular-nums leading-none" :class="certState(c)[1]" x-text="certLeft(c)"></div>

@@ -1,6 +1,7 @@
 // Settings view: snippet of each form option, access restrictions, snippets.
 
 import { ApiError, api } from '../lib/api.js';
+import { formsOf, keepTyped } from '../lib/forms.js';
 import { store, stored } from '../lib/format.js';
 
 export const ROLES = [
@@ -102,19 +103,15 @@ export const settings = () => ({
   /** Being edited */
   set: { roles: {}, access: [], snippets: [], newAccess: { name: '', label: '', ranges: '' }, unlimited: '', newSnip: { name: '', text: '', auto: true } },
 
-  async loadSettings() {
+  /** `saved`, after a change: the form it came from. What is being typed in the others stays */
+  async loadSettings(saved = '') {
     const st = await api('GET', '/api/settings');
+    const next = formsOf(st);
+    const clash = saved && this.settings ? keepTyped(next, formsOf(this.settings), this.set, saved) : [];
     this.settings = st;
     this.info.snippets = st.roles;
-    const ranges = (name) => st.snippets.find((x) => x.name === name)?.ranges;
-    this.set.roles = { tls: st.roles.tls, tls_no_hsts: st.roles.tls_no_hsts, sso: st.roles.sso, public: st.roles.public, public_skip: st.roles.public_skip || '' };
-    this.set.access = st.roles.access.map((a) => {
-      const r = ranges(a.snippet);
-      const exists = st.snippets.some((x) => x.name === a.snippet);
-      return { snippet: a.snippet, label: a.label, editable: !exists || !!r, ranges: (r || []).join('\n') };
-    });
-    this.set.snippets = st.snippets.map((x) => ({ ...x }));
-    this.set.unlimited = (st.unlimited?.entries || []).join('\n');
+    Object.assign(this.set, next);
+    if (clash.length) this.toast(`${clash.join(', ')} : modifié aussi par cet enregistrement`, new ApiError('Votre saisie en cours est gardée ; l’enregistrer telle quelle annulerait ce changement.', ''));
   },
 
   async settingsEnter() {
@@ -177,11 +174,11 @@ export const settings = () => ({
     return u.length ? `utilisé par ${u.join(', ')}` : 'utilisé par aucun site';
   },
 
-  async settingsRun(fn, done) {
+  async settingsRun(fn, done, saved = 'other') {
     try {
       await fn();
       this.toast(done);
-      await this.loadSettings();
+      await this.loadSettings(saved);
       await this.refreshSites();
     } catch (e) {
       this.toast(e.message, e);
@@ -195,7 +192,7 @@ export const settings = () => ({
   },
 
   saveRoles() {
-    return this.settingsRun(() => api('PUT', '/api/settings', { ...this.set.roles, access: this.settings.roles.access }), 'Briques enregistrées');
+    return this.settingsRun(() => api('PUT', '/api/settings', { ...this.set.roles, access: this.settings.roles.access }), 'Briques enregistrées', 'roles');
   },
 
   saveAccess(a) {
@@ -203,12 +200,12 @@ export const settings = () => ({
     return this.settingsRun(() => (a.editable
       ? api('PUT', `/api/access/${encodeURIComponent(a.snippet)}`, { label, ranges: lines(a.ranges) })
       : api('PUT', '/api/settings', this.rolesPayload(this.settings.roles.access.map((x) => (x.snippet === a.snippet ? { ...x, label } : x))))),
-    `${a.snippet} enregistré`);
+    `${a.snippet} enregistré`, `access:${a.snippet}`);
   },
 
   /** Addresses the rate limit of the protection snippets leaves alone */
   saveUnlimited() {
-    return this.settingsRun(() => api('PUT', '/api/unlimited', { ips: lines(this.set.unlimited) }), 'Adresses sans limite enregistrées');
+    return this.settingsRun(() => api('PUT', '/api/unlimited', { ips: lines(this.set.unlimited) }), 'Adresses sans limite enregistrées', 'unlimited');
   },
 
   /** What saving does to a protection snippet's zones */
@@ -253,7 +250,7 @@ export const settings = () => ({
   },
 
   saveSnippet(x) {
-    return this.settingsRun(() => api('PUT', `/api/snippets/${encodeURIComponent(x.name)}`, { text: x.body }), `${x.name} enregistré · Caddy rechargé`);
+    return this.settingsRun(() => api('PUT', `/api/snippets/${encodeURIComponent(x.name)}`, { text: x.body }), `${x.name} enregistré · Caddy rechargé`, `snippets:${x.name}`);
   },
 
   deleteSnippet(x) {
