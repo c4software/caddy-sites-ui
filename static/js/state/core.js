@@ -2,7 +2,7 @@
 // confirmation dialog and display helpers.
 
 import { ALL, ApiError, api, apiAll, apiUrl, setServer, toLogin } from '../lib/api.js';
-import { CLASSES, decode, store, stored, blocked, clock, covers, dateTime, hostKey, num, size, statusClass, where } from '../lib/format.js';
+import { CLASSES, decode, store, stored, stopped, clock, covers, dateTime, hostKey, num, size, statusClass, where } from '../lib/format.js';
 import { MAX_EVENTS, live, nextId } from '../lib/live.js';
 import { geomap } from '../views/geomap.js';
 import { graph } from '../views/graph.js';
@@ -450,7 +450,7 @@ export const core = () => ({
         const counts = live.counts.get(srv);
         const c = counts.get(h) || { total: 0, blocked: 0, errors: 0 };
         c.total++;
-        if (blocked(ev.status)) c.blocked++;
+        if (stopped(ev)) c.blocked++;
         if (ev.status >= 500) c.errors++;
         counts.set(h, c);
         live.dirty = true;

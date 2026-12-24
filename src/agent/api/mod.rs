@@ -254,6 +254,22 @@ mod tests {
         assert!(!v.to_string().contains("invalid"), "{v}");
         let (_, s) = call(&r, "GET", "/api/status", &serde_json::Value::Null).await;
         assert_eq!(s["refused_5min"], json!(2502));
+
+        // The local network left out, on demand; an application's 403 never counted
+        std::fs::write(dir.join("sites/intranet.caddy"), "intranet.example {\n}\n").unwrap();
+        let refused = |ip: &str, host: &str, status: u16, more: &str| app.logs.feed(&format!(r#"{{"ts":{t},"request":{{"remote_ip":"{ip}","host":"{host}","method":"GET","uri":"/"}},"status":{status}{more}}}"#));
+        for (ip, host) in [("192.168.1.5", "intranet.example"), ("100.64.0.3", "intranet.example"), ("203.0.113.9", "cloud.example")] {
+            refused(ip, host, 403, "");
+            refused(ip, host, 429, r#","resp_headers":{"Via":["1.1 Caddy"]}"#);
+        }
+        let (_, v) = measured("").await;
+        assert_eq!((&v["refused"], &v["total"]), (&json!(2505), &json!(2634)));
+        assert_eq!((&v["refused_sites"], &v["total_sites"]), (&json!(["cloud", "intranet"]), &json!(["cloud", "intranet"])));
+        let (_, s) = call(&r, "GET", "/api/status", &serde_json::Value::Null).await;
+        assert_eq!(s["refused_5min"], json!(2505));
+        let (_, v) = measured("?nolocal=true").await;
+        assert_eq!((&v["refused"], &v["total"]), (&json!(2503), &json!(2600)));
+        assert_eq!((&v["refused_sites"], &v["total_sites"]), (&json!(["cloud"]), &json!(["cloud"])));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

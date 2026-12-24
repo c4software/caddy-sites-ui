@@ -459,7 +459,7 @@ run. It gives that tool what it sees, at `GET /api/status`:
 - `down`: targets of enabled sites that do not answer the TCP check (none when `HEALTH_INTERVAL=0`). The checks
   go on for 15 minutes after a read; when the state is older than two intervals, the read checks first (a few
   seconds at most), so poll at least every 15 minutes, with a timeout of 25 s (the central waits up to 20 s for its agents);
-- `errors_5min`, `refused_5min`: server errors (5xx) and requests refused by Caddy over the last 5
+- `errors_5min`, `refused_5min`: server errors (5xx) and requests refused by Caddy itself over the last 5
   minutes, all hosts, from the access log; `errors` splits the 5xx by enabled site (`ready` is false while the history is still being read at startup);
 - `certs`: certificates in use, `state` `expiring` or `expired`, `not_after` in seconds;
 - `failing`: hosts of enabled sites with no certificate, or one late to renew, that Caddy fails to obtain,
@@ -536,13 +536,15 @@ its own, over the last minutes (5 by default, 15 at most):
 
 | Threshold | Counts | Default |
 | --- | --- | --- |
-| Requêtes refusées | requests refused by Caddy, all sites: connection closed, 403, 429 | 500 |
+| Requêtes refusées | requests refused by Caddy itself, all sites: connection closed, 403, 429. An application's own 403 or 429 is not one (told by the `Via` header Caddy adds to what it relays) | 500 |
 | Échecs d'une même adresse | failed requests of one public address: refused, 404 and other 4xx, but 401 (a registry's login starts with one). The addresses without rate limit (*Réglages › Accès*) are left out | 200 |
 | Adresses bannies par CrowdSec | addresses its engine banned: neither by hand nor from a list | 10 |
 | Trafic total | all requests: the only one that sees a flood served normally | 20 000 |
 
 The page shows each server's current figures next to the thresholds, alerts on or off: set them from there. 0
-turns one off. The thresholds crossed at the same time make one message; each is told again at most every 60
+turns one off. **Ignorer le réseau local** (off by default) leaves the private networks and Tailscale out of
+*Requêtes refusées* and *Trafic total*; keep it off when a router or a proxy hides the visitors' addresses, or
+nothing would be counted. The thresholds crossed at the same time make one message; each is told again at most every 60
 minutes (5 to 1440) while it goes on. A sending that fails is tried again a minute later, and shown on the page.
 
 **Certificats** (on with the alerts, one box to leave them out) makes a message of its own, once a day while it
@@ -558,7 +560,7 @@ are read from Caddy's log through the Docker API: an agent without `DOCKER_HOST`
   *Salon* names a channel (`#alertes`), for Slack's older webhooks only: an app's has its own, chosen when created.
 - Like the rest of the settings, whoever reaches a central without a login can change them (see [Login](#login)).
 - Update the agents too: one older than 1.11 tells nothing (the tab says so), 1.11 tells its attacks but not its
-  certificates.
+  certificates; before 1.13, an application's 403 and 429 count as refused and the local network is never left out.
 
 Home Assistant receives `title`, `message`, `server`, `rules` (`refused`, `address`, `bans`, `traffic`; `certs`
 alone for the certificates), `test` and `ts`. An automation passes the message on, here to Telegram (*Settings ›

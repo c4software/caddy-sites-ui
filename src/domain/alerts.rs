@@ -26,7 +26,7 @@ pub struct Measure {
     /// False while the agent still reads the log's history
     pub ready: bool,
     pub total: u64,
-    /// Refused by Caddy: connection closed, 403, 429
+    /// Refused by Caddy itself: connection closed, 403, 429 (not the applications')
     pub refused: u64,
     /// Names of the sites with the most requests refused, and the most requests
     pub refused_sites: Vec<String>,

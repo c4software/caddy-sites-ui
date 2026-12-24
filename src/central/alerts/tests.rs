@@ -111,7 +111,7 @@ async fn told_once_then_each_new_rule() {
         assert_eq!(got.len(), 2);
         assert_eq!((&got[1]["server"], &got[1]["rules"], &got[1]["test"]), (&json!("maison"), &json!(["refused", "address"]), &json!(false)));
         assert!(got[1]["message"].as_str().unwrap().contains("192.0.2.7 (BR) : 60"), "{}", got[1]);
-        assert_eq!(world.asked.locked()[0], "/api/attack?minutes=5");
+        assert_eq!(world.asked.locked()[0], "/api/attack?minutes=5&nolocal=false");
     }
     // A flood on top: told, the others not again
     world.measure.locked()["total"] = json!(5000);
@@ -182,15 +182,19 @@ async fn certificates_in_a_message_of_their_own() {
     world.measure.locked()["certs"] = certs;
     central.look_for_attacks().await;
     assert_eq!(world.received.locked().len(), 6);
-    // Saved by a page of 1.11: the channel and the certificates left as they are
+    // Saved by an older page: what it does not know is left as it is
     let mut old = form(None);
     old["certs"] = json!(false);
     old["channel"] = json!(" #alertes ");
+    old["nolocal"] = json!(true);
     put(old.clone()).await;
-    old.as_object_mut().unwrap().retain(|k, _| k != "certs" && k != "channel");
+    old.as_object_mut().unwrap().retain(|k, _| !["certs", "channel", "nolocal"].contains(&k.as_str()));
     put(old).await;
     let s = central.alerts.settings.reading().clone();
-    assert_eq!((s.certs, s.channel.as_str()), (false, "#alertes"));
+    assert_eq!((s.certs, s.nolocal, s.channel.as_str()), (false, true, "#alertes"));
+    // Asked of the agents as saved
+    central.look_for_attacks().await;
+    assert_eq!(world.asked.locked().last().unwrap(), "/api/attack?minutes=5&nolocal=true");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -279,8 +283,9 @@ async fn the_address_stays_here() {
 async fn figures_with_the_alerts_off() {
     let (dir, _, router, world, _) = world("alerts-measures").await;
     *world.measure.locked() = json!({ "ready": true, "total": 7, "refused_sites": ["a\u{7}b"], "address": { "ip": "nope", "count": 3 } });
-    let (st, v) = call(&router, "GET", "/api/alerts/measures?minutes=99", &json!(null)).await;
+    let (st, v) = call(&router, "GET", "/api/alerts/measures?minutes=99&nolocal=true", &json!(null)).await;
     assert_eq!((st, &v["minutes"], &v["servers"][0]["measure"]["total"]), (StatusCode::OK, &json!(15), &json!(7)));
+    assert_eq!(world.asked.locked()[0], "/api/attack?minutes=15&nolocal=true");
     assert_eq!((&v["servers"][0]["measure"]["address"], &v["servers"][0]["measure"]["refused_sites"]), (&json!(null), &json!(["a?b"])));
     assert_eq!((&v["servers"][1]["outdated"], &v["servers"][0]["error"]), (&json!(true), &json!(null)));
     std::fs::remove_dir_all(&dir).unwrap();
@@ -293,11 +298,11 @@ async fn another_protocol_is_not_read() {
     let (dir, central, _, world, _) = world("alerts-protocol").await;
     *world.measure.locked() = json!({ "ready": true, "total": 7 });
     world.api.store(99, Ordering::Relaxed);
-    let read = central.measure(&central.servers[0], 5).await;
+    let read = central.measure(&central.servers[0], 5, false).await;
     assert!(read.is_err_and(|e| e.outdated && e.message.contains("protocole 99")));
     assert!(world.asked.locked().is_empty(), "its figures are not asked for");
     world.api.store(0, Ordering::Relaxed);
-    let read = central.measure(&central.servers[0], 5).await;
+    let read = central.measure(&central.servers[0], 5, false).await;
     assert!(read.is_ok_and(|m| m.total == 7), "an agent back in line is read");
     std::fs::remove_dir_all(&dir).unwrap();
 }

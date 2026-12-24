@@ -165,7 +165,7 @@ impl Central {
 
     async fn look_at(&self, srv: &Server, s: &Settings, turn: u64) {
         let name = &srv.cfg.name;
-        let m = match self.measure(srv, s.minutes).await {
+        let m = match self.measure(srv, s.minutes, s.nolocal).await {
             Ok(m) => m,
             Err(e) => {
                 let mut book = self.alerts.told.locked();
@@ -219,8 +219,9 @@ impl Central {
         }
     }
 
-    /// An agent's figures over the last minutes
-    async fn measure(&self, s: &Server, minutes: i64) -> Result<Measure, Unread> {
+    /// An agent's figures over the last minutes, with or without its local
+    /// network (an agent older than 1.13 counts it all the same)
+    async fn measure(&self, s: &Server, minutes: i64, nolocal: bool) -> Result<Measure, Unread> {
         // Never looked at, or seen with another protocol: checked first (nobody
         // else does while the central is unused), and left alone if it has one
         let unsure = {
@@ -234,7 +235,7 @@ impl Central {
                 return Err(Unread { outdated: seen.incompatible, message: seen.error.clone() });
             }
         }
-        let v = proxy::read_json(self, s, &format!("/api/attack?minutes={minutes}"), READ_WAIT, 1 << 16).await.map_err(|e| {
+        let v = proxy::read_json(self, s, &format!("/api/attack?minutes={minutes}&nolocal={nolocal}"), READ_WAIT, 1 << 16).await.map_err(|e| {
             let outdated = e.status == Some(axum::http::StatusCode::NOT_FOUND);
             Unread { outdated, message: if outdated { "agent trop ancien pour les alertes, mettez-le à jour".into() } else { e.message } }
         })?;

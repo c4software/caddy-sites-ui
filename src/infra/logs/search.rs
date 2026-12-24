@@ -109,7 +109,7 @@ mod tests {
     fn ev(ts: f64, status: u16, path: &str, kind: &'static str) -> Event {
         Event {
             ts, ip: "203.0.113.7".into(), kind, host: "app.example.com".into(), method: "GET".into(), path: path.into(),
-            status, ms: 1.0, size: 0, ua: "curl".into(), cc: "FR".into(), country: "France".into(), city: "Paris".into(), lat: None, lon: None,
+            status, by_app: false, ms: 1.0, size: 0, ua: "curl".into(), cc: "FR".into(), country: "France".into(), city: "Paris".into(), lat: None, lon: None,
         }
     }
 

@@ -32,19 +32,26 @@ pub struct IpStat {
 #[derive(Debug, Clone, Copy, Default, Serialize)]
 pub struct Bucket {
     pub total: u64,
-    /// Refused by Caddy: connection closed, 403, 429
+    /// Refused by Caddy (`crate::domain::stats::refused`)
     pub blocked: u64,
     /// 5xx
     pub errors: u64,
+    /// Of `total` and `blocked`, those of public addresses (for the alerts)
+    #[serde(skip)]
+    pub public: u64,
+    #[serde(skip)]
+    pub public_blocked: u64,
 }
 
 impl Bucket {
-    fn count(&mut self, status: u16) {
+    fn count(&mut self, status: u16, by_app: bool, public: bool) {
+        let refused = u64::from(crate::domain::stats::refused(status, by_app));
         self.total += 1;
-        match status {
-            0 | 403 | 429 => self.blocked += 1,
-            500.. => self.errors += 1,
-            _ => {}
+        self.blocked += refused;
+        self.errors += u64::from(status >= 500);
+        if public {
+            self.public += 1;
+            self.public_blocked += refused;
         }
     }
 
@@ -52,6 +59,8 @@ impl Bucket {
         self.total += b.total;
         self.blocked += b.blocked;
         self.errors += b.errors;
+        self.public += b.public;
+        self.public_blocked += b.public_blocked;
     }
 }
 
@@ -113,7 +122,7 @@ impl Logs {
 
     /// One request (or connection relayed) counted, kept and sent to the pages
     pub(super) fn handle_parsed(&self, p: Parsed, live: bool) {
-        let Parsed { l, ip_text, ip, host, method, path, ua } = p;
+        let Parsed { l, by_app, ip_text, ip, host, method, path, ua } = p;
         let known = self.known.locked().clone();
         let keep = |h: &str| known.contains(h);
         let kind = kind(&ip);
@@ -156,6 +165,7 @@ impl Logs {
             method,
             path,
             status: l.status,
+            by_app,
             ms: (l.duration * 1000.0 * 10.0).round() / 10.0,
             size: l.size,
             ua,
@@ -168,7 +178,7 @@ impl Logs {
 
         if l.ts > now() - 86400.0 {
             let minute = crate::util::time::slot(l.ts, 60);
-            agg.minutes.entry(minute).or_default().count(l.status);
+            agg.minutes.entry(minute).or_default().count(l.status, by_app, kind == "public");
             if agg.hosts.len() >= MAX_HOSTS && !agg.hosts.contains_key(&host) {
                 // The host seen least recently makes room, one that is no
                 // site's: made-up hosts of a scanner replace each other, the sites stay
@@ -190,12 +200,12 @@ impl Logs {
                 }
             }
             if agg.hosts.len() < MAX_HOSTS || agg.hosts.contains_key(&host) {
-                agg.hosts.entry(host).or_default().entry(minute).or_default().count(l.status);
+                agg.hosts.entry(host).or_default().entry(minute).or_default().count(l.status, by_app, kind == "public");
             }
         }
         if l.ts > now() - self.cfg.backlog_days as f64 * 86400.0 {
             let country = if kind == "public" { ev.cc.as_str() } else { kind };
-            let r = crate::domain::stats::Request { ts: l.ts, status: l.status, ms: ev.ms, bytes: l.size, path: &ev.path, ip: &ev.ip, country };
+            let r = crate::domain::stats::Request { ts: l.ts, status: l.status, by_app, ms: ev.ms, bytes: l.size, path: &ev.path, ip: &ev.ip, country };
             agg.detail.add(&ev.host, &r, &keep);
         }
         if live {

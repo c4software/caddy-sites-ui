@@ -31,6 +31,10 @@
           <label class="block w-48"><span class="block text-xs text-neutral-400">Rappel au plus tôt après (minutes)</span><input type="number" min="5" max="1440" x-model.number="atkForm.repeat" class="mt-1 w-full inp"></label>
           <button type="button" @click="loadAtkNow()" :disabled="!atkNow" class="btn ml-auto">Mesurer à nouveau</button>
         </div>
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-neutral-800 pt-3">
+          <label class="flex-1 min-w-64" for="atk-nolocal"><span class="block text-sm text-neutral-200">Ignorer le réseau local</span><span class="block text-xs text-neutral-500">requêtes refusées et trafic total des adresses publiques seulement, sans le réseau privé ni Tailscale ; à laisser décoché si une box ou un proxy cache l’adresse des visiteurs</span></label>
+          <label class="switch"><input type="checkbox" id="atk-nolocal" x-model="atkForm.nolocal" @change="loadAtkNow()"><span></span></label>
+        </div>
         <div class="divide-y divide-neutral-800 border-t border-neutral-800">
           <template x-for="r in ATK_RULES" :key="r.key">
             <div class="flex flex-wrap items-center gap-x-4 gap-y-1 py-3">

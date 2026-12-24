@@ -32,9 +32,15 @@ pub struct Hour {
     pub countries: HashMap<String, u64>,
 }
 
-pub fn class_index(status: u16) -> usize {
+/// Refused by Caddy itself: connection closed, 403, 429, unless the
+/// application behind it gave that answer
+pub fn refused(status: u16, by_app: bool) -> bool {
+    status == 0 || matches!(status, 403 | 429) && !by_app
+}
+
+fn class_index(status: u16, by_app: bool) -> usize {
     match status {
-        0 | 403 | 429 => 3,
+        _ if refused(status, by_app) => 3,
         100..=299 => 0,
         300..=399 => 1,
         400..=499 => 2,
@@ -59,6 +65,8 @@ fn bump(map: &mut HashMap<String, u64>, key: &str) {
 pub struct Request<'a> {
     pub ts: f64,
     pub status: u16,
+    /// A 403 or 429 of the application's own
+    pub by_app: bool,
     pub ms: f64,
     pub bytes: u64,
     pub path: &'a str,
@@ -169,7 +177,7 @@ impl Detail {
         let h = hours.entry(crate::util::time::slot(r.ts, 3600) * 3600).or_default();
         h.total += 1;
         h.bytes += r.bytes;
-        h.classes[class_index(r.status)] += 1;
+        h.classes[class_index(r.status, r.by_app)] += 1;
         let i = DUR_EDGES.iter().position(|e| r.ms <= *e).unwrap_or(DUR_EDGES.len());
         h.dur[i] += 1;
         bump(&mut h.paths, r.path);
@@ -264,7 +272,7 @@ mod tests {
 
     fn req(ts: f64, status: u16, ms: f64, path: &str, ip: &str) -> Request<'static> {
         let leak = |s: &str| -> &'static str { Box::leak(s.to_string().into_boxed_str()) };
-        Request { ts, status, ms, bytes: 100, path: leak(path), ip: leak(ip), country: "FR" }
+        Request { ts, status, by_app: false, ms, bytes: 100, path: leak(path), ip: leak(ip), country: "FR" }
     }
 
     #[test]
@@ -289,13 +297,17 @@ mod tests {
         d.prune(t0 + 3600);
         assert_eq!(d.report(&["a".into()], t0, t0 + 7200).total, 1);
         assert!(!d.hosts.contains_key("b"));
+        // The application's own 403 and 429 are client errors, not Caddy's refusals
+        d.add("c", &Request { by_app: true, ..req(t0 as f64, 403, 1.0, "/", "1.1.1.1") }, &|_| false);
+        d.add("c", &Request { by_app: true, ..req(t0 as f64, 429, 1.0, "/", "1.1.1.1") }, &|_| false);
+        assert_eq!(d.report(&["c".into()], t0, t0).classes, [0, 0, 2, 0, 0]);
     }
 
     #[test]
     fn wildcards_relocation_and_empty_periods() {
         let mut d = Detail::default();
         let t0 = 1_000_000 * 3600;
-        let r = |ip, country| Request { ts: t0 as f64 + 5.0, status: 200, ms: 1.0, bytes: 1, path: "/", ip, country };
+        let r = |ip, country| Request { ts: t0 as f64 + 5.0, status: 200, by_app: false, ms: 1.0, bytes: 1, path: "/", ip, country };
         d.add("a.example.com", &r("1.1.1.1", "?"), &|_| false);
         d.add("a.example.com", &r("1.1.1.1", "?"), &|_| false);
         d.add("b.example.com", &r("2.2.2.2", "?"), &|_| false);

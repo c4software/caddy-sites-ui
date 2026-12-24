@@ -2,7 +2,7 @@
 // requests as moving dots. Mounted when the view is shown; the animation and
 // the listeners stop when it is left.
 
-import { CLASSES, KIND, ago, blocked, flag, now, num, regionName, statusClass } from '../lib/format.js';
+import { CLASSES, KIND, ago, flag, now, num, regionName, statusClass, stopped } from '../lib/format.js';
 import { live } from '../lib/live.js';
 import { isLight } from '../lib/theme.js';
 
@@ -157,7 +157,7 @@ export const graph = {
     const k = this.clientKey(ev, o.group);
     const client = this.node(k.id, { type: 'client', kind: o.group === 'kind' || ev.kind !== 'public' ? ev.kind : 'public', label: k.label, full: k.full, sub: k.sub }, ev.ts);
     this.link(client, caddy, ev.ts);
-    const refused = blocked(ev.status);
+    const refused = stopped(ev);
     let site = null;
     if (!refused || ev.status === 403) {
       site = this.node(`s:${ev.host}`, { type: 'site', label: this.ui.shortHost(ev.host), full: ev.host }, ev.ts, caddy);

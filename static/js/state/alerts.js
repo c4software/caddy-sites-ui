@@ -7,7 +7,7 @@ import { ago, num } from '../lib/format.js';
 
 /** Thresholds: key, label, what is counted, the figure of a measure */
 const RULES = [
-  { key: 'refused', label: 'Requêtes refusées', help: 'par Caddy, tous sites : connexion fermée, 403, 429', of: (m) => m.refused },
+  { key: 'refused', label: 'Requêtes refusées', help: 'par Caddy lui-même, tous sites : connexion fermée, 403, 429 ; les 403 et 429 d’une application n’en sont pas', of: (m) => m.refused },
   { key: 'address', label: 'Échecs d’une même adresse', help: 'publique : refus, 404 et autres erreurs 4xx, sauf 401 ; les adresses « sans limite de débit » sont ignorées', of: (m) => (m.address ? m.address.count : 0) },
   { key: 'bans', label: 'Adresses bannies par CrowdSec', help: 'par son moteur, sans les bans à la main ni les listes', of: (m) => m.bans, none: 'CrowdSec non relié' },
   { key: 'traffic', label: 'Trafic total', help: 'toutes les requêtes : voit aussi une avalanche servie normalement', of: (m) => m.total },
@@ -24,7 +24,7 @@ export const alerts = () => ({
   ATK_RULES: RULES,
   /** As read from the central, the form, the servers' figures */
   atk: null,
-  atkForm: { enabled: false, format: 'home_assistant', url: '', forget: false, channel: '', minutes: 5, repeat: 60, refused: 0, address: 0, bans: 0, traffic: 0, certs: true },
+  atkForm: { enabled: false, format: 'home_assistant', url: '', forget: false, channel: '', minutes: 5, repeat: 60, refused: 0, address: 0, bans: 0, traffic: 0, nolocal: false, certs: true },
   atkNow: null,
   atkBusy: '',
   /** Result of the last test: { ok, error } */
@@ -39,7 +39,7 @@ export const alerts = () => ({
       const c = await api('GET', '/api/alerts');
       if (seq !== this.atkLoadSeq) return;
       this.atk = c;
-      this.atkForm = { enabled: c.enabled, format: c.format, url: '', forget: false, channel: c.channel, minutes: c.minutes, repeat: c.repeat, certs: c.certs, ...c.thresholds };
+      this.atkForm = { enabled: c.enabled, format: c.format, url: '', forget: false, channel: c.channel, minutes: c.minutes, repeat: c.repeat, nolocal: !!c.nolocal, certs: c.certs, ...c.thresholds };
       this.atkTest = null;
     } catch (e) {
       if (seq === this.atkLoadSeq) this.toast('Réglage des alertes illisible', e);
@@ -48,12 +48,12 @@ export const alerts = () => ({
     this.loadAtkNow();
   },
 
-  /** The figures over the window of the form */
+  /** The figures over the window of the form, with or without the local network as it says */
   async loadAtkNow() {
     const seq = ++this.atkSeq;
     this.atkNow = null;
     try {
-      const r = await api('GET', `/api/alerts/measures?minutes=${Math.round(Number(this.atkForm.minutes)) || 5}`);
+      const r = await api('GET', `/api/alerts/measures?minutes=${Math.round(Number(this.atkForm.minutes)) || 5}&nolocal=${this.atkForm.nolocal}`);
       if (seq === this.atkSeq) this.atkNow = r.servers;
     } catch (e) {
       if (seq !== this.atkSeq) return;
@@ -134,7 +134,7 @@ export const alerts = () => ({
   async atkSave() {
     const f = this.atkForm;
     const int = (n) => Math.max(0, Math.round(Number(n) || 0));
-    const body = { enabled: f.enabled, format: f.format, channel: this.atkChannel(), certs: f.certs, minutes: int(f.minutes), repeat: int(f.repeat), thresholds: { refused: int(f.refused), address: int(f.address), bans: int(f.bans), traffic: int(f.traffic) } };
+    const body = { enabled: f.enabled, format: f.format, channel: this.atkChannel(), nolocal: f.nolocal, certs: f.certs, minutes: int(f.minutes), repeat: int(f.repeat), thresholds: { refused: int(f.refused), address: int(f.address), bans: int(f.bans), traffic: int(f.traffic) } };
     if (!this.atkKept()) body.url = f.url;
     this.atkBusy = 'save';
     try {

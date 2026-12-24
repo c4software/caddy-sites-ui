@@ -19,6 +19,9 @@ use std::collections::HashMap;
 #[derive(Deserialize)]
 pub struct Window {
     minutes: Option<i64>,
+    /// Public addresses only
+    #[serde(default)]
+    nolocal: bool,
 }
 
 pub async fn get(State(app): Shared, Query(w): Query<Window>) -> ApiResult {
@@ -28,16 +31,18 @@ pub async fn get(State(app): Shared, Query(w): Query<Window>) -> ApiResult {
     let from = now / 60 - minutes;
     let list = app.site_list().map_err(|e| internal("sites illisibles", e))?;
     let spared: Vec<Range> = unlimited::entries(&app).iter().filter_map(|r| Range::parse(r)).collect();
+    let total = |b: &Bucket| if w.nolocal { b.public } else { b.total };
+    let refused = |b: &Bucket| if w.nolocal { b.public_blocked } else { b.blocked };
     let mut m = {
         let agg = app.logs.agg.locked();
         let all = since(&agg.minutes, from);
         let sites = site_counts(&agg, &list, from);
         Measure {
             ready: !app.logs.loading.load(std::sync::atomic::Ordering::Relaxed),
-            total: all.total,
-            refused: all.blocked,
-            refused_sites: top(&sites, |b| b.blocked),
-            total_sites: top(&sites, |b| b.total),
+            total: total(&all),
+            refused: refused(&all),
+            refused_sites: top(&sites, refused),
+            total_sites: top(&sites, total),
             address: worst(&agg, from, &spared),
             ..Default::default()
         }

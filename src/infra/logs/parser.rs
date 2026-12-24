@@ -18,6 +18,9 @@ pub struct Event {
     /// Path without the query string (it may hold tokens)
     pub path: String,
     pub status: u16,
+    /// A 403 or 429 the application gave, not Caddy
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub by_app: bool,
     pub ms: f64,
     pub size: u64,
     pub ua: String,
@@ -62,12 +65,31 @@ pub(super) struct Headers {
 /// One access log line, read
 pub struct Parsed {
     pub(super) l: Line,
+    pub(super) by_app: bool,
     pub ip_text: String,
     pub ip: IpAddr,
     pub host: String,
     pub method: String,
     pub path: String,
     pub ua: String,
+}
+
+/// Whether the application behind Caddy gave this answer: Caddy's proxy adds
+/// `Via` to what it relays, not to what it answers itself. Told by the
+/// response's headers only (a client writes what it likes in its own); not in
+/// the log (an older Caddy, a filter), the answer counts as Caddy's
+fn relayed(line: &str) -> bool {
+    #[derive(Deserialize)]
+    struct Answer {
+        resp_headers: Relay,
+    }
+    #[derive(Deserialize)]
+    struct Relay {
+        #[serde(rename = "Via")]
+        via: Vec<String>,
+    }
+    // Read a second time only when the name is there at all
+    line.contains("\"Via\"") && serde_json::from_str::<Answer>(line).is_ok_and(|a| !a.resp_headers.via.is_empty())
 }
 
 pub fn parse_line(line: &str) -> Option<Parsed> {
@@ -91,6 +113,7 @@ pub fn parse_line(line: &str) -> Option<Parsed> {
         method: cut(r.method, 16),
         ip_text,
         ip,
+        by_app: matches!(l.status, 403 | 429) && relayed(line),
         l,
     })
 }
@@ -107,6 +130,7 @@ impl Parsed {
             method: self.method,
             path: self.path,
             status: self.l.status,
+            by_app: self.by_app,
             ms: (self.l.duration * 1000.0 * 10.0).round() / 10.0,
             size: self.l.size,
             ua: self.ua,
@@ -191,6 +215,7 @@ impl L4 {
                 let udp = l.network.starts_with("udp");
                 Some(Parsed {
                     l: Line { ts: l.ts, request: None, status, duration: l.duration.max(0.0), size: l.written },
+                    by_app: false,
                     ip_text,
                     ip,
                     host: l4_host(&l.network, port),
@@ -284,6 +309,28 @@ mod tests {
         assert_eq!(line_ts(r#"{"level":"info","ts":1796657539.42,"x":1}"#), Some(1_796_657_539.42));
         assert_eq!(line_ts(r#"{"ts": 1.5e9}"#), Some(1.5e9));
         assert_eq!(line_ts(r#"{"level":"info"}"#), None);
+    }
+
+    #[test]
+    fn who_refused() {
+        let read = |status: u16, req: &str, rest: &str| {
+            let l = format!(r#"{{"ts":1.0,"request":{{"remote_ip":"192.0.2.1","host":"a.example","uri":"/","headers":{req}}},"status":{status}{rest}}}"#);
+            let p = parse_line(&l).unwrap();
+            let by_app = p.by_app;
+            // The page is told only when it is so
+            let ev = serde_json::to_value(p.event(Place::default())).unwrap();
+            assert_eq!(ev.get("by_app"), by_app.then_some(&serde_json::Value::Bool(true)));
+            by_app
+        };
+        let via = r#","resp_headers":{"Server":["nginx"],"Via":["1.1 Caddy"]}"#;
+        assert!(read(403, "{}", via) && read(429, "{}", via));
+        assert!(!read(404, "{}", via), "of use for a refusal only");
+        assert!(!read(403, "{}", r#","resp_headers":{"Server":["Caddy"]}"#));
+        // Written by the client: tells nothing
+        assert!(!read(403, r#"{"Via":["1.1 Caddy"]}"#, r#","resp_headers":{"Server":["Caddy"]}"#));
+        // Headers not logged, or replaced by a filter: the line still counts
+        assert!(!read(403, "{}", "") && !read(403, "{}", r#","resp_headers":"REDACTED""#));
+        assert!(!read(403, "{}", r#","resp_headers":{"Via":[]}"#) && !read(403, "{}", r#","resp_headers":{"Via":null}"#));
     }
 
     #[test]

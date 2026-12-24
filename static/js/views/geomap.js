@@ -5,7 +5,7 @@
 
 import { api, apiAll } from '../lib/api.js';
 import { mergeIps } from '../lib/merge.js';
-import { CLASSES, KIND, ago, blocked, el, flag, now, num, regionName, statusClass } from '../lib/format.js';
+import { CLASSES, KIND, ago, el, flag, now, num, regionName, statusClass, stopped } from '../lib/format.js';
 import { isLight } from '../lib/theme.js';
 
 /** Periods of the map and of the live map's list, shared */
@@ -304,7 +304,7 @@ export const geomap = {
     };
     setTimeout(end, 3000); // even when the tab is hidden (no animation frame)
     const start = performance.now();
-    const stop = blocked(ev.status) ? 0.82 : 1;
+    const stop = stopped(ev) ? 0.82 : 1;
     const step = (t) => {
       if (done || this.map !== map) return;
       // The frame time may be a little before start

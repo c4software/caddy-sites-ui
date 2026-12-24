@@ -36,6 +36,8 @@ pub struct Settings {
     /// Minutes before the same alert is sent again
     pub repeat: i64,
     pub thresholds: Thresholds,
+    /// Requests of the local network left out
+    pub nolocal: bool,
     /// Certificates in trouble told too
     pub certs: bool,
 }
@@ -54,7 +56,7 @@ mod secret {
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { enabled: false, format: Format::HomeAssistant, url: Secret::default(), channel: String::new(), minutes: 5, repeat: 60, thresholds: Thresholds::default(), certs: true }
+        Settings { enabled: false, format: Format::HomeAssistant, url: Secret::default(), channel: String::new(), minutes: 5, repeat: 60, thresholds: Thresholds::default(), nolocal: false, certs: true }
     }
 }
 
@@ -174,6 +176,6 @@ mod tests {
         assert!(none.check().is_ok() && Settings { certs: false, ..none }.check().is_err());
         // Saved by 1.11.0: the certificates come with the update
         let old: Settings = serde_json::from_str(r#"{ "enabled": false, "minutes": 7 }"#).unwrap();
-        assert!(old.certs && old.channel.is_empty() && old.minutes == 7);
+        assert!(old.certs && !old.nolocal && old.channel.is_empty() && old.minutes == 7);
     }
 }

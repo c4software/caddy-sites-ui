@@ -117,8 +117,10 @@ export function statusClass(s) {
   return '5xx';
 }
 
-/** Refused by Caddy: connection closed, forbidden, rate limited */
+/** Answers that refuse: connection closed, forbidden, rate limited */
 export const blocked = (s) => s === 0 || s === 403 || s === 429;
+/** A request Caddy stopped itself: the application behind it gave no such answer */
+export const stopped = (ev) => blocked(ev.status) && !ev.by_app;
 
 export const KIND = {
   local: { color: '#2dd4bf', label: 'Réseau local' },
