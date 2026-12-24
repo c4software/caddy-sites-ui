@@ -278,7 +278,7 @@ export const editor = () => ({
   edAsk(title, text, ok, action) {
     const e = this.ed;
     setTimeout(() => {
-      if (this.ed === e && !this.confirm) this.confirm = { title, text, ok, cancel: 'Continuer la saisie', action };
+      if (this.ed === e && !e.saving && !this.confirm) this.confirm = { title, text, ok, cancel: 'Continuer la saisie', action: () => this.ed === e && action() };
     });
   },
   dropEditor() {
@@ -410,6 +410,7 @@ export const editor = () => ({
 
   async editorMode(mode, sure = false) {
     const e = this.ed;
+    if (!e || e.saving) return;
     // The latest choice wins: a late answer for the text does not undo a return
     // to the form, even when the form was still shown
     const seq = (e.modeSeq = (e.modeSeq || 0) + 1);

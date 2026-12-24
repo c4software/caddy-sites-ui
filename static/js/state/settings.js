@@ -105,18 +105,16 @@ export const settings = () => ({
 
   /** Reads started: only the last one counts */
   setSeq: 0,
-  /** One save at a time; the form saved, and the forms then, until read back */
+  /** One save at a time */
   setBusy: false,
-  setSent: null,
 
-  /** What is being typed stays */
-  async loadSettings() {
+  /** What is being typed stays. `sent`, after a save: the form saved (`id`), and the `forms` then */
+  async loadSettings(sent = null) {
     const seq = ++this.setSeq;
     const st = await api('GET', '/api/settings');
     if (seq !== this.setSeq) return;
     const next = formsOf(st);
-    const clash = this.settings ? keepTyped(next, formsOf(this.settings), this.set, this.setSent) : [];
-    this.setSent = null;
+    const clash = this.settings ? keepTyped(next, formsOf(this.settings), this.set, sent) : [];
     this.settings = st;
     this.info.snippets = st.roles;
     Object.assign(this.set, next);
@@ -133,9 +131,12 @@ export const settings = () => ({
     if (this.allMode) {
       if (this.serverTabId(this.setTab)) this.setTab = 'jetons';
     } else {
-      // Left without saving: back to what the server has, not shown as if saved
-      if (ctx && this.settings) Object.assign(this.set, formsOf(this.settings));
-      this.loadSettings().catch((e) => this.toast('Réglages illisibles', e));
+      // A save under way reads them itself, with what it sent
+      if (!ctx || !this.setBusy) {
+        // Left without saving: back to what the server has, not shown as if saved
+        if (ctx && this.settings) Object.assign(this.set, formsOf(this.settings));
+        this.loadSettings().catch((e) => this.toast('Réglages illisibles', e));
+      }
       if (this.setTab === 'acme') this.loadAcme();
     }
     this.shownTok = null;
@@ -194,8 +195,7 @@ export const settings = () => ({
     try {
       await fn();
       this.toast(done);
-      this.setSent = { id: saved, forms };
-      await this.loadSettings();
+      await this.loadSettings({ id: saved, forms });
       await this.refreshSites();
     } catch (e) {
       this.toast(e.message, e);
