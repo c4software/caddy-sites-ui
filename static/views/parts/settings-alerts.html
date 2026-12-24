@@ -5,17 +5,28 @@
     <div class="mt-4 max-w-4xl space-y-4">
       <div x-show="atk.broken" role="alert" class="rounded-md border border-rose-800 bg-rose-950/50 px-4 py-3 text-sm text-rose-200">Le réglage enregistré est illisible, ou d’avant la 1.15 (webhook) : aucune alerte ne part. Enregistrer celui-ci le remplace.</div>
 
-      <div class="rounded-lg border border-neutral-800 p-4 space-y-3">
+      <div class="rounded-lg border border-neutral-800 p-4 flex flex-col gap-3">
         <label class="flex items-center gap-3 text-sm text-neutral-200">
           <span class="switch"><input type="checkbox" x-model="atkForm.enabled"><span></span></span>
           Envoyer les alertes
         </label>
-        <label class="block"><span class="block text-xs text-neutral-400">Adresse Apprise (secrète)</span>
-          <input type="password" x-model="atkForm.url" :placeholder="atkPlaceholder()" class="mt-1 w-full inp font-mono text-[13px]" spellcheck="false" autocomplete="off"></label>
-        <button x-show="atkKept()" type="button" @click="atkForget()" class="text-xs text-rose-400 hover:underline">Effacer l’adresse enregistrée</button>
-        <div class="text-xs text-neutral-500 space-y-1">
-          <p>Une seule adresse, dans le format d’Apprise. <a href="https://github.com/caronc/apprise/wiki" target="_blank" rel="noopener noreferrer" class="underline">Tous les services</a></p>
-          <p>Telegram <code>tgram://jeton/chat</code> · Slack <code>slack://A/B/C/#salon</code>, ou le webhook tel que Slack le donne · mail <code>mailto://…</code> · ntfy <code>ntfy://sujet</code> · Home Assistant <code>json://adresse:8123/api/webhook/identifiant</code></p>
+        <div x-show="atkShown()">
+          <span class="block text-xs text-neutral-400">Destination</span>
+          <div class="mt-1 flex items-center gap-4 rounded-md border border-neutral-800 px-3 py-2">
+            <span class="flex-1 min-w-0 text-sm text-neutral-200 break-words" x-text="atkTo()"></span>
+            <button type="button" @click="atkChange(true)" class="text-xs text-neutral-400 underline">Changer</button>
+            <button type="button" @click="atkForget()" class="text-xs text-rose-400 hover:underline">Effacer</button>
+          </div>
+        </div>
+        <div x-show="!atkShown()" class="space-y-2">
+          <label class="block"><span class="block text-xs text-neutral-400">Adresse Apprise (secrète)</span>
+            <input type="password" x-model="atkForm.url" :placeholder="atkPlaceholder()" class="mt-1 w-full inp font-mono text-[13px]" spellcheck="false" autocomplete="off"></label>
+          <p x-show="atkForgets()" class="text-xs text-rose-400">L’adresse actuelle sera effacée à l’enregistrement, et les alertes coupées.</p>
+          <button x-show="atkForm.change || atkForm.forget" type="button" @click="atkChange(false)" class="text-xs text-neutral-400 underline" x-text="'Garder ' + atkTo()"></button>
+          <div class="text-xs text-neutral-500 space-y-1">
+            <p>Une seule adresse, dans le format d’Apprise. <a href="https://github.com/caronc/apprise/wiki" target="_blank" rel="noopener noreferrer" class="underline">Tous les services</a></p>
+            <p>Telegram <code>tgram://jeton/chat</code> · Slack <code>slack://A/B/C/#salon</code>, ou le webhook tel que Slack le donne · mail <code>mailto://…</code> · ntfy <code>ntfy://sujet</code> · Home Assistant <code>json://adresse:8123/api/webhook/identifiant</code></p>
+          </div>
         </div>
       </div>
 

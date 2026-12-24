@@ -566,8 +566,8 @@ updated within 5 minutes says nothing.
 - The agents measure (`GET /api/attack`), the central decides and sends: it needs a way out to the service, the
   agents do not. A central that is down sends nothing.
 - The address is a secret: kept in `alerts.json` of `STATE_DIR` (0600), out of the backups, shown on the page as
-  its service only, given to `apprise` in its environment. One address, that Apprise must know; none that would
-  have it read a file of the central (`template=`, a key by its path).
+  its service and who receives (« Telegram · -100123 »), given to `apprise` in its environment. One address, that
+  Apprise must know; none that would have it read a file of the central (`template=`, a key by its path).
 - Like the rest of the settings, whoever reaches a central without a login can change them (see [Login](#login)), and
   have the central send a message to any address, its own network included.
 - Update the agents too: one older than 1.11 tells nothing (the tab says so), 1.11 tells its attacks but not its

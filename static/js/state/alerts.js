@@ -22,7 +22,7 @@ export const alerts = () => ({
   ATK_RULES: RULES,
   /** As read from the central, the form, the servers' figures */
   atk: null,
-  atkForm: { enabled: false, url: '', forget: false, minutes: 5, repeat: 60, refused: 0, address: 0, bans: 0, traffic: 0, nolocal: false, certs: true, down: false },
+  atkForm: { enabled: false, url: '', change: false, forget: false, minutes: 5, repeat: 60, refused: 0, address: 0, bans: 0, traffic: 0, nolocal: false, certs: true, down: false },
   atkNow: null,
   atkBusy: '',
   /** Result of the last test: { ok, error } */
@@ -37,7 +37,7 @@ export const alerts = () => ({
       const c = await api('GET', '/api/alerts');
       if (seq !== this.atkLoadSeq) return;
       this.atk = c;
-      this.atkForm = { enabled: c.enabled, url: '', forget: false, minutes: c.minutes, repeat: c.repeat, nolocal: !!c.nolocal, certs: c.certs, down: !!c.down, ...c.thresholds };
+      this.atkForm = { enabled: c.enabled, url: '', change: false, forget: false, minutes: c.minutes, repeat: c.repeat, nolocal: !!c.nolocal, certs: c.certs, down: !!c.down, ...c.thresholds };
       this.atkTest = null;
     } catch (e) {
       if (seq === this.atkLoadSeq) this.toast('Réglage des alertes illisible', e);
@@ -102,15 +102,28 @@ export const alerts = () => ({
     const f = this.atkForm;
     return !!(this.atk && this.atk.url_set && !f.forget && !f.url.trim());
   },
-  atkPlaceholder() {
-    return this.atkKept() ? `enregistrée (${this.atk.service}) : laisser vide pour la garder` : 'tgram://<jeton du bot>/<chat>';
+  atkPlaceholder() { return this.atkKept() ? 'laisser vide pour garder l’adresse actuelle' : 'tgram://<jeton du bot>/<chat>'; },
+  /** « Telegram · -100123 »: where the alerts go now */
+  atkTo() { return (this.atk && [this.atk.service, this.atk.to].filter(Boolean).join(' · ')) || 'l’adresse enregistrée'; },
+  /** The address saved is shown, not a field that looks empty */
+  atkShown() { return this.atkKept() && !this.atkForm.change; },
+  atkChange(on) {
+    // Taken away, then kept after all: on again if it was
+    if (this.atkForm.forget) this.atkForm.enabled = this.atk.enabled;
+    this.atkForm.forget = false;
+    this.atkForm.url = '';
+    this.atkForm.change = on;
+    this.atkTest = null;
   },
+  /** Saving now takes the address away */
+  atkForgets() { return this.atkForm.forget && !this.atkForm.url.trim(); },
   /** An address to send to: typed in, or saved and kept */
   atkHasUrl() { return !!this.atkForm.url.trim() || this.atkKept(); },
   atkForget() {
     this.atkForm.url = '';
     this.atkForm.forget = true;
     this.atkForm.enabled = false;
+    this.atkTest = null;
   },
 
   async atkSend() {

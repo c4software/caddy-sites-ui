@@ -12,6 +12,7 @@
 pub mod api;
 mod send;
 mod settings;
+mod shown;
 #[cfg(test)]
 mod tests;
 

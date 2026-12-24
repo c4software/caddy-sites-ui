@@ -67,17 +67,6 @@ impl Settings {
         }
         Ok(())
     }
-
-    /// Which service, for the page: what follows opens it (a Telegram address
-    /// starts with the bot's token)
-    pub fn service(&self) -> String {
-        match address(&self.url) {
-            // A service's own address, taken as is
-            Ok(s) if s.eq_ignore_ascii_case("https") => url::Url::parse(&self.url.0).ok().and_then(|u| u.host_str().map(ToString::to_string)).unwrap_or_default(),
-            Ok(scheme) => format!("{scheme}://…"),
-            Err(_) => String::new(),
-        }
-    }
 }
 
 /// The settings kept (the defaults without a file), checked
@@ -127,7 +116,7 @@ pub fn address(url: &Secret) -> Result<&str, String> {
 }
 
 /// Every `%xx` read, those written twice too: Apprise reads some again
-fn decoded(query: &str) -> String {
+pub fn decoded(query: &str) -> String {
     let mut text = query.to_string();
     for _ in 0..8 {
         // (as one value, where a « + » is one)
@@ -166,8 +155,6 @@ mod tests {
         let url = Secret("tgram://s3cret/12".into());
         let s = Settings { enabled: true, url, ..Settings::default() };
         assert!(s.check().is_ok() && Settings::default().check().is_ok());
-        assert_eq!(s.service(), "tgram://…");
-        assert_eq!(Settings { url: Secret("https://hooks.slack.com/services/s3cret".into()), ..s.clone() }.service(), "hooks.slack.com");
         assert!(!format!("{s:?}").contains("s3cret"));
         assert!(Settings { url: Secret::default(), ..s.clone() }.check().is_err());
         assert!(Settings { minutes: 16, ..s.clone() }.check().is_err() && Settings { repeat: 4, ..s.clone() }.check().is_err());
