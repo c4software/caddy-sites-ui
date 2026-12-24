@@ -28,7 +28,7 @@ let searchSeq = 0;
 let searchAbort = null;
 
 /** Value of a datetime-local field, from seconds */
-function localInput(ts) {
+export function localInput(ts) {
   const d = new Date(ts * 1000);
   d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
   return d.toISOString().slice(0, 16);
@@ -46,9 +46,8 @@ export const feed = () => ({
 
   /** Periods of the feed, in hours: 0 is the live feed, -1 dates typed */
   get feedPeriods() {
-    const days = this.info?.backlog_days || 7;
-    // All servers: the live feed only (each one's logs are searched on its own)
-    if (this.allMode) return [[0, 'Direct']];
+    // All servers: as far as the one that keeps the most
+    const days = Math.max(...(this.allMode ? Object.values(this.infoBy) : [this.info]).map((x) => x?.backlog_days || 0), 0) || 7;
     return [[0, 'Direct'], [1, '1 h'], [6, '6 h'], [24, '24 h'], [24 * days, `${days} j`], [-1, 'Dates…']];
   },
 
@@ -78,12 +77,18 @@ export const feed = () => ({
   async feedSearch(more = false) {
     const f = this.feed;
     let [from, to] = this.periodRange();
-    // Older ones: before the last shown (Caddy times are to the microsecond)
+    // Older ones: before the last shown (their times come back to the last bit)
     if (more) to = f.rows.at(-1)?.ts ?? to;
     const seq = ++searchSeq;
     // The search still running is dropped: the server stops reading the files
     searchAbort?.abort();
     searchAbort = null;
+    // A link opened, its server or its site not known yet: again once the stream has said them
+    if (!this.info || (f.site && !f.site.hosts.length)) {
+      f.rows = [];
+      this.logSearch = { total: 0, ms: 0, loading: !this.sites.length, error: '' };
+      return;
+    }
     if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to) {
       if (more) {
         this.logSearch = { ...this.logSearch, more: false };
@@ -97,6 +102,9 @@ export const feed = () => ({
     if (f.site) params.set('host', f.site.hosts.join(','));
     this.logSearch = { ...(more ? this.logSearch : { total: 0 }), loading: true, error: '' };
     const abort = (searchAbort = new AbortController());
+    // Asked several times at once (the stream says the sites, then the state): the last one only
+    await new Promise((done) => setTimeout(done, 30));
+    if (seq !== searchSeq) return;
     try {
       const url = `/api/search?${params}`;
       const d = this.allMode ? mergeSearch(await apiAll(url, this.serverNames(), { signal: abort.signal }), SEARCH_LIMIT) : await api('GET', url, undefined, abort.signal);
@@ -132,7 +140,8 @@ export const feed = () => ({
   /** Route handler of /flux/:site? and /direct/:site? (also when only the site changes) */
   feedRoute(ctx) {
     const name = decode(ctx.params.site || '');
-    if (name && this.leaveAll(name, location.pathname)) return;
+    this.readUrl(ctx);
+    if (name && this.leaveAll(name, ctx.path)) return;
     if (name !== (this.feed.site?.name || '')) {
       this.feed.site = name ? { name, hosts: this.siteHosts(name) } : null;
       this.feed.siteEvents = null;
@@ -225,6 +234,7 @@ export const feed = () => ({
   },
 
   feedRefresh() {
+    this.keepInUrl();
     // The live map: requests of the map's period, read in the files; its points and trails follow the filters
     if (this.view === 'direct') {
       this.feed.period = 0;

@@ -48,6 +48,8 @@ export const editor = () => ({
     spec.locations = (spec.locations || []).map((l) => ({ path: l.path, upstream: l.upstream || '', access: l.access || null, _id: ++locSeq }));
     this.ed = {
       site: site || null,
+      // Address or name of the site copied
+      copyOf: '',
       mode: site && !site.spec ? 'text' : 'form',
       name: port ? port.name : '',
       nameTouched: !!(site || port),
@@ -80,6 +82,20 @@ export const editor = () => ({
     this.ed.formBase = this.edForm();
     this.previewSoon();
     this.loadContainers();
+  },
+
+  /** A new site from this one: its name and its addresses are left to type */
+  copySite(s) {
+    this.openEditor(s);
+    const e = this.ed;
+    if (!e) return;
+    Object.assign(e, { site: null, copyOf: s.hosts[0] || s.name, nameTouched: false, hostTouched: false, hosts: '', zone: '' });
+    // A site only known as text is copied as it is, its addresses in it
+    if (s.spec) e.raw = e.rawBase = '';
+    e.spec.hosts = [];
+    // Each site its own zones: the limit of one does not count for the other
+    for (const l of e.spec.locations) if (l.access?.protect) l.access.protect.zone = '';
+    e.formBase = this.edForm();
   },
 
   async loadContainers() {
@@ -184,7 +200,7 @@ export const editor = () => ({
     const e = this.ed;
     if (e.portOld) return 'Modifier ' + e.portOld;
     if (e.site) return 'Modifier ' + (e.site.hosts[0] || e.site.name);
-    return this.edPort ? 'Nouveau port relayé' : 'Nouveau site';
+    return this.edPort ? 'Nouveau port relayé' : e.copyOf ? 'Nouveau site, copie de ' + e.copyOf : 'Nouveau site';
   },
   /** The line for the port typed, in the ports: of Caddy's service */
   composeDraft() { const f = this.ed && this.ed.pf; return f && f.port ? this.composeLine({ port: f.port, udp: f.udp }) : ''; },

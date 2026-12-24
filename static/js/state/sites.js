@@ -188,7 +188,9 @@ export const sites = () => ({
   get shown() { return this.rows.filter((s) => this.matchesSearch(s) && this.matchesFilter(s, this.filter) && this.matchesKind(s, this.kind) && this.matchesServer(s)); },
   /** All servers: the sites of one only ('' for all) */
   serverFilter: '',
-  matchesServer(s) { return !this.serverFilter || s.server === this.serverFilter; },
+  /** The same, when there is such a server (an address may name any) */
+  get serverOnly() { return this.allMode && this.serverNames().includes(this.serverFilter) ? this.serverFilter : ''; },
+  matchesServer(s) { return !this.serverOnly || s.server === this.serverOnly; },
   serverCount(name) { return this.rows.filter((s) => s.server === name && this.matchesSearch(s) && this.matchesFilter(s, this.filter) && this.matchesKind(s, this.kind)).length; },
   get sideSites() { return this.sites.filter((s) => this.matchesSearch(s)); },
   /** Sidebar: sites with requests in the last hour or a target down first; the

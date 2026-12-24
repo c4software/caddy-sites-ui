@@ -35,7 +35,7 @@ export const backups = () => ({
     try {
       await this.ready;
     } catch {
-      return;
+      if (!this.servers.length) return;
     }
     if (!this.bk.server || !this.servers.some((s) => s.name === this.bk.server)) {
       this.bk.server = this.allMode ? (this.servers[0] || { name: '' }).name : this.server;

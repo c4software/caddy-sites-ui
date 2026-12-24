@@ -1,4 +1,4 @@
-// Ctrl+K (⌘K): goes to a site's page, or to a page of the tool, by typing a
+// Ctrl+K (⌘K): goes to a site's page, or to a page of the tool or a tab of its settings, by typing a
 // few letters of its name, address, description or target.
 
 import { NAV, navigate } from './core.js';
@@ -89,7 +89,13 @@ export const palette = () => ({
     const pages = [...this.navItems(), { id: 'new', label: 'Nouveau site' }]
       .filter((p) => !words.length || score(p.label.toLowerCase(), words) >= 0)
       .map((p) => ({ key: `page:${p.id}`, page: p, label: p.label, detail: p.id === 'new' ? 'Formulaire' : 'Page' }));
-    const out = [...sites, ...pages].slice(0, MAX);
+    // The settings' tabs once something is typed: the list stays short
+    const tabs = !words.length ? [] : this.setTabs()
+      .filter((t) => score(`réglages ${t[1]} ${t[2]}`.toLowerCase(), words) >= 0)
+      .map((t) => ({ key: `set:${t[0]}`, page: { icon: NAV.find((n) => n.id === 'reglages').icon }, tab: t[0], label: `Réglages › ${t[1]}`, detail: 'Réglage' }));
+    // Pages and tabs found keep a place under many sites
+    const others = [...pages, ...tabs];
+    const out = [...sites.slice(0, Math.max(MAX - others.length, MAX / 2)), ...others].slice(0, MAX);
     if (this.pal.i >= out.length) this.pal.i = Math.max(0, out.length - 1);
     return out;
   },
@@ -98,6 +104,7 @@ export const palette = () => ({
     this.closePalette();
     if (item.site && item.site.port) return this.openPortRow(item.site);
     if (item.site) return this.openStats(item.site);
+    if (item.tab) return this.goSetTab(item.tab);
     if (item.page.id === 'new') return this.newSite();
     navigate(item.page.path);
   },

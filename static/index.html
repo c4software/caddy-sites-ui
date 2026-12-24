@@ -17,11 +17,14 @@
 </head>
 <body class="h-full bg-neutral-950 text-neutral-200 antialiased overflow-hidden" x-data="ui" x-handler.global="[onRoute]" @keydown.window="paletteKey($event)" x-cloak>
 
-<template x-if="fatal">
+<template x-if="fatal && !backupsOnly()">
   <div class="p-10 text-rose-300">
     <p x-text="fatal"></p>
+    <p class="mt-1 text-sm text-neutral-400">Nouvel essai automatique : la page reprend dès que le serveur répond.</p>
     <div class="mt-4 flex flex-wrap items-center gap-2 text-sm">
       <button type="button" class="btn" @click="reloadPage()">Réessayer</button>
+      <button type="button" class="btn" x-show="servers.length" @click="openBackups()">Voir les sauvegardes</button>
+      <button type="button" class="btn" x-show="multiServer && !allMode" @click="switchServer('*')">Tous les serveurs</button>
       <span x-show="multiServer" class="text-neutral-400 ml-2">Autre serveur :</span>
       <template x-for="s in servers" :key="s.name">
         <button type="button" class="btn" x-show="s.name !== server" @click="switchServer(s.name)" x-text="serverLabel(s)"></button>
@@ -30,7 +33,7 @@
   </div>
 </template>
 
-<div class="flex h-full" x-show="!fatal && info">
+<div class="flex h-full" x-show="(!fatal && info) || backupsOnly()">
   <!-- Phones: the sidebar is a drawer over the page -->
   <div x-show="navOpen" x-transition.opacity @click="navOpen = false" @keydown.escape.window="navOpen = false" class="fixed inset-0 z-[890] bg-black/60 lg:hidden"></div>
   <div class="contents" x-include="/views/parts/sidebar.html"></div>
@@ -50,7 +53,7 @@
 <!-- Routes: path → view (views/*.html) -->
 <!-- Handlers named, not arrow functions (Alpine's CSP build binds them to the component) -->
 <template x-route="/" x-handler="[dashEnter]" x-template.target.app="/views/dashboard.html"></template>
-<template x-route="/sites" x-template.target.app="/views/sites.html"></template>
+<template x-route="/sites" x-handler="[readUrl]" x-template.target.app="/views/sites.html"></template>
 <template x-route="/flux/:site?" x-handler="[feedRoute]" x-template.target.app="/views/feed.html"></template>
 <template x-route="/carte" x-template.target.app="/views/map.html"></template>
 <template x-route="/direct/:site?" x-handler="[feedRoute]" x-template.target.app="/views/live.html"></template>

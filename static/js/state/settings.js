@@ -3,6 +3,7 @@
 import { ApiError, api } from '../lib/api.js';
 import { formsOf, formsShown, keepTyped } from '../lib/forms.js';
 import { store, stored } from '../lib/format.js';
+import { navigate } from './core.js';
 
 export const ROLES = [
   { key: 'tls_no_hsts', title: 'Base', when: 'Dans chaque site', none: 'Les sites n’importent aucune base',
@@ -26,17 +27,17 @@ export const SCOPES = [
 ];
 const RAW_WARNING = 'L’agent pourra écrire n’importe quelle directive dans un site, avec autant de pouvoir que vous sur Caddy. Le trafic qu’il lit vient d’Internet et peut contenir des instructions qui lui sont destinées : à réserver à un agent dont vous relisez les changements.';
 
-/** Tabs of the settings page: id, label */
+/** Tabs of the settings page: id, label, other words Ctrl+K finds them by */
 export const SETTINGS_TABS = [
-  ['form', 'Formulaire'],
-  ['acces', 'Accès'],
-  ['snippets', 'Snippets'],
-  ['acme', 'Certificats'],
-  ['mcp', 'MCP'],
-  ['jetons', 'Jetons'],
-  ['supervision', 'Supervision'],
-  ['alertes', 'Alertes'],
-  ['sauvegarde', 'Sauvegarde'],
+  ['form', 'Formulaire', 'snippets de base sso protection'],
+  ['acces', 'Accès', 'restrictions adresses sans limite de débit'],
+  ['snippets', 'Snippets', 'caddyfile'],
+  ['acme', 'Certificats', 'acme dns letsencrypt'],
+  ['mcp', 'MCP', 'agents journal'],
+  ['jetons', 'Jetons', 'tokens accès'],
+  ['supervision', 'Supervision', 'status monitoring'],
+  ['alertes', 'Alertes', 'attaques pannes webhook slack home assistant'],
+  ['sauvegarde', 'Sauvegarde', 'git forge'],
 ];
 const SET_TAB = 'settings-tab';
 const firstTab = () => {
@@ -59,6 +60,13 @@ export const settings = () => ({
     if (id === 'alertes') this.loadAlerts();
     if (this.$refs.setBody) this.$refs.setBody.scrollTop = 0;
     this.$nextTick(() => this.centerTab(this.$refs.setTabs));
+  },
+  /** From another page (Ctrl+K): the page opens on this tab, and loads it */
+  goSetTab(id) {
+    if (this.view === 'reglages') return this.openSetTab(id);
+    this.setTab = id;
+    store(SET_TAB, id);
+    navigate('/reglages');
   },
   /** Tabs shown: all servers, only the page's own (a server's settings need it chosen) */
   setTabs() { return this.allMode ? SETTINGS_TABS.filter((x) => !this.serverTabId(x[0])) : SETTINGS_TABS; },

@@ -273,6 +273,39 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The targets down, for the alerts that ask for them
+    #[tokio::test]
+    async fn targets_down() {
+        let (dir, r, app) = app_state("attack-down");
+        std::fs::write(dir.join("sites/cloud.caddy"), "cloud.example {\n\treverse_proxy nowhere.invalid:80\n}\n").unwrap();
+        std::fs::write(dir.join("sites/off.caddy.off"), "off.example {\n\treverse_proxy off.invalid:80\n}\n").unwrap();
+        let down = |uri: &str| {
+            let (r, uri) = (r.clone(), uri.to_string());
+            async move { call(&r, "GET", &uri, &serde_json::Value::Null).await.1["down"].clone() }
+        };
+        // Not asked for: the checks stay asleep. Asked: none was done yet
+        assert!(down("/api/attack").await.is_null() && !app.health.wanted(0));
+        assert!(down("/api/attack?down=true").await.is_null() && app.health.wanted(0));
+        app.health.run(vec!["nowhere.invalid:80".into(), "off.invalid:80".into()]).await;
+        let v = down("/api/attack?down=true").await;
+        assert_eq!((v.as_array().unwrap().len(), &v[0]["target"], &v[0]["sites"]), (1, &json!("nowhere.invalid:80"), &json!(["cloud"])));
+        assert!(down("/api/attack").await.is_null());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A search waits for the one given up before it to end
+    #[tokio::test]
+    async fn searches_one_after_the_other() {
+        let (dir, r, app) = app_state("search");
+        let one = app.searching.clone().try_acquire_owned().unwrap();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            drop(one);
+        });
+        assert_eq!(call(&r, "GET", "/api/search?from=1", &serde_json::Value::Null).await.0, StatusCode::OK);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[tokio::test]
     async fn backup_and_restore() {
         use serde_json::json;

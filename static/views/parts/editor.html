@@ -21,6 +21,7 @@
               <input x-model="ed.name" @input="nameInput()" class="flex-1 bg-transparent px-3 py-2 text-sm focus:outline-none" :placeholder="edPort ? 'git-ssh' : 'mon-service'" autocomplete="off">
               <span x-show="!edPort" class="pr-3 text-sm text-neutral-500">.caddy</span></div></label>
 
+          <p x-show="ed.copyOf && !ed.site && !edPort" class="text-xs text-neutral-400" x-text="ed.mode === 'text' ? 'Texte repris de ' + ed.copyOf + ' : changez son adresse, un site ne peut pas avoir la même.' : 'Réglages repris de ' + ed.copyOf + ' : donnez un nom et une adresse.'"></p>
           <!-- Text mode -->
           <template x-if="ed.mode === 'text'">
             <div class="space-y-4">

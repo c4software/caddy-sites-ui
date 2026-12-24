@@ -100,9 +100,10 @@ export const core = () => ({
     geomap.ui = this;
     graph.ui = this;
     this.ready = this.start();
-    // The router writes the new address after its handlers: ?s= is put back once it has
-    document.addEventListener('pinecone:end', () => this.keepServerInUrl());
+    // The router writes the new address after its handlers: ?s= and the search are put back once it has
+    document.addEventListener('pinecone:end', () => this.keepInUrl());
     this.$watch('feed.q', () => this.feedRefresh());
+    for (const k of ['search', 'kind', 'filter', 'serverFilter']) this.$watch(k, () => this.keepInUrl());
   },
 
   // Helpers for the views: Alpine's CSP build runs no arrow function,
@@ -129,19 +130,22 @@ export const core = () => ({
   },
 
   async start() {
+    const me = fetch('/auth/info', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
     try {
       await this.loadServers();
       this.server = pickServer(this.servers);
       setServer(this.server);
-      this.keepServerInUrl();
+      this.keepInUrl();
       if (this.allMode) {
         await this.loadAllInfo();
         this.routeAll();
       }
       else this.info = await api('GET', '/api/info');
-      this.me = await fetch('/auth/info', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+      this.me = await me;
     } catch (e) {
       this.fatal = this.server ? e.message : `Serveur injoignable : ${e.message}`;
+      this.me = await me;
+      this.waitBack();
       throw e;
     }
     // Everything else comes from the stream: last requests, sites, statistics
@@ -150,6 +154,10 @@ export const core = () => ({
     // Back on the page, or on the network: at once
     document.addEventListener('visibilitychange', () => { if (!document.hidden) retry.now(); });
     window.addEventListener('online', () => retry.now());
+    // A page left may be kept by the browser, its stream open: over HTTP/1.1 a few of them
+    // hold all the connections the next page may have. Opened again on the way back
+    window.addEventListener('pagehide', () => stream?.close());
+    window.addEventListener('pageshow', (e) => { if (e.persisted) this.connect(); });
     // The settings view loads them itself (all servers: no server's settings)
     if (location.pathname !== '/reglages' && !this.allMode) this.loadSettings().catch(() => {});
     setInterval(() => this.flush(), 300);
@@ -199,8 +207,12 @@ export const core = () => ({
   /** Info of a site's server (its snippets' labels, its domain) */
   infoOf(s) { return (s && s.server && this.infoBy[s.server]) || this.info; },
   /** A site's page on its own server: from all servers or another one, the page switches to it */
-  openOn(s, path) {
-    if (s.server && s.server !== this.server) location.assign(path + '?s=' + encodeURIComponent(s.server));
+  openOn(s, path, search = '') {
+    if (s.server && s.server !== this.server) {
+      const u = new URLSearchParams(search);
+      u.set('s', s.server);
+      location.assign(path + '?' + u);
+    }
     else navigate(path);
   },
   /** All servers: a page of one site (an old link, a typed address) goes to its server,
@@ -214,7 +226,8 @@ export const core = () => ({
       return true;
     }
     const on = this.sites.filter((s) => s.name === name);
-    if (on.length === 1) this.openOn(on[0], path);
+    // A link opened keeps its search
+    if (on.length === 1) this.openOn(on[0], path, path === location.pathname ? location.search : '');
     else navigate('/sites');
     return true;
   },
@@ -259,14 +272,6 @@ export const core = () => ({
     void this.server;
     this.$nextTick(() => { el.value = this.server; });
   },
-  /** ?s= in the address with several servers: a link or a reload opens the same one */
-  keepServerInUrl() {
-    if (!this.multiServer || !this.server) return;
-    const u = new URL(location.href);
-    if (u.searchParams.get('s') === this.server) return;
-    u.searchParams.set('s', this.server);
-    history.replaceState(history.state, '', u.pathname + u.search + u.hash);
-  },
   /** Versions in the footer: the page's, and the server's when it differs */
   versionText() {
     const own = this.centralVersion || (this.info && this.info.version) || '';
@@ -279,6 +284,7 @@ export const core = () => ({
   onRoute(ctx) {
     const first = `/${ctx.path.split('/')[1] || ''}`;
     this.view = NAV.find((n) => n.path === first)?.id || TRAFFIC_TABS.find((x) => x[1] === first)?.[0] || (first === '/site' ? 'site' : '');
+    this.viewPath = ctx.path;
     this.navOpen = false;
   },
 

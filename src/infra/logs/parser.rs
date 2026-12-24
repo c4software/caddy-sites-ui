@@ -364,6 +364,15 @@ mod tests {
         assert!(r.read(r#"{"level":"info","ts":1,"logger":"http.log.access","msg":"handled request"}"#).is_none());
     }
 
+    /// The two readings of a time agree: « older ones » start right after the last shown
+    #[test]
+    fn times_to_the_last_bit() {
+        for i in 0..2000_u64 {
+            let line = format!(r#"{{"ts":{}.{:07},"request":{{"remote_ip":"203.0.113.8","host":"a.example","uri":"/","method":"GET"}},"status":200}}"#, 1_796_657_539 - i * 14, (i * 1_676_557) % 10_000_000);
+            assert_eq!(parse_line(&line).unwrap().l.ts.to_bits(), line_ts(&line).unwrap().to_bits(), "{line}");
+        }
+    }
+
     #[test]
     fn classes() {
         assert_eq!(status_class(0), "0");

@@ -17,10 +17,12 @@ import { settings } from './state/settings.js';
 import { sites } from './state/sites.js';
 import { stats } from './state/stats.js';
 import { palette } from './state/palette.js';
+import { offline } from './state/offline.js';
 import { blocks } from './state/blocks.js';
 import { crowdsec } from './state/crowdsec.js';
 import { appsec } from './state/appsec.js';
 import { rules } from './state/rules.js';
+import { share } from './state/share.js';
 import { ports } from './state/ports.js';
 import { dashboard } from './state/dashboard.js';
 import { visual } from './state/visual.js';
@@ -36,5 +38,5 @@ document.addEventListener('alpine:init', () => {
   mountDirective(Alpine, { map: geomap, graph });
   // A row's traffic, under its name (the CSP build takes no getter in x-data)
   Alpine.data('siteTraffic', () => ({ get st() { return this.trafficOf(this.s); } }));
-  Alpine.data('ui', () => compose(core(), sites(), feed(), visual(), editor(), history(), backups(), certs(), stats(), blocks(), crowdsec(), appsec(), rules(), ports(), dashboard(), settings(), acme(), alerts(), palette()));
+  Alpine.data('ui', () => compose(core(), sites(), feed(), visual(), editor(), history(), backups(), certs(), stats(), blocks(), crowdsec(), appsec(), rules(), ports(), dashboard(), settings(), acme(), alerts(), palette(), share(), offline()));
 });

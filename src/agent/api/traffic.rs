@@ -69,6 +69,9 @@ pub struct SearchQuery {
 /// Longest reading of the log files for one search
 const SEARCH_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// A search before this one waited for at most
+const SEARCH_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Set when the search request is dropped (page closed): the reading stops
 struct StopOnDrop(Arc<AtomicBool>);
 
@@ -94,8 +97,9 @@ pub async fn search(State(app): Shared, Query(q): Query<SearchQuery>) -> ApiResu
     if !(s.from.is_finite() && s.to.is_finite() && s.from >= 0.0 && s.from < s.to) {
         return Err(crate::http::error::bad("Période invalide"));
     }
-    // Held by the reading itself: a closed page does not free it before the reading stops
-    let Ok(one) = app.searching.clone().try_acquire_owned() else {
+    // Held by the reading itself: a closed page does not free it before the reading
+    // stops. One given up for this one (another filter) ends soon: waited for
+    let Ok(Ok(one)) = tokio::time::timeout(SEARCH_WAIT, app.searching.clone().acquire_owned()).await else {
         return Err(crate::http::error::bad("Une recherche est déjà en cours, réessayez dans un instant"));
     };
     let stop = StopOnDrop(Arc::new(AtomicBool::new(false)));

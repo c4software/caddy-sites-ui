@@ -27,22 +27,24 @@ agent (see [Several servers](#several-servers)). Coming from 0.x: [Migrating to 
 
   Other files are edited as text. Every change is checked with `caddy validate`, then applied with
   `caddy reload`; when either fails, the files are put back and the error is shown.
-- **A page per site** (`/site/<name>`), reached from anywhere with **Ctrl+K** (⌘K): its actions, configuration,
-  target health, certificate, statistics and live requests.
+- **A page per site** (`/site/<name>`), reached from anywhere with **Ctrl+K** (⌘K; it finds the pages and the
+  settings too): its actions, configuration, target health, certificate, statistics and live requests.
+  **Dupliquer** opens the form for a new site with the same settings, its name and address left to type.
 - **TCP/UDP ports**: Caddy relays a port as is (SSH, a database…) with
   [caddy-l4](https://github.com/mholt/caddy-l4), for some addresses only and refusing CrowdSec's bans, with
   its connections shown like a site's requests. The entries go to `layer4.caddy`, imported in the global
   options; the list says whether Docker publishes each port on Caddy's container, and gives the line to add.
   caddy-l4 logs its connections at DEBUG only, so `layer4.caddy` sends them to `layer4.log`, next to the
   access log (10 MiB, 5 kept).
-- **Target health**: a TCP connection to each target every 30 s, only while someone looks. Loopback
+- **Target health**: a TCP connection to each target every 30 s, only while someone looks (or the [alerts](#alerts) tell outages). Loopback
   addresses, Unix sockets and placeholders are not checked: the agent must reach the targets, e.g. on Caddy's
   Docker network.
 - **Certificates** read from Caddy's data (read only): time left, amber then red when a renewal is late
   (less than a third of its validity left), domains without one.
 - **Live traffic**, from the JSON access log (rotated files included) over one Server-Sent Events stream, the
   page never polls: dashboard, request feed (live or over a period), map, live map with arcs, graph clients →
-  Caddy → sites, statistics per site (enough to do without GoAccess).
+  Caddy → sites, statistics per site (enough to do without GoAccess). The address of the feed, of the live map
+  and of the site list holds the search (text, code, period, dates…): copied, it opens the same one.
 - **Blocages**: block an address from the feed, the map or the statistics, for a while or for good; and, with
   [CrowdSec and AppSec](#crowdsec-and-appsec), its bans (lifted from the page), the requests AppSec refused
   or let through and the rule behind each, its allowlist and the rules it loads. What matched in a request is
@@ -51,9 +53,8 @@ agent (see [Several servers](#several-servers)). Coming from 0.x: [Migrating to 
   author, compared and restored with the same checks, pushed to a forge if you want (see [Backups](#backups)).
 - **Settings page**: the snippets the form uses, the access restrictions, the snippets themselves.
 - **Monitoring**: a JSON status, `/api/status`, for your tools (see [Monitoring](#monitoring)).
-- **Alerts**, off by default: attacks (thresholds set on the page) and certificates in trouble, told through a
-  Slack or Home Assistant webhook
-  (see [Alerts](#alerts)).
+- **Alerts**, off by default: attacks (thresholds set on the page), certificates in trouble and outages, told
+  through a Slack or Home Assistant webhook (see [Alerts](#alerts)).
 - **Login, if you want one**: OpenID Connect, or one user and password, or none (see [Login](#login)).
 - **MCP server** for an agent, with **access tokens** per tool and per server (see [MCP server](#mcp-server)).
 - **Several servers** from one page, with an « all servers » view (see [Several servers](#several-servers)).
@@ -287,7 +288,7 @@ the agent itself refuses changes and makes none (no first Caddyfile, expired blo
 offers none there.
 
 Nothing runs while nobody looks (unless [alerts](#alerts) are on: then each agent is read every
-minute): the central checks its agents (`/api/ping`, every 15 s, every 3 s one that
+minute, and checks its targets if outages are told): the central checks its agents (`/api/ping`, every 15 s, every 3 s one that
 is down) and the backups read each server (at most every hour) only while the page, MCP or `/api/status` is
 used. The agents follow their access log, take out expired blocks and refresh the geolocation database
 once a month.
@@ -301,9 +302,10 @@ server's fields (see *Monitoring*): a probe reading them changes when the second
 
 The page has a server selector (also in the address, `?s=<name>`). Sites, settings, snippets, blocks and
 history stay each server's own: a change is made on one server. **Tous les serveurs** (`?s=*`) is for
-reading: the dashboard adds up the servers and has a card for each, the sites, request feed (live), certificates
+reading: the dashboard adds up the servers and has a card for each, the sites, request feed (live or over a period), certificates
 and map show every server's, each marked with its own; opening a site goes to its server. Ctrl+K finds the sites
-of every server. The MCP server and the tokens are the central's (see *Access tokens* and *MCP server*).
+of every server. When a server does not answer, its page is tried again until it does; **Sauvegardes** still
+reads and downloads its versions meanwhile. The MCP server and the tokens are the central's (see *Access tokens* and *MCP server*).
 
 ![Sites of every server](docs/sites-servers.png)
 
@@ -376,8 +378,8 @@ them (`GET /api/backup`). It needs nothing to be set up, and makes a version:
 
 - for each change made from the page or by MCP, with what it did (« Site app modifié ») and its author (the
   name and verified e-mail of an OpenID Connect login, the `AUTH_USER` login, or `mcp:<token name>`);
-- for what was changed by hand (« Modification hors de la page »), found before the next change, when a
-  history is opened, or at the hourly read;
+- for what was changed by hand (« Modification hors de la page ») or the blocks that ended (« Blocage
+  expiré »), found before the next change, when a history is opened, or at the hourly read;
 - for each restoration (« Restauration de <version> »), itself a version.
 
 The **Sauvegardes** page lists a server's versions with what each changed, downloads any of them as a
@@ -431,8 +433,8 @@ set the same forge and branch, take its history when asked, and restore from **S
 
 ## Monitoring
 
-caddy-sites-ui only tells of attacks and certificates (see [Alerts](#alerts)). For the rest (targets down,
-server errors, backups), when to warn, how often and where is the job of the monitoring tool you already
+caddy-sites-ui only tells of attacks, certificates and outages (see [Alerts](#alerts)). For the rest (server
+errors, backups) or finer rules, when to warn, how often and where is the job of the monitoring tool you already
 run. It gives that tool what it sees, at `GET /api/status`:
 
 ```json
@@ -530,7 +532,7 @@ are ignored.
 
 ## Alerts
 
-**Réglages › Alertes**: when a server crosses a threshold or has a certificate in trouble, a message goes to a
+**Réglages › Alertes**: when a server crosses a threshold, has a certificate in trouble or a target down, a message goes to a
 Slack or Home Assistant webhook. Off by default. One setting for the whole central; each server is measured on
 its own, over the last minutes (5 by default, 15 at most):
 
@@ -552,6 +554,12 @@ lasts: the certificates of enabled sites that expire soon or have expired (`expi
 [Monitoring](#monitoring)), and those Caddy has failed to obtain or renew for an hour, with the cause. The failures
 are read from Caddy's log through the Docker API: an agent without `DOCKER_HOST` only tells of the expiry.
 
+**Pannes** (off by default) tells what has been down for 5 minutes: a target of an enabled site or of a port that
+no longer answers (the TCP check of [Monitoring](#monitoring), not an application's errors), or a server whose
+agent cannot be read. Once, then once a day while it lasts, and a message when it is over. The agents then check
+their targets all the time (every `HEALTH_INTERVAL`; nothing is told with 0). A server restarted or a container
+updated within 5 minutes says nothing.
+
 - The agents measure (`GET /api/attack`), the central decides and sends: it needs a way out to the webhook, the
   agents do not. A central that is down sends nothing.
 - The webhook's address is a secret: kept in `alerts.json` of `STATE_DIR` (0600), out of the backups, shown on
@@ -560,10 +568,11 @@ are read from Caddy's log through the Docker API: an agent without `DOCKER_HOST`
   *Salon* names a channel (`#alertes`), for Slack's older webhooks only: an app's has its own, chosen when created.
 - Like the rest of the settings, whoever reaches a central without a login can change them (see [Login](#login)).
 - Update the agents too: one older than 1.11 tells nothing (the tab says so), 1.11 tells its attacks but not its
-  certificates; before 1.13, an application's 403 and 429 count as refused and the local network is never left out.
+  certificates; before 1.13, an application's 403 and 429 count as refused and the local network is never left out;
+  before 1.14, its targets down are not told.
 
 Home Assistant receives `title`, `message`, `server`, `rules` (`refused`, `address`, `bans`, `traffic`; `certs`
-alone for the certificates), `test` and `ts`. An automation passes the message on, here to Telegram (*Settings ›
+alone for the certificates; `down` for an outage, `up` for its end), `test` and `ts`. An automation passes the message on, here to Telegram (*Settings ›
 Automations*, *Edit in YAML*):
 
 ```yaml
@@ -858,14 +867,14 @@ Layout:
   - `agent/`: the agent: its gate, `app.rs` (shared state), `api/` (HTTP handlers), `service/` (what
     handlers and background work share: blocks, certificates, traffic), `workers.rs`
   - `central/`: the central: `router.rs`, `proxy.rs` and `mux.rs` (relay to the agents and their
-    merged event stream), `monitor.rs` (agents' state), `alerts/` (attacks and certificates told by webhook), `backup/` (git history and forge), `auth/` (login), `tokens/`, `mcp/`, `web.rs`
+    merged event stream), `monitor.rs` (agents' state), `alerts/` (attacks, certificates and outages told by webhook), `backup/` (git history and forge), `auth/` (login), `tokens/`, `mcp/`, `web.rs`
     (the page); it never uses the agent's code
   - `infra/`: the agent's links to the system: `caddy.rs` applies changes (write, `caddy validate`,
     reload, put back on failure), `logs/` (access log: parse, aggregate, follow, search),
     `geo.rs`, `health.rs`, `docker.rs`, `bootstrap.rs`, `crowdsec/` (local API, hub files)
   - `domain/`: no I/O of its own: `backup.rs` (the files of a configuration), `caddyfile/` (Caddyfile reader, snippets), `sites/` (the form's
     model, the text it writes, what a site does), `settings.rs`, `blocks.rs`,
-    `unlimited.rs`, `ports.rs`, `invalid.rs`, `certs.rs`, `stats.rs`, `alerts.rs` (thresholds and messages), `crowdsec/` (alerts cleaned, hub rules)
+    `unlimited.rs`, `ports.rs`, `invalid.rs`, `certs.rs`, `stats.rs`, `alerts.rs` (thresholds and messages), `outages.rs`, `crowdsec/` (alerts cleaned, hub rules)
   - `http/` (errors, request checks, the agent protocol), `util/` (time, files, text, addresses,
     crypto), `config.rs` (environment)
 - `static/`: the page, a single-page app with real paths (`/sites`, `/flux/<site>`, `/carte`…).
