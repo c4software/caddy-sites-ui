@@ -16,6 +16,7 @@
 
 use crate::domain::caddyfile::{parse, Node};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 pub const DEFAULT_SNIPPET: &str = "blocage";
@@ -88,6 +89,30 @@ pub fn ranges_of(body: &[Node]) -> Option<Vec<String>> {
     }
 }
 
+
+/// The addresses whose block ended between two states of a configuration (its
+/// files by path), when nothing else changed
+pub fn ended(old: &BTreeMap<String, String>, new: &BTreeMap<String, String>, now: i64) -> Option<Vec<String>> {
+    // The settings without the blocks, and the blocks
+    let settings = |files: &BTreeMap<String, String>| {
+        let mut v: serde_json::Value = serde_json::from_str(files.get(super::settings::FILE)?).ok()?;
+        let list = v.as_object_mut()?.remove("blocks").map_or(Some(Vec::new()), |b| serde_json::from_value::<Vec<Block>>(b).ok())?;
+        Some((v, list))
+    };
+    let ((was, before), (is, after)) = (settings(old)?, settings(new)?);
+    let (kept, gone): (Vec<Block>, Vec<Block>) = before.into_iter().partition(|b| after.contains(b));
+    if was != is || kept != after || gone.is_empty() || gone.iter().any(|b| b.until.is_none_or(|u| u > now) || normalize(&b.ip).as_ref() != Ok(&b.ip)) || !old.keys().eq(new.keys()) {
+        return None;
+    }
+    let name = is["block_snippet"].as_str().unwrap_or(DEFAULT_SNIPPET);
+    let ips: Vec<String> = after.into_iter().map(|b| b.ip).collect();
+    let snippet = render(name, &ips);
+    let same = old.iter().filter(|(path, _)| *path != super::settings::FILE).all(|(path, text)| {
+        let now = &new[path];
+        text == now || crate::domain::caddyfile::snippets::replace_snippet(text, name, Some(&snippet)).as_ref() == Ok(now)
+    });
+    same.then(|| gone.into_iter().map(|b| b.ip).collect())
+}
 
 /// Whether the global options order `abort` first
 pub fn abort_first(caddyfile: &str) -> bool {
@@ -181,6 +206,37 @@ mod tests {
         assert_eq!(ranges_of(empty[0].children.as_ref().unwrap()), Some(vec![]));
         let other = parse("(blocage) {\n\trespond 403\n}\n").unwrap();
         assert_eq!(ranges_of(other[0].children.as_ref().unwrap()), None);
+    }
+
+    #[test]
+    fn ended_alone() {
+        let block = |ip: &str, until: Option<i64>| Block { ip: ip.into(), reason: String::new(), added: 1, until };
+        let (first, second, kept) = (block("192.0.2.1", Some(50)), block("192.0.2.2", Some(60)), block("192.0.2.3", None));
+        let state = |list: &[&Block], tls: &str, tail: &str| {
+            let ips: Vec<String> = list.iter().map(|b| b.ip.clone()).collect();
+            let mut settings = serde_json::json!({ "tls": tls });
+            if !list.is_empty() {
+                settings["blocks"] = serde_json::json!(list);
+            }
+            BTreeMap::from([
+                ("caddy-sites-ui.json".to_string(), settings.to_string()),
+                ("snippets.caddy".to_string(), format!("{}\n(base) {{\n\tlog\n}}\n{tail}", render(DEFAULT_SNIPPET, &ips))),
+            ])
+        };
+        let old = state(&[&first, &second, &kept], "base", "");
+        assert_eq!(ended(&old, &state(&[&kept], "base", ""), 100), Some(vec!["192.0.2.1".into(), "192.0.2.2".into()]));
+        assert_eq!(ended(&state(&[&first], "base", ""), &state(&[], "base", ""), 100), Some(vec!["192.0.2.1".into()]));
+        // Not over yet, taken off for good, or something else changed too
+        assert_eq!(ended(&old, &state(&[&kept], "base", ""), 55), None);
+        assert_eq!(ended(&old, &state(&[&first, &second], "base", ""), 100), None);
+        assert_eq!(ended(&old, &state(&[&kept], "other", ""), 100), None);
+        assert_eq!(ended(&old, &state(&[&kept], "base", "# by hand\n"), 100), None);
+        assert_eq!(ended(&old, &old, 100), None);
+        // Not an address: nothing of it in the message
+        assert_eq!(ended(&state(&[&block("x\ny", Some(1))], "base", ""), &state(&[], "base", ""), 100), None);
+        let mut more = state(&[&kept], "base", "");
+        more.insert("sites/a.caddy".into(), "a".into());
+        assert_eq!(ended(&old, &more, 100), None);
     }
 
     #[test]

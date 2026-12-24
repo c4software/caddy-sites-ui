@@ -119,9 +119,9 @@ impl Repo {
         self.git(&["log", "-1", "--format=%H", "--", server]).await.is_ok_and(|o| !o.trim().is_empty())
     }
 
-    /// Whether the server's folder holds these files now
-    pub fn same(&self, server: &str, s: &Snapshot) -> bool {
-        Snapshot::read(&self.path.join(server)) == *s
+    /// The files the server's folder holds now
+    pub fn last(&self, server: &str) -> Snapshot {
+        Snapshot::read(&self.path.join(server))
     }
 
     /// Writes a server's files and commits them, if anything changed; whether

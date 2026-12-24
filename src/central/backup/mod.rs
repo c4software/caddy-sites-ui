@@ -5,8 +5,8 @@
 //! Around each change relayed to an agent, its configuration is read before
 //! and after, outside any lock; both go into one ordered queue. A single
 //! task commits them in order: what changed since the last commit before the
-//! change is a « Modification hors de la page », the change itself is its
-//! author's. A backup never fails nor holds up a change.
+//! change is a « Modification hors de la page » (or blocks that expired),
+//! the change itself is its author's. A backup never fails nor holds up a change.
 
 pub mod api;
 pub mod credential;
@@ -94,6 +94,16 @@ pub struct Restoring<'a>(&'a AtomicU64);
 impl Drop for Restoring<'_> {
     fn drop(&mut self) {
         self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// What changed without the page: by hand, or the agent taking out the
+/// blocks whose time is over
+fn by_itself(last: &Snapshot, now: &Snapshot) -> String {
+    match crate::domain::blocks::ended(&last.files, &now.files, crate::util::time::now_secs()).as_deref() {
+        Some([ip]) => format!("Blocage expiré : {ip}"),
+        Some(all) => format!("{} blocages expirés", all.len()),
+        None => "Modification hors de la page".into(),
     }
 }
 
@@ -368,9 +378,10 @@ impl Backup {
         }
         let mut made = false;
         if let Some(b) = &ev.before {
-            if !repo.same(&ev.server, b) {
-                let message = if repo.known(&ev.server).await { "Modification hors de la page" } else { "État initial" };
-                made |= repo.commit(&ev.server, b, &repo::Author::named(&repo.name), message).await?;
+            let last = repo.last(&ev.server);
+            if last != *b {
+                let message = if repo.known(&ev.server).await { by_itself(&last, b) } else { "État initial".into() };
+                made |= repo.commit(&ev.server, b, &repo::Author::named(&repo.name), &message).await?;
             }
         }
         if let Some(a) = &ev.after {

@@ -84,6 +84,21 @@ async fn changes_and_changes_by_hand() {
 }
 
 #[tokio::test]
+async fn blocks_that_expired() {
+    let c = case("expired", false).await;
+    let state = |ips: &[&str]| {
+        let list: Vec<String> = ips.iter().map(ToString::to_string).collect();
+        let blocks: Vec<serde_json::Value> = ips.iter().map(|ip| serde_json::json!({ "ip": ip, "added": 1, "until": 2 })).collect();
+        snap(&[("caddy-sites-ui.json", &serde_json::json!({ "blocks": blocks }).to_string()), ("snippets.caddy", &crate::domain::blocks::render("blocage", &list))])
+    };
+    for ips in [&["192.0.2.1", "192.0.2.2", "192.0.2.3"][..], &["192.0.2.3"], &[]] {
+        c.send("a", Some(state(ips)), None, "", "");
+    }
+    c.sync().await;
+    assert_eq!(c.log().await, ["caddy-sites-ui: Blocage expiré : 192.0.2.3", "caddy-sites-ui: 2 blocages expirés", "caddy-sites-ui: État initial"]);
+}
+
+#[tokio::test]
 async fn restore_in_between_drops_older_reads() {
     let c = case("restore", false).await;
     c.send("a", None, Some(snap(&[("Caddyfile", "1")])), "élise", "first");
