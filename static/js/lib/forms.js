@@ -16,24 +16,31 @@ export function formsOf(st) {
   };
 }
 
+/** The forms as shown now, on their own */
+export const formsShown = ({ roles, access, snippets, unlimited }) => JSON.parse(JSON.stringify({ roles, access, snippets, unlimited }));
+
 /** Puts back in `next` (just read) what is being typed: what `shown` holds that
- *  `base` (read before) did not, but in the form saved. Returns the names of
- *  the entries that the save changed too: saved as typed, they would undo it */
-export function keepTyped(next, base, shown, saved) {
+ *  `base` (read before) did not. `sent`, after a save: the form saved (`id`)
+ *  and the forms as they were then: typed again since, it stays too. Returns
+ *  the names of the entries changed meanwhile: saved as typed, they would undo it */
+export function keepTyped(next, base, shown, sent) {
   const clash = new Set();
-  const fields = (n, b, s, names, id) => {
+  const fields = (id, name, n, s, of, names) => {
+    const own = sent?.id === id;
+    const b = of(own ? sent.forms : base);
+    if (!s || !b) return;
     for (const f of names) {
       if (s[f] === b[f]) continue;
-      if (id && n[f] !== b[f] && n[f] !== s[f]) clash.add(id);
+      if (!own && n[f] !== b[f] && n[f] !== s[f]) clash.add(name);
       n[f] = s[f];
     }
   };
-  if (saved !== 'roles') fields(next.roles, base.roles, shown.roles, Object.keys(next.roles));
-  if (saved !== 'unlimited') fields(next, base, shown, ['unlimited']);
+  fields('roles', 'Formulaire', next.roles, shown.roles, (x) => x.roles, Object.keys(next.roles));
+  fields('unlimited', 'Sans limite de débit', next, shown, (x) => x, ['unlimited']);
   for (const [list, key, names] of [['access', 'snippet', ['label', 'ranges']], ['snippets', 'name', ['body']]]) {
     for (const n of next[list]) {
-      const [b, s] = [base[list], shown[list]].map((l) => l.find((x) => x[key] === n[key]));
-      if (b && s && saved !== `${list}:${n[key]}`) fields(n, b, s, names, n[key]);
+      const of = (x) => x[list].find((e) => e[key] === n[key]);
+      fields(`${list}:${n[key]}`, n[key], n, of(shown), of, names);
     }
   }
   return [...clash];

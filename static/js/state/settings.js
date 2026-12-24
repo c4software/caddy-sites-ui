@@ -1,7 +1,7 @@
 // Settings view: snippet of each form option, access restrictions, snippets.
 
 import { ApiError, api } from '../lib/api.js';
-import { formsOf, keepTyped } from '../lib/forms.js';
+import { formsOf, formsShown, keepTyped } from '../lib/forms.js';
 import { store, stored } from '../lib/format.js';
 
 export const ROLES = [
@@ -103,18 +103,28 @@ export const settings = () => ({
   /** Being edited */
   set: { roles: {}, access: [], snippets: [], newAccess: { name: '', label: '', ranges: '' }, unlimited: '', newSnip: { name: '', text: '', auto: true } },
 
-  /** `saved`, after a change: the form it came from. What is being typed in the others stays */
-  async loadSettings(saved = '') {
+  /** Reads started: only the last one counts */
+  setSeq: 0,
+  /** One save at a time; the form saved, and the forms then, until read back */
+  setBusy: false,
+  setSent: null,
+
+  /** What is being typed stays */
+  async loadSettings() {
+    const seq = ++this.setSeq;
     const st = await api('GET', '/api/settings');
+    if (seq !== this.setSeq) return;
     const next = formsOf(st);
-    const clash = saved && this.settings ? keepTyped(next, formsOf(this.settings), this.set, saved) : [];
+    const clash = this.settings ? keepTyped(next, formsOf(this.settings), this.set, this.setSent) : [];
+    this.setSent = null;
     this.settings = st;
     this.info.snippets = st.roles;
     Object.assign(this.set, next);
-    if (clash.length) this.toast(`${clash.join(', ')} : modifié aussi par cet enregistrement`, new ApiError('Votre saisie en cours est gardée ; l’enregistrer telle quelle annulerait ce changement.', ''));
+    if (clash.length) this.toast(`${clash.join(', ')} : modifié entre-temps`, new ApiError('Votre saisie en cours est gardée ; l’enregistrer telle quelle annulerait ce changement.', ''));
   },
 
-  async settingsEnter() {
+  /** Route handler; without `ctx`, read again where it is (a version put back) */
+  async settingsEnter(ctx) {
     try {
       await this.ready;
     } catch {
@@ -123,6 +133,8 @@ export const settings = () => ({
     if (this.allMode) {
       if (this.serverTabId(this.setTab)) this.setTab = 'jetons';
     } else {
+      // Left without saving: back to what the server has, not shown as if saved
+      if (ctx && this.settings) Object.assign(this.set, formsOf(this.settings));
       this.loadSettings().catch((e) => this.toast('Réglages illisibles', e));
       if (this.setTab === 'acme') this.loadAcme();
     }
@@ -174,14 +186,21 @@ export const settings = () => ({
     return u.length ? `utilisé par ${u.join(', ')}` : 'utilisé par aucun site';
   },
 
-  async settingsRun(fn, done, saved = 'other') {
+  /** `saved`: the form saved */
+  async settingsRun(fn, done, saved = '') {
+    if (this.setBusy) return this.toast('Un enregistrement est déjà en cours : réessayez dans un instant');
+    this.setBusy = true;
+    const forms = formsShown(this.set);
     try {
       await fn();
       this.toast(done);
-      await this.loadSettings(saved);
+      this.setSent = { id: saved, forms };
+      await this.loadSettings();
       await this.refreshSites();
     } catch (e) {
       this.toast(e.message, e);
+    } finally {
+      this.setBusy = false;
     }
   },
 
