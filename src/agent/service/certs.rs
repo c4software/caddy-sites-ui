@@ -2,6 +2,7 @@
 //! why Caddy fails to obtain those it has not (read from its log)
 
 use crate::agent::app::App;
+use crate::domain::alerts::{CertIssue, MAX_CERTS};
 use crate::domain::{acme, certs};
 use crate::util::sync::Locked;
 use serde::Serialize;
@@ -143,10 +144,88 @@ pub fn certs_view(app: &App, list: &[crate::domain::sites::SiteInfo]) -> CertsVi
     CertsView { readable, dir: app.cfg.caddy_data_dir.clone(), certs, missing, log: w.log.clone() }
 }
 
+/// Seconds a failure lasts before an alert tells of it: Caddy tries again,
+/// and a new site's name is often not there at once
+const TOLD_AFTER: i64 = 3600;
+
+/// Certificates of enabled sites an alert tells of: expired, expiring soon,
+/// or that Caddy fails to obtain or renew
+pub fn to_tell(view: &CertsView, now: i64) -> Vec<CertIssue> {
+    let issue = |f: &acme::Failure, not_after| {
+        let why = if f.hint.is_empty() { "cause dans l'onglet Certificats".into() } else { f.hint.clone() };
+        CertIssue { name: f.name.clone(), not_after, why }
+    };
+    let lasting = |f: &&acme::Failure| now - f.since >= TOLD_AFTER;
+    let missing = view.missing.iter().filter_map(|m| m.failure.as_ref().filter(lasting)).map(|f| issue(f, None));
+    let used = view.certs.iter().filter(|c| !c.used.is_empty()).filter_map(|c| match c.failure.as_ref().filter(lasting) {
+        // A stand-in from Caddy's own authority: the one wanted is not there
+        Some(f) => Some(issue(f, (!f.fallback || c.cert.source != acme::LOCAL).then_some(c.cert.not_after))),
+        None => matches!(c.state, "expiring" | "expired").then(|| CertIssue { name: c.cert.names.first().cloned().unwrap_or_default(), not_after: Some(c.cert.not_after), why: String::new() }),
+    });
+    let mut out: Vec<CertIssue> = missing.chain(used).collect();
+    // The most pressing first: none at all, then by end; one line per name
+    out.sort_by(|a, b| (a.not_after, &a.name).cmp(&(b.not_after, &b.name)));
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|c| seen.insert(c.name.clone()));
+    out.truncate(MAX_CERTS);
+    out
+}
+
 /// Hosts of enabled sites whose certificate fails, with the failure: none
 /// served, or one late to renew whose renewal fails
 pub fn failing(view: &CertsView) -> Vec<(&Served, &acme::Failure)> {
     let missing = view.missing.iter().filter_map(|m| m.failure.as_ref().map(|f| (m, f)));
     let renewals = view.certs.iter().filter_map(|c| c.failure.as_ref().map(|f| (c, f))).flat_map(|(c, f)| c.used.iter().map(move |u| (u, f)));
     missing.chain(renewals).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn told_of() {
+        let (now, day) = (100 * 86400, 86400);
+        let failure = |name: &str, since, hint: &str, fallback| acme::Failure { name: name.into(), code: "", hint: hint.into(), error: "secret detail".into(), since, last: now, attempts: 3, retry: None, issuer: "acme".into(), fallback };
+        let host = |h: &str, failure| Served { site: "s".into(), host: h.into(), failure };
+        let cert = |name: &str, left: i64, state, used: bool, failure: Option<acme::Failure>| CertUse {
+            cert: certs::Cert { names: vec![name.into()], issuer: "x".into(), source: if left < day { acme::LOCAL } else { "acme" }.into(), not_before: 0, not_after: now + left },
+            state,
+            used: if used { vec![host(name, None)] } else { Vec::new() },
+            failure,
+        };
+        let view = CertsView {
+            readable: true,
+            dir: "/data".into(),
+            certs: vec![
+                cert("ok.example", 60 * day, "ok", true, None),
+                cert("old.example", -day, "expired", false, None),
+                cert("soon.example", 3 * day, "expiring", true, None),
+                cert("late.example", 20 * day, "renew", true, None),
+                cert("stuck.example", 20 * day, "renew", true, Some(failure("stuck.example", now - day, "délai dépassé", false))),
+                cert("both.example", 10 * day, "renew", true, Some(failure("both.example", now - day, "refusé", true))),
+                cert("standin.example", day / 2, "ok", true, Some(failure("standin.example", now - day, "", true))),
+            ],
+            // Two hosts of one wildcard; a site just made
+            missing: vec![
+                host("a.w.example", Some(failure("*.w.example", now - day, "jeton refusé", false))),
+                host("b.w.example", Some(failure("*.w.example", now - day, "jeton refusé", false))),
+                host("new.example", Some(failure("new.example", now - 60, "nom introuvable", false))),
+                host("quiet.example", None),
+            ],
+            log: LogState { watched: true, error: String::new() },
+        };
+        let got: Vec<(String, Option<i64>, String)> = to_tell(&view, now).into_iter().map(|c| (c.name, c.not_after.map(|t| (t - now) / day), c.why)).collect();
+        let want = |n: &str, left, why: &str| (n.to_string(), left, why.to_string());
+        assert_eq!(
+            got,
+            [
+                want("*.w.example", None, "jeton refusé"),
+                want("standin.example", None, "cause dans l'onglet Certificats"),
+                want("soon.example", Some(3), ""),
+                want("both.example", Some(10), "refusé"),
+                want("stuck.example", Some(20), "délai dépassé"),
+            ]
+        );
+    }
 }

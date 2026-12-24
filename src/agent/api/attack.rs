@@ -1,9 +1,10 @@
-//! What tells of an attack, measured over the last minutes: the central
-//! reads this every minute when alerts are on, compares it with the
-//! thresholds and sends (`crate::central::alerts`). Nothing is kept here.
+//! What tells of an attack, measured over the last minutes, and the
+//! certificates in trouble: the central reads this every minute when alerts
+//! are on, compares it with the thresholds and sends
+//! (`crate::central::alerts`). Nothing is kept here.
 
 use super::Shared;
-use crate::agent::service::{traffic::site_counts, unlimited};
+use crate::agent::service::{certs, traffic::site_counts, unlimited};
 use crate::domain::alerts::{failed, Address, Measure, MINUTES, TOP_SITES};
 use crate::http::error::{internal, ApiResult};
 use crate::infra::logs::{since, Agg, Bucket};
@@ -23,7 +24,8 @@ pub struct Window {
 pub async fn get(State(app): Shared, Query(w): Query<Window>) -> ApiResult {
     let minutes = w.minutes.unwrap_or(5).clamp(*MINUTES.start(), *MINUTES.end());
     // Whole minutes, and the current one
-    let from = crate::util::time::now_secs() / 60 - minutes;
+    let now = crate::util::time::now_secs();
+    let from = now / 60 - minutes;
     let list = app.site_list().map_err(|e| internal("sites illisibles", e))?;
     let spared: Vec<Range> = unlimited::entries(&app).iter().filter_map(|r| Range::parse(r)).collect();
     let mut m = {
@@ -40,6 +42,8 @@ pub async fn get(State(app): Shared, Query(w): Query<Window>) -> ApiResult {
             ..Default::default()
         }
     };
+    let view = certs::certs_view(&app, &list);
+    m.certs = view.readable.then(|| certs::to_tell(&view, now));
     if let Some(lapi) = app.lapi.clone() {
         match tokio::task::spawn_blocking(move || lapi.recent_bans(minutes)).await.map_err(|e| e.to_string()).and_then(|r| r) {
             Ok(n) => m.bans = Some(n),

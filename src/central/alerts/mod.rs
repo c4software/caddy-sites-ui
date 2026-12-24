@@ -1,6 +1,7 @@
 //! Alerts: every minute, while they are on, each agent is asked for its
 //! figures (`/api/attack`); a threshold crossed is told once through the
-//! webhook, then again at most every `repeat` minutes. Off (the default),
+//! webhook, then again at most every `repeat` minutes; certificates in
+//! trouble, in a message of their own, once a day. Off (the default),
 //! nothing runs. One webhook for all servers, kept in `STATE_DIR`: in an
 //! agent's settings it would go to the forge with the backups.
 //!
@@ -14,7 +15,7 @@ mod settings;
 mod tests;
 
 use super::{proxy, Central, Server};
-use crate::domain::alerts::{evaluate, message, title, Measure, Rule};
+use crate::domain::alerts::{certs_due, certs_message, certs_title, evaluate, message, title, Measure, Rule};
 use crate::util::sync::{Locked, ReadWrite};
 use settings::Settings;
 use std::collections::HashMap;
@@ -31,6 +32,8 @@ const READ_WAIT: Duration = Duration::from_secs(15);
 struct Told {
     /// When each rule was last told
     rules: HashMap<Rule, i64>,
+    /// When each certificate was
+    certs: HashMap<String, i64>,
     /// Last alert sent (0: none since the start)
     sent: i64,
     /// Last sending that failed (empty: the last one went)
@@ -64,6 +67,28 @@ pub struct Alerts {
     changed: tokio::sync::Notify,
     /// One test message at a time
     testing: tokio::sync::Semaphore,
+}
+
+/// A message to send, and what it tells of
+struct Due {
+    title: String,
+    message: String,
+    rules: Vec<Rule>,
+    certs: Vec<String>,
+}
+
+/// What a server's figures give to tell now: an attack, certificates
+fn due(server: &str, s: &Settings, m: &Measure, told: &Told, now: i64) -> Vec<Due> {
+    let mut out = Vec::new();
+    let crossed = evaluate(m, &s.thresholds, &told.rules, s.repeat * 60, now);
+    if !crossed.is_empty() {
+        out.push(Due { title: title(server), message: message(server, s.minutes, &crossed, m), rules: crossed.iter().map(|c| c.rule).collect(), certs: Vec::new() });
+    }
+    let certs = m.certs.as_deref().filter(|_| s.certs).unwrap_or_default();
+    if certs_due(certs, &told.certs, now) {
+        out.push(Due { title: certs_title(server), message: certs_message(server, certs, now), rules: Vec::new(), certs: certs.iter().map(|c| c.name.clone()).collect() });
+    }
+    out
 }
 
 /// Figures not read: the agent is too old to give them, or why
@@ -101,7 +126,7 @@ impl Alerts {
         drop(cur);
         self.broken.store(false, Ordering::Relaxed);
         // Another destination, or on again: what goes on is told there
-        if (old.enabled, old.format, &old.url) != (s.enabled, s.format, &s.url) {
+        if (old.enabled, old.format, &old.url, &old.channel) != (s.enabled, s.format, &s.url, &s.channel) {
             let mut book = self.told.locked();
             book.servers.clear();
             book.turn += 1;
@@ -156,38 +181,41 @@ impl Central {
             }
         };
         let now = crate::util::time::now_secs();
-        let crossed = {
+        let due = {
             let mut book = self.alerts.told.locked();
             if book.turn != turn {
                 return;
             }
             let t = book.of(name);
             t.unread.clear();
-            evaluate(&m, &s.thresholds, &t.rules, s.repeat * 60, now)
-        };
-        if crossed.is_empty() {
-            return;
-        }
-        let rules: Vec<Rule> = crossed.iter().map(|c| c.rule).collect();
-        let body = send::body(s.format, &send::Alert { title: &title(name), message: &message(name, s.minutes, &crossed, &m), server: name, rules: &rules, test: false });
-        let res = send::post(&s.url, body).await;
-        let mut book = self.alerts.told.locked();
-        if book.turn != turn {
-            return;
-        }
-        let t = book.of(name);
-        match res {
-            Ok(()) => {
-                eprintln!("alerts: {name}: sent ({rules:?})");
-                t.rules.extend(rules.into_iter().map(|r| (r, now)));
-                t.sent = now;
-                t.error.clear();
+            // Put right since: in trouble again, it is told again
+            if let Some(certs) = &m.certs {
+                t.certs.retain(|name, _| certs.iter().any(|c| c.name == *name));
             }
-            // Tried again at the next look, if it still goes on
-            Err(e) => {
+            due(name, s, &m, t, now)
+        };
+        for d in due {
+            let rules: Vec<&str> = if d.rules.is_empty() { vec!["certs"] } else { d.rules.iter().map(|r| r.name()).collect() };
+            let body = send::body(s.format, &s.channel, &send::Alert { title: &d.title, message: &d.message, server: name, rules: &rules, test: false });
+            let res = send::post(&s.url, body).await;
+            let mut book = self.alerts.told.locked();
+            if book.turn != turn {
+                return;
+            }
+            let t = book.of(name);
+            if let Err(e) = res {
+                // Tried again at the next look, with what is left, if it still goes on
                 eprintln!("alerts: {name}: not sent: {e}");
                 t.error = e;
+                return;
             }
+            eprintln!("alerts: {name}: sent ({})", rules.join(", "));
+            t.rules.extend(d.rules.into_iter().map(|r| (r, now)));
+            if !d.certs.is_empty() {
+                t.certs = d.certs.into_iter().map(|c| (c, now)).collect();
+            }
+            t.sent = now;
+            t.error.clear();
         }
     }
 

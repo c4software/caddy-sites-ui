@@ -51,8 +51,9 @@ agent (see [Several servers](#several-servers)). Coming from 0.x: [Migrating to 
   author, compared and restored with the same checks, pushed to a forge if you want (see [Backups](#backups)).
 - **Settings page**: the snippets the form uses, the access restrictions, the snippets themselves.
 - **Monitoring**: a JSON status, `/api/status`, for your tools (see [Monitoring](#monitoring)).
-- **Attack alerts**, off by default: thresholds set on the page, told through a Slack or Home Assistant webhook
-  (see [Attack alerts](#attack-alerts)).
+- **Alerts**, off by default: attacks (thresholds set on the page) and certificates in trouble, told through a
+  Slack or Home Assistant webhook
+  (see [Alerts](#alerts)).
 - **Login, if you want one**: OpenID Connect, or one user and password, or none (see [Login](#login)).
 - **MCP server** for an agent, with **access tokens** per tool and per server (see [MCP server](#mcp-server)).
 - **Several servers** from one page, with an « all servers » view (see [Several servers](#several-servers)).
@@ -285,7 +286,7 @@ A server only watched (traffic, certificates, state, never a change) has `AGENT_
 the agent itself refuses changes and makes none (no first Caddyfile, expired blocks left in place), the page
 offers none there.
 
-Nothing runs while nobody looks (unless [attack alerts](#attack-alerts) are on: then each agent is read every
+Nothing runs while nobody looks (unless [alerts](#alerts) are on: then each agent is read every
 minute): the central checks its agents (`/api/ping`, every 15 s, every 3 s one that
 is down) and the backups read each server (at most every hour) only while the page, MCP or `/api/status` is
 used. The agents follow their access log, take out expired blocks and refresh the geolocation database
@@ -430,8 +431,8 @@ set the same forge and branch, take its history when asked, and restore from **S
 
 ## Monitoring
 
-caddy-sites-ui only tells of attacks (see [Attack alerts](#attack-alerts)). For the rest (targets down, server
-errors, certificates, backups), when to warn, how often and where is the job of the monitoring tool you already
+caddy-sites-ui only tells of attacks and certificates (see [Alerts](#alerts)). For the rest (targets down,
+server errors, backups), when to warn, how often and where is the job of the monitoring tool you already
 run. It gives that tool what it sees, at `GET /api/status`:
 
 ```json
@@ -527,11 +528,11 @@ notification. Uptime Kuma (*HTTP(s) - Json Query*, `ok`) or Gatus (`[BODY].ok ==
 Up to 0.3.0 the tool sent alerts set by variables (`ALERT_TELEGRAM_*`, `ALERT_WEBHOOK_URL`, `ALERTS`): these
 are ignored.
 
-## Attack alerts
+## Alerts
 
-**Réglages › Alertes**: when a server crosses a threshold, a message goes to a Slack or Home Assistant webhook.
-Off by default. One setting for the whole central; each server is measured on its own, over the last minutes
-(5 by default, 15 at most):
+**Réglages › Alertes**: when a server crosses a threshold or has a certificate in trouble, a message goes to a
+Slack or Home Assistant webhook. Off by default. One setting for the whole central; each server is measured on
+its own, over the last minutes (5 by default, 15 at most):
 
 | Threshold | Counts | Default |
 | --- | --- | --- |
@@ -544,19 +545,27 @@ The page shows each server's current figures next to the thresholds, alerts on o
 turns one off. The thresholds crossed at the same time make one message; each is told again at most every 60
 minutes (5 to 1440) while it goes on. A sending that fails is tried again a minute later, and shown on the page.
 
+**Certificats** (on with the alerts, one box to leave them out) makes a message of its own, once a day while it
+lasts: the certificates of enabled sites that expire soon or have expired (`expiring`, `expired`, as in
+[Monitoring](#monitoring)), and those Caddy has failed to obtain or renew for an hour, with the cause. The failures
+are read from Caddy's log through the Docker API: an agent without `DOCKER_HOST` only tells of the expiry.
+
 - The agents measure (`GET /api/attack`), the central decides and sends: it needs a way out to the webhook, the
   agents do not. A central that is down sends nothing.
 - The webhook's address is a secret: kept in `alerts.json` of `STATE_DIR` (0600), out of the backups, shown on
   the page as its host only. Slack: `https://hooks.slack.com/…`. Home Assistant:
   `http(s)://<address>/api/webhook/<id>` or `https://hooks.nabu.casa/<id>`. Any other address is refused.
+  *Salon* names a channel (`#alertes`), for Slack's older webhooks only: an app's has its own, chosen when created.
 - Like the rest of the settings, whoever reaches a central without a login can change them (see [Login](#login)).
-- After an upgrade, an agent left on an older version is said so on the tab: its attacks are not seen.
+- Update the agents too: one older than 1.11 tells nothing (the tab says so), 1.11 tells its attacks but not its
+  certificates.
 
-Home Assistant receives `title`, `message`, `server`, `rules` (`refused`, `address`, `bans`, `traffic`), `test`
-and `ts`. An automation passes the message on, here to Telegram (*Settings › Automations*, *Edit in YAML*):
+Home Assistant receives `title`, `message`, `server`, `rules` (`refused`, `address`, `bans`, `traffic`; `certs`
+alone for the certificates), `test` and `ts`. An automation passes the message on, here to Telegram (*Settings ›
+Automations*, *Edit in YAML*):
 
 ```yaml
-alias: Caddy, alerte d'attaque
+alias: Alertes de Caddy
 mode: queued                     # two servers may be attacked at once
 triggers:
   - trigger: webhook
@@ -726,7 +735,7 @@ agent reads all the others.
 | `OIDC_ALLOW_HTTP` | `off` | accept a provider in plain http (tests only) |
 | `AUTH_USER`, `AUTH_PASSWORD_HASH`, `AUTH_PASSWORD` | | one user and its password, when OIDC is not set |
 | `SESSION_SECRET` | | key of the session cookies; none: a key kept in `STATE_DIR` |
-| `STATE_DIR` | `/state` (image) | central: tokens, session key, logouts, MCP journal, attack alerts (`alerts.json`), backups (`backup/`: repository, forge key and token); not a folder Caddy reads |
+| `STATE_DIR` | `/state` (image) | central: tokens, session key, logouts, MCP journal, alerts (`alerts.json`), backups (`backup/`: repository, forge key and token); not a folder Caddy reads |
 | `ALLOWED_HOSTS` | | other names the page answers to, comma-separated |
 | `SESSION_HOURS` | `168` | how long a login lasts |
 | `AUTH_INSECURE_COOKIES` | `off` | cookies without `Secure` (plain http, tests only) |
@@ -847,7 +856,7 @@ Layout:
   - `agent/`: the agent: its gate, `app.rs` (shared state), `api/` (HTTP handlers), `service/` (what
     handlers and background work share: blocks, certificates, traffic), `workers.rs`
   - `central/`: the central: `router.rs`, `proxy.rs` and `mux.rs` (relay to the agents and their
-    merged event stream), `monitor.rs` (agents' state), `alerts/` (attacks told by webhook), `backup/` (git history and forge), `auth/` (login), `tokens/`, `mcp/`, `web.rs`
+    merged event stream), `monitor.rs` (agents' state), `alerts/` (attacks and certificates told by webhook), `backup/` (git history and forge), `auth/` (login), `tokens/`, `mcp/`, `web.rs`
     (the page); it never uses the agent's code
   - `infra/`: the agent's links to the system: `caddy.rs` applies changes (write, `caddy validate`,
     reload, put back on failure), `logs/` (access log: parse, aggregate, follow, search),

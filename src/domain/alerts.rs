@@ -1,6 +1,7 @@
-//! Attacks: what an agent measures over the last minutes, the thresholds
-//! the settings page gives, which ones are crossed, and how it is told.
-//! The agent only measures; the central decides (`crate::central::alerts`).
+//! Alerts: what an agent measures over the last minutes, the thresholds the
+//! settings page gives, which ones are crossed, and how it is told; the
+//! certificates in trouble too. The agent only measures; the central decides
+//! (`crate::central::alerts`).
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -11,6 +12,12 @@ pub const MINUTES: std::ops::RangeInclusive<i64> = 1..=15;
 pub const REPEAT: std::ops::RangeInclusive<i64> = 5..=1440;
 /// Sites named by a measure
 pub const TOP_SITES: usize = 3;
+/// Seconds before certificates still in trouble are told again: it lasts for days
+const CERTS_REPEAT: i64 = 86400;
+/// Certificates given by a measure, and named by a message (Telegram takes
+/// 4096 characters)
+pub const MAX_CERTS: usize = 50;
+const TOLD_CERTS: usize = 10;
 
 /// A server's figures over the window
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -29,6 +36,21 @@ pub struct Measure {
     /// Addresses banned by `CrowdSec`'s engine (none: no `CrowdSec`, or not read)
     pub bans: Option<u64>,
     pub bans_error: String,
+    /// Certificates in trouble (none: Caddy's are not read, or by an agent
+    /// too old to tell)
+    pub certs: Option<Vec<CertIssue>>,
+}
+
+/// A certificate in use that expires soon, has expired, or that Caddy fails
+/// to obtain
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CertIssue {
+    pub name: String,
+    /// End of the one in use (none: not obtained)
+    pub not_after: Option<i64>,
+    /// Why Caddy fails to obtain or renew it (empty: no failure known)
+    pub why: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -63,17 +85,35 @@ impl Measure {
             Some(Address { ip: ip.to_string(), country: if known { a.country } else { String::new() }, count: a.count })
         });
         self.bans_error = crate::util::text::loggable(&self.bans_error);
+        for c in self.certs.iter_mut().flat_map(|l| {
+            l.truncate(MAX_CERTS);
+            l
+        }) {
+            c.name = crate::util::text::cut(crate::util::text::loggable(&c.name), 100);
+            c.why = crate::util::text::cut(crate::util::text::loggable(&c.why), 160);
+        }
         self
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Rule {
     Refused,
     Address,
     Bans,
     Traffic,
+}
+
+impl Rule {
+    /// As sent to Home Assistant
+    pub fn name(self) -> &'static str {
+        match self {
+            Rule::Refused => "refused",
+            Rule::Address => "address",
+            Rule::Bans => "bans",
+            Rule::Traffic => "traffic",
+        }
+    }
 }
 
 /// Counts from which a server is said attacked, over the window (0: off)
@@ -167,6 +207,42 @@ pub fn message(server: &str, minutes: i64, crossed: &[Crossed], m: &Measure) -> 
     out
 }
 
+/// Whether certificates are to tell of now: one in trouble was not in the
+/// last day (`last`: when each was, for this server)
+pub fn certs_due(certs: &[CertIssue], last: &HashMap<String, i64>, now: i64) -> bool {
+    certs.iter().any(|c| last.get(&c.name).is_none_or(|at| now.saturating_sub(*at) >= CERTS_REPEAT))
+}
+
+pub fn certs_title(server: &str) -> String {
+    format!("Certificats à surveiller sur {server}")
+}
+
+/// The message, one line per certificate
+pub fn certs_message(server: &str, certs: &[CertIssue], now: i64) -> String {
+    let mut out = format!("📜 {}", certs_title(server));
+    for c in certs.iter().take(TOLD_CERTS) {
+        let mut said = Vec::new();
+        if let Some(end) = c.not_after {
+            let left = end.saturating_sub(now);
+            said.push(match left / 86400 {
+                _ if left <= 0 => "a expiré".to_string(),
+                0 => "expire dans moins d'un jour".into(),
+                1 => "expire dans 1 jour".into(),
+                n => format!("expire dans {n} jours"),
+            });
+        }
+        if c.not_after.is_none() || !c.why.is_empty() {
+            let what = if c.not_after.is_none() { "Caddy ne l'obtient pas" } else { "son renouvellement échoue" };
+            said.push(if c.why.is_empty() { what.into() } else { format!("{what} ({})", c.why) });
+        }
+        out += &format!("\n• {} : {}", c.name, said.join(", "));
+    }
+    if certs.len() > TOLD_CERTS {
+        out += &format!("\n… et {} de plus, dans l'onglet Certificats", certs.len() - TOLD_CERTS);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,6 +301,25 @@ mod tests {
         assert!(Thresholds { bans: 501, ..Default::default() }.check().is_err());
         assert!(Thresholds { refused: 0, address: 0, bans: 0, traffic: 0 }.all_off());
         assert!([0, 400, 403, 404, 429].into_iter().all(failed) && ![200, 301, 401, 500, 502].into_iter().any(failed));
+    }
+
+    #[test]
+    fn certificates() {
+        let day = 86400;
+        let c = |name: &str, not_after: Option<i64>, why: &str| CertIssue { name: name.into(), not_after, why: why.into() };
+        let list = [c("a.example", Some(3 * day + 60), ""), c("b.example", Some(day), "délai dépassé"), c("c.example", Some(60), ""), c("d.example", Some(0), ""), c("*.e.example", None, "jeton refusé"), c("f.example", None, "")];
+        assert_eq!(
+            certs_message("maison", &list, 0),
+            "📜 Certificats à surveiller sur maison\n• a.example : expire dans 3 jours\n• b.example : expire dans 1 jour, son renouvellement échoue (délai dépassé)\n• c.example : expire dans moins d'un jour\n• d.example : a expiré\n• *.e.example : Caddy ne l'obtient pas (jeton refusé)\n• f.example : Caddy ne l'obtient pas"
+        );
+        // Told once a day; one more: told at once
+        let last: HashMap<String, i64> = list[..2].iter().map(|c| (c.name.clone(), 1000)).collect();
+        assert!(!certs_due(&[], &last, 1000) && !certs_due(&list[..2], &last, 1000 + day - 1));
+        assert!(certs_due(&list[..2], &last, 1000 + day) && certs_due(&list[..3], &last, 1001));
+        // Many, as long as can be: still fits in a Telegram message
+        let m = Measure { certs: Some(vec![c(&"x".repeat(300), Some(i64::MIN), &"y".repeat(300)); 80]), ..Default::default() }.cleaned();
+        let text = certs_message("maison", m.certs.as_ref().unwrap(), 0);
+        assert!(text.ends_with("… et 40 de plus, dans l'onglet Certificats") && text.chars().count() < 4000, "{}", text.chars().count());
     }
 
     #[test]

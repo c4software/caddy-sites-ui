@@ -3,7 +3,6 @@
 
 use super::settings::Format;
 use crate::config::Secret;
-use crate::domain::alerts::Rule;
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -13,14 +12,20 @@ pub struct Alert<'a> {
     pub title: &'a str,
     pub message: &'a str,
     pub server: &'a str,
-    pub rules: &'a [Rule],
+    pub rules: &'a [&'a str],
     pub test: bool,
 }
 
-pub fn body(format: Format, a: &Alert) -> Value {
+pub fn body(format: Format, channel: &str, a: &Alert) -> Value {
     match format {
-        // Slack reads <…> as links and mentions
-        Format::Slack => json!({ "text": a.message.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;") }),
+        Format::Slack => {
+            // Slack reads <…> as links and mentions
+            let mut v = json!({ "text": a.message.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;") });
+            if !channel.is_empty() {
+                v["channel"] = json!(channel);
+            }
+            v
+        }
         Format::HomeAssistant => json!({ "title": a.title, "message": a.message, "server": a.server, "rules": a.rules, "test": a.test, "ts": crate::util::time::now_secs() }),
     }
 }
@@ -49,5 +54,20 @@ fn reason(r: Result<ureq::Response, ureq::Error>) -> Result<(), String> {
             ureq::ErrorKind::Io => "pas de réponse, ou connexion coupée".into(),
             k => format!("échec de l'envoi ({k})"),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slack_text_and_channel() {
+        let a = Alert { title: "t", message: "a & <!channel>", server: "s", rules: &["certs"], test: false };
+        assert_eq!(body(Format::Slack, "", &a), json!({ "text": "a &amp; &lt;!channel&gt;" }));
+        assert_eq!(body(Format::Slack, "#cercle-sécurité", &a)["channel"], json!("#cercle-sécurité"));
+        // The channel is Slack's only
+        let v = body(Format::HomeAssistant, "#x", &a);
+        assert_eq!((&v["message"], &v["rules"], v.get("channel")), (&json!("a & <!channel>"), &json!(["certs"]), None));
     }
 }

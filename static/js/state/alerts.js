@@ -1,6 +1,6 @@
-// Settings, Alertes tab: attacks told through a webhook (Slack or Home
-// Assistant). The thresholds are the central's, the same for every server;
-// each server's current figures are shown next to them.
+// Settings, Alertes tab: attacks and certificates in trouble told through a
+// webhook (Slack or Home Assistant). The settings are the central's, the same
+// for every server; each server's current figures are shown next to them.
 
 import { api } from '../lib/api.js';
 import { ago, num } from '../lib/format.js';
@@ -9,9 +9,11 @@ import { ago, num } from '../lib/format.js';
 const RULES = [
   { key: 'refused', label: 'Requêtes refusées', help: 'par Caddy, tous sites : connexion fermée, 403, 429', of: (m) => m.refused },
   { key: 'address', label: 'Échecs d’une même adresse', help: 'publique : refus, 404 et autres erreurs 4xx, sauf 401 ; les adresses « sans limite de débit » sont ignorées', of: (m) => (m.address ? m.address.count : 0) },
-  { key: 'bans', label: 'Adresses bannies par CrowdSec', help: 'par son moteur, sans les bans à la main ni les listes', of: (m) => m.bans },
+  { key: 'bans', label: 'Adresses bannies par CrowdSec', help: 'par son moteur, sans les bans à la main ni les listes', of: (m) => m.bans, none: 'CrowdSec non relié' },
   { key: 'traffic', label: 'Trafic total', help: 'toutes les requêtes : voit aussi une avalanche servie normalement', of: (m) => m.total },
 ];
+/** Certificates in trouble: told or not, no threshold; known before the log's history is read */
+const CERTS = { early: true, of: (m) => (m.certs ? m.certs.length : null), none: 'Certificats non lus : dossier de Caddy non monté, ou agent à mettre à jour' };
 
 const FORMATS = {
   home_assistant: { label: 'Home Assistant', placeholder: 'http://homeassistant.lan:8123/api/webhook/<identifiant>' },
@@ -22,7 +24,7 @@ export const alerts = () => ({
   ATK_RULES: RULES,
   /** As read from the central, the form, the servers' figures */
   atk: null,
-  atkForm: { enabled: false, format: 'home_assistant', url: '', forget: false, minutes: 5, repeat: 60, refused: 0, address: 0, bans: 0, traffic: 0 },
+  atkForm: { enabled: false, format: 'home_assistant', url: '', forget: false, channel: '', minutes: 5, repeat: 60, refused: 0, address: 0, bans: 0, traffic: 0, certs: true },
   atkNow: null,
   atkBusy: '',
   /** Result of the last test: { ok, error } */
@@ -37,7 +39,7 @@ export const alerts = () => ({
       const c = await api('GET', '/api/alerts');
       if (seq !== this.atkLoadSeq) return;
       this.atk = c;
-      this.atkForm = { enabled: c.enabled, format: c.format, url: '', forget: false, minutes: c.minutes, repeat: c.repeat, ...c.thresholds };
+      this.atkForm = { enabled: c.enabled, format: c.format, url: '', forget: false, channel: c.channel, minutes: c.minutes, repeat: c.repeat, certs: c.certs, ...c.thresholds };
       this.atkTest = null;
     } catch (e) {
       if (seq === this.atkLoadSeq) this.toast('Réglage des alertes illisible', e);
@@ -63,16 +65,22 @@ export const alerts = () => ({
   /** « Actuellement : maison 12 · forge 3 » */
   atkFigures(rule) {
     if (!this.atkNow) return 'Mesure en cours…';
-    const read = this.atkNow.filter((s) => s.measure && s.measure.ready);
+    const read = this.atkNow.filter((s) => s.measure && (s.measure.ready || rule.early));
     const known = read.map((s) => [s.server, rule.of(s.measure)]).filter((x) => x[1] !== null && x[1] !== undefined);
-    if (!known.length) return rule.key === 'bans' && read.length ? 'CrowdSec non relié' : 'Aucune mesure';
+    if (!known.length) return (read.length && rule.none) || 'Aucune mesure';
     return 'Actuellement : ' + known.map(([s, n]) => (this.multiServer ? `${s} ${num(n)}` : num(n))).join(' · ');
+  },
+  /** The same for the certificates, those in trouble named */
+  atkCerts() {
+    const names = (this.atkNow || []).flatMap((s) => ((s.measure && s.measure.certs) || []).map((c) => c.name));
+    const more = names.length > 5 ? '…' : '';
+    return this.atkFigures(CERTS) + (names.length ? ` (${names.slice(0, 5).join(', ')}${more})` : '');
   },
   /** Servers whose figures could not be read, and why */
   atkProblems() {
     const out = [];
     for (const s of this.atkNow || []) {
-      if (s.outdated) out.push({ id: s.server, text: `${s.server} : agent à mettre à jour, ses attaques ne sont pas vues` });
+      if (s.outdated) out.push({ id: s.server, text: `${s.server} : agent à mettre à jour, rien n’en est vu` });
       else if (s.error) out.push({ id: s.server, text: `${s.server} : ${s.error}` });
       else if (!s.measure.ready) out.push({ id: s.server, text: `${s.server} : historique du journal en cours de lecture` });
       else if (s.measure.bans_error) out.push({ id: s.server, text: `${s.server} : CrowdSec non lu (${s.measure.bans_error})` });
@@ -106,8 +114,11 @@ export const alerts = () => ({
     this.atkForm.enabled = false;
   },
 
+  /** Slack's only: its field is not shown for Home Assistant */
+  atkChannel() { return this.atkForm.format === 'slack' ? this.atkForm.channel : ''; },
+
   async atkSend() {
-    const body = { format: this.atkForm.format };
+    const body = { format: this.atkForm.format, channel: this.atkChannel() };
     if (!this.atkKept()) body.url = this.atkForm.url;
     this.atkBusy = 'test';
     this.atkTest = null;
@@ -123,7 +134,7 @@ export const alerts = () => ({
   async atkSave() {
     const f = this.atkForm;
     const int = (n) => Math.max(0, Math.round(Number(n) || 0));
-    const body = { enabled: f.enabled, format: f.format, minutes: int(f.minutes), repeat: int(f.repeat), thresholds: { refused: int(f.refused), address: int(f.address), bans: int(f.bans), traffic: int(f.traffic) } };
+    const body = { enabled: f.enabled, format: f.format, channel: this.atkChannel(), certs: f.certs, minutes: int(f.minutes), repeat: int(f.repeat), thresholds: { refused: int(f.refused), address: int(f.address), bans: int(f.bans), traffic: int(f.traffic) } };
     if (!this.atkKept()) body.url = f.url;
     this.atkBusy = 'save';
     try {

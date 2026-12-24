@@ -77,7 +77,7 @@ async fn call(r: &Router, method: &str, path: &str, body: &Value) -> (StatusCode
 }
 
 fn form(url: Option<&str>) -> Value {
-    let mut f = json!({ "enabled": true, "format": "home_assistant", "minutes": 5, "repeat": 60, "thresholds": { "refused": 100, "address": 50, "bans": 0, "traffic": 1000 } });
+    let mut f = json!({ "enabled": true, "format": "home_assistant", "minutes": 5, "repeat": 60, "thresholds": { "refused": 100, "address": 50, "bans": 0, "traffic": 1000 }, "certs": true });
     if let Some(u) = url {
         f["url"] = json!(u);
     }
@@ -131,6 +131,66 @@ async fn told_once_then_each_new_rule() {
     call(&router, "PUT", "/api/alerts", &form(None)).await;
     central.look_for_attacks().await;
     assert_eq!(world.received.locked().len(), before + 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn certificates_in_a_message_of_their_own() {
+    let (dir, central, router, world, url) = world("alerts-certs").await;
+    let soon = crate::util::time::now_secs() + 3 * 86400 + 600;
+    *world.measure.locked() = json!({ "ready": true, "refused": 120, "certs": [{ "name": "a.example", "not_after": soon }, { "name": "*.b.example", "why": "jeton\u{7} refusé" }] });
+    let put = |f: Value| {
+        let router = router.clone();
+        async move { assert_eq!(call(&router, "PUT", "/api/alerts", &f).await.0, StatusCode::OK) }
+    };
+    let mut f = form(Some(&url));
+    f["certs"] = json!(false);
+    put(f).await;
+    central.look_for_attacks().await;
+    assert_eq!(world.received.locked().len(), 1, "certificates left out: the attack only");
+    // Taken in: told at the next look, once, the attack not again
+    put(form(None)).await;
+    central.look_for_attacks().await;
+    central.look_for_attacks().await;
+    {
+        let got = world.received.locked();
+        assert_eq!((got.len(), &got[1]["rules"], &got[1]["server"]), (2, &json!(["certs"]), &json!("maison")));
+        assert_eq!(got[1]["message"], json!("📜 Certificats à surveiller sur maison\n• a.example : expire dans 3 jours\n• *.b.example : Caddy ne l'obtient pas (jeton? refusé)"));
+    }
+    // One more, the webhook failing: tried again. Told a day ago: told again
+    world.measure.locked()["certs"].as_array_mut().unwrap().push(json!({ "name": "c.example", "not_after": 0 }));
+    world.status.store(500, Ordering::Relaxed);
+    central.look_for_attacks().await;
+    world.status.store(0, Ordering::Relaxed);
+    for _ in 0..2 {
+        central.look_for_attacks().await;
+    }
+    assert_eq!(world.received.locked().len(), 4);
+    central.alerts.told.locked().of("maison").certs.values_mut().for_each(|at| *at -= 86400);
+    central.look_for_attacks().await;
+    assert_eq!(world.received.locked().len(), 5);
+    let (_, v) = call(&router, "GET", "/api/alerts/measures", &json!(null)).await;
+    assert_eq!(v["servers"][0]["measure"]["certs"].as_array().unwrap().len(), 3);
+    // Not read for a while: nothing new. Put right, then in trouble again: told
+    let certs = world.measure.locked()["certs"].take();
+    central.look_for_attacks().await;
+    world.measure.locked()["certs"] = certs.clone();
+    central.look_for_attacks().await;
+    assert_eq!(world.received.locked().len(), 5);
+    world.measure.locked()["certs"] = json!([]);
+    central.look_for_attacks().await;
+    world.measure.locked()["certs"] = certs;
+    central.look_for_attacks().await;
+    assert_eq!(world.received.locked().len(), 6);
+    // Saved by a page of 1.11: the channel and the certificates left as they are
+    let mut old = form(None);
+    old["certs"] = json!(false);
+    old["channel"] = json!(" #alertes ");
+    put(old.clone()).await;
+    old.as_object_mut().unwrap().retain(|k, _| k != "certs" && k != "channel");
+    put(old).await;
+    let s = central.alerts.settings.reading().clone();
+    assert_eq!((s.certs, s.channel.as_str()), (false, "#alertes"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

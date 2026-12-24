@@ -2,7 +2,7 @@
 //! targets that do not answer, server errors and refused requests over the
 //! last 5 minutes, certificates that expire or that Caddy fails to obtain.
 //! Read-only: the monitoring tool polls this and decides when to warn (only
-//! attacks are told by this tool itself: `crate::central::alerts`).
+//! attacks and certificates are told by this tool itself: `crate::central::alerts`).
 
 use crate::util::sync::Locked;
 use crate::agent::service::traffic::site_counts;

@@ -6,6 +6,8 @@ use crate::domain::alerts::{Thresholds, MINUTES, REPEAT};
 use serde::{Deserialize, Serialize};
 
 const MAX_URL: usize = 2000;
+/// Longest name Slack gives a channel, and its « # »
+const MAX_CHANNEL: usize = 81;
 const SLACK: &str = "hooks.slack.com";
 const NABU_CASA: &str = "hooks.nabu.casa";
 /// Path of a Home Assistant webhook, before its id
@@ -27,11 +29,15 @@ pub struct Settings {
     pub format: Format,
     #[serde(with = "secret")]
     pub url: Secret,
+    /// Slack: the channel, for a webhook that takes one (empty: its own)
+    pub channel: String,
     /// Window measured
     pub minutes: i64,
     /// Minutes before the same alert is sent again
     pub repeat: i64,
     pub thresholds: Thresholds,
+    /// Certificates in trouble told too
+    pub certs: bool,
 }
 
 mod secret {
@@ -48,7 +54,7 @@ mod secret {
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { enabled: false, format: Format::HomeAssistant, url: Secret::default(), minutes: 5, repeat: 60, thresholds: Thresholds::default() }
+        Settings { enabled: false, format: Format::HomeAssistant, url: Secret::default(), channel: String::new(), minutes: 5, repeat: 60, thresholds: Thresholds::default(), certs: true }
     }
 }
 
@@ -62,14 +68,15 @@ impl Settings {
             return Err(format!("Délai de rappel : de {} à {} minutes", REPEAT.start(), REPEAT.end()));
         }
         self.thresholds.check()?;
+        channel(&self.channel)?;
         if !self.url.0.is_empty() {
             webhook(self.format, &self.url)?;
         }
         if self.enabled && self.url.0.is_empty() {
             return Err("Adresse du webhook nécessaire pour activer les alertes".into());
         }
-        if self.enabled && self.thresholds.all_off() {
-            return Err("Tous les seuils sont à 0 : aucune alerte ne partirait".into());
+        if self.enabled && self.thresholds.all_off() && !self.certs {
+            return Err("Tous les seuils sont à 0 et les certificats ignorés : aucune alerte ne partirait".into());
         }
         Ok(())
     }
@@ -91,6 +98,14 @@ pub fn load(file: &std::path::Path) -> Result<Settings, String> {
     let s: Settings = serde_json::from_str(&text).map_err(|e| format!("line {}, column {}", e.line(), e.column()))?;
     s.check()?;
     Ok(s)
+}
+
+/// A Slack channel's name, or empty
+pub fn channel(name: &str) -> Result<(), String> {
+    if name.chars().count() > MAX_CHANNEL || name.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("Salon Slack invalide : son nom seul, sans espace (#alertes)".into());
+    }
+    Ok(())
 }
 
 /// The address of a webhook of this format, and nothing else: a mistake is
@@ -153,6 +168,12 @@ mod tests {
         assert!(Settings { format: Format::Slack, ..s.clone() }.check().is_err());
         assert!(Settings { url: Secret::default(), ..s.clone() }.check().is_err());
         assert!(Settings { minutes: 16, ..s.clone() }.check().is_err() && Settings { repeat: 4, ..s.clone() }.check().is_err());
-        assert!(Settings { thresholds: Thresholds { refused: 0, address: 0, bans: 0, traffic: 0 }, ..s }.check().is_err());
+        assert!(Settings { channel: "#cercle-sécurité".into(), ..s.clone() }.check().is_ok() && Settings { channel: "#a b".into(), ..s.clone() }.check().is_err());
+        // Certificates alone are enough
+        let none = Settings { thresholds: Thresholds { refused: 0, address: 0, bans: 0, traffic: 0 }, ..s };
+        assert!(none.check().is_ok() && Settings { certs: false, ..none }.check().is_err());
+        // Saved by 1.11.0: the certificates come with the update
+        let old: Settings = serde_json::from_str(r#"{ "enabled": false, "minutes": 7 }"#).unwrap();
+        assert!(old.certs && old.channel.is_empty() && old.minutes == 7);
     }
 }

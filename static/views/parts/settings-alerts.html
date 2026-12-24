@@ -1,6 +1,6 @@
 <div>
-  <h2 class="text-sm font-semibold text-neutral-200">Alertes d’attaque</h2>
-  <p class="text-xs text-neutral-500 mt-1 max-w-4xl">Quand un serveur dépasse un seuil, un message part vers Slack ou Home Assistant. Le réglage vaut pour tous les serveurs, chacun étant mesuré à part. Les pannes et les certificats restent dans l’onglet <button type="button" @click="openSetTab('supervision')" class="underline" x-show="!allMode">Supervision</button><span x-show="allMode">Supervision d’un serveur</span>.</p>
+  <h2 class="text-sm font-semibold text-neutral-200">Alertes</h2>
+  <p class="text-xs text-neutral-500 mt-1 max-w-4xl">Quand un serveur semble attaqué ou qu’un de ses certificats pose problème, un message part vers Slack ou Home Assistant. Le réglage vaut pour tous les serveurs, chacun étant mesuré à part. Pour les pannes, voir l’onglet <button type="button" @click="openSetTab('supervision')" class="underline" x-show="!allMode">Supervision</button><span x-show="allMode">Supervision d’un serveur</span>.</p>
   <template x-if="atk">
     <div class="mt-4 max-w-4xl space-y-4">
       <div x-show="atk.broken" role="alert" class="rounded-md border border-rose-800 bg-rose-950/50 px-4 py-3 text-sm text-rose-200">Le fichier des alertes est illisible : aucune ne part. Enregistrer ce réglage le remplace.</div>
@@ -17,9 +17,12 @@
             </select></label>
           <label class="block flex-1 min-w-64"><span class="block text-xs text-neutral-400">Adresse du webhook (secrète)</span>
             <input type="password" x-model="atkForm.url" :placeholder="atkPlaceholder()" class="mt-1 w-full inp font-mono text-[13px]" spellcheck="false" autocomplete="off"></label>
+          <label class="block w-48" x-show="atkForm.format === 'slack'"><span class="block text-xs text-neutral-400">Salon (facultatif)</span>
+            <input type="text" x-model="atkForm.channel" placeholder="celui du webhook" maxlength="81" class="mt-1 w-full inp" spellcheck="false" autocomplete="off"></label>
         </div>
         <button x-show="atkKept()" type="button" @click="atkForget()" class="text-xs text-rose-400 hover:underline">Effacer l’adresse enregistrée</button>
         <p x-show="atkForm.format === 'home_assistant'" class="text-xs text-neutral-500">Une automatisation déclenchée par ce webhook relaie <code>trigger.json.message</code> où vous voulez (Telegram, téléphone…) ; exemple dans le README.</p>
+        <p x-show="atkForm.format === 'slack'" class="text-xs text-neutral-500">Le salon (#alertes) ne sert qu’aux anciens webhooks : pour une application Slack, il est choisi en créant le webhook.</p>
       </div>
 
       <div class="rounded-lg border border-neutral-800 p-4 space-y-4">
@@ -38,6 +41,11 @@
           </template>
         </div>
         <p class="text-xs text-neutral-500">0 désactive un seuil.</p>
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-neutral-800 pt-3">
+          <label class="flex-1 min-w-64" for="atk-certs"><span class="block text-sm text-neutral-200">Certificats</span><span class="block text-xs text-neutral-500">qui expirent bientôt ou ont expiré, ou que Caddy n’obtient pas depuis une heure ; rappel une fois par jour</span></label>
+          <label class="switch"><input type="checkbox" id="atk-certs" x-model="atkForm.certs"><span></span></label>
+          <div class="w-full text-xs text-neutral-400 tabular-nums" x-text="atkCerts()"></div>
+        </div>
         <template x-for="p in atkProblems()" :key="p.id"><p class="text-xs text-amber-400" x-text="p.text"></p></template>
       </div>
 

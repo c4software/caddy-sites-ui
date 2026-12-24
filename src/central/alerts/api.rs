@@ -1,7 +1,7 @@
 //! `/api/alerts*`: the settings of the alerts, the servers' current figures
 //! and a test message. For the page's session, never a token.
 
-use super::settings::{webhook, Format, Settings};
+use super::settings::{channel, webhook, Format, Settings};
 use super::send;
 use crate::central::Central;
 use crate::config::Secret;
@@ -35,9 +35,11 @@ pub async fn get(State(c): Shared) -> ApiResult {
         "format": s.format,
         "url_set": !s.url.0.is_empty(),
         "url_host": s.host(),
+        "channel": s.channel,
         "minutes": s.minutes,
         "repeat": s.repeat,
         "thresholds": s.thresholds,
+        "certs": s.certs,
         "broken": c.alerts.broken.load(Ordering::Relaxed),
         "servers": servers,
     })))
@@ -49,9 +51,12 @@ pub struct Form {
     format: Format,
     /// Absent: the one saved is kept; empty: taken away
     url: Option<String>,
+    /// Absent (a page opened before the update): as saved; so is `certs`
+    channel: Option<String>,
     minutes: i64,
     repeat: i64,
     thresholds: Thresholds,
+    certs: Option<bool>,
 }
 
 /// The address given, or the one saved
@@ -60,7 +65,9 @@ fn address(c: &Central, given: Option<String>) -> Secret {
 }
 
 pub async fn put(State(c): Shared, Json(f): Json<Form>) -> ApiResult {
-    let s = Settings { enabled: f.enabled, format: f.format, url: address(&c, f.url), minutes: f.minutes, repeat: f.repeat, thresholds: f.thresholds };
+    let old = c.alerts.settings.reading().clone();
+    let channel = f.channel.map_or(old.channel, |n| n.trim().to_string());
+    let s = Settings { enabled: f.enabled, format: f.format, url: address(&c, f.url), channel, minutes: f.minutes, repeat: f.repeat, thresholds: f.thresholds, certs: f.certs.unwrap_or(old.certs) };
     s.check().map_err(bad)?;
     c.alerts.save(&s).map_err(|e| internal("Réglage non enregistré", e))?;
     ok()
@@ -89,6 +96,8 @@ pub struct Test {
     format: Format,
     /// Absent: the one saved
     url: Option<String>,
+    #[serde(default)]
+    channel: String,
 }
 
 /// A message sent with the form's address, nothing saved
@@ -98,11 +107,13 @@ pub async fn test(State(c): Shared, Json(t): Json<Test>) -> ApiResult {
         return Err(bad("Adresse du webhook vide"));
     }
     webhook(t.format, &url).map_err(bad)?;
+    let to = t.channel.trim();
+    channel(to).map_err(bad)?;
     let Ok(_one) = c.alerts.testing.try_acquire() else {
         return Err(ApiError::new(StatusCode::CONFLICT, "Un essai est déjà en cours", ""));
     };
-    let a = send::Alert { title: "Essai des alertes", message: "✅ Essai : les alertes d'attaque de caddy-sites-ui arriveront ici.", server: "", rules: &[], test: true };
-    match send::post(&url, send::body(t.format, &a)).await {
+    let a = send::Alert { title: "Essai des alertes", message: "✅ Essai : les alertes de caddy-sites-ui arriveront ici.", server: "", rules: &[], test: true };
+    match send::post(&url, send::body(t.format, to, &a)).await {
         Ok(()) => ok(),
         Err(e) => Ok(Json(json!({ "ok": false, "error": e }))),
     }
