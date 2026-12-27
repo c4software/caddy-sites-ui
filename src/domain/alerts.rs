@@ -71,11 +71,15 @@ pub struct Address {
     pub blocked: Option<bool>,
     /// `CrowdSec` has a ban on it
     pub banned: bool,
+    /// Where its failed requests went, as the sites name it, the most first;
+    /// one more than those told (empty: no site's, or by an agent too old to tell)
+    pub hosts: Vec<String>,
 }
 
 impl Address {
-    fn cleaned(self) -> Option<Address> {
+    fn cleaned(mut self) -> Option<Address> {
         let ip: std::net::IpAddr = self.ip.parse().ok()?;
+        names(&mut self.hosts, TOP_SITES + 1, 100);
         let known = self.country.len() == 2 && self.country.bytes().all(|b| b.is_ascii_uppercase());
         Some(Address { ip: ip.to_string(), country: if known { self.country } else { String::new() }, ..self })
     }
@@ -83,7 +87,16 @@ impl Address {
     fn line(&self, threshold: u64) -> String {
         let country = if self.country.is_empty() { String::new() } else { format!(" ({})", self.country) };
         let s = if self.count > 1 { "s" } else { "" };
-        format!("• {}{country} : {} requête{s} en échec (seuil {threshold}){}", self.ip, self.count, self.stopped())
+        format!("• {}{country} : {} requête{s} en échec{} (seuil {threshold}){}", self.ip, self.count, self.to(), self.stopped())
+    }
+
+    /// Where to: « vers a.example, b.example… »
+    fn to(&self) -> String {
+        if self.hosts.is_empty() {
+            return String::new();
+        }
+        let told: Vec<&str> = self.hosts.iter().take(TOP_SITES).map(String::as_str).collect();
+        format!(" vers {}{}", told.join(", "), if self.hosts.len() > TOP_SITES { "…" } else { "" })
     }
 
     /// Whether it still gets through, to end a line
@@ -99,6 +112,14 @@ impl Address {
     }
 }
 
+/// Names an agent gave, made safe to put in a message
+fn names(list: &mut Vec<String>, most: usize, long: usize) {
+    list.truncate(most);
+    for n in list {
+        *n = crate::util::text::cut(crate::util::text::loggable(n), long);
+    }
+}
+
 /// A request that failed because of its client: refused, closed, not found…
 /// Not 401: a registry's or an API's normal login starts with one
 pub fn failed(status: u16) -> bool {
@@ -109,11 +130,8 @@ impl Measure {
     /// As an agent gave it, made safe to put in a message
     #[must_use]
     pub fn cleaned(mut self) -> Measure {
-        for names in [&mut self.refused_sites, &mut self.total_sites] {
-            names.truncate(TOP_SITES);
-            for n in names {
-                *n = crate::util::text::cut(crate::util::text::loggable(n), 64);
-            }
+        for list in [&mut self.refused_sites, &mut self.total_sites] {
+            names(list, TOP_SITES, 64);
         }
         // An address, or nothing: never a text the agent chose
         self.address = self.address.and_then(Address::cleaned);
@@ -323,6 +341,13 @@ mod tests {
             details(&c, &m),
             "• 1240 requêtes refusées (seuil 500), surtout : cloud, forge\n• 192.0.2.7 (BR) : 640 requêtes en échec (seuil 200)"
         );
+        // Where to
+        let mut to = m.clone();
+        let line = |to: &Measure| details(&c[1..], &to.clone().cleaned());
+        to.address.as_mut().unwrap().hosts = vec!["*.files.example".into(), "a\u{7}.example".into()];
+        assert_eq!(line(&to), "• 192.0.2.7 (BR) : 640 requêtes en échec vers *.files.example, a?.example (seuil 200)");
+        to.address.as_mut().unwrap().hosts = ["a", "b", "c", "d", "e"].map(Into::into).to_vec();
+        assert_eq!(line(&to), "• 192.0.2.7 (BR) : 640 requêtes en échec vers a, b, c… (seuil 200)");
         let one = [Crossed { rule: Rule::Bans, count: 1, threshold: 1 }];
         assert_eq!(details(&one, &m), "• 1 adresse bannie par CrowdSec (seuil 1)");
         assert_eq!([window(1), window(5)], ["dernière minute", "5 dernières minutes"]);
@@ -415,7 +440,7 @@ mod tests {
         let m: Measure = serde_json::from_str(r#"{ "ready": true, "refused_sites": ["a\nb", "b", "c", "d"], "address": { "ip": "<!channel>", "count": 9 }, "later": 1 }"#).unwrap();
         let m = m.cleaned();
         assert_eq!((m.refused_sites, m.address), (vec!["a?b".to_string(), "b".into(), "c".into()], None));
-        let m = Measure { address: Some(Address { ip: "2001:db8::1".into(), country: "<b>".into(), count: 1, refused: 1, blocked: Some(true), banned: true }), ..Default::default() }.cleaned();
-        assert_eq!(m.address, Some(Address { ip: "2001:db8::1".into(), country: String::new(), count: 1, refused: 1, blocked: Some(true), banned: true }));
+        let m = Measure { address: Some(Address { ip: "2001:db8::1".into(), country: "<b>".into(), count: 1, refused: 1, blocked: Some(true), banned: true, hosts: Vec::new() }), ..Default::default() }.cleaned();
+        assert_eq!(m.address, Some(Address { ip: "2001:db8::1".into(), country: String::new(), count: 1, refused: 1, blocked: Some(true), banned: true, hosts: Vec::new() }));
     }
 }

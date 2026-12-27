@@ -58,7 +58,10 @@ pub async fn get(State(app): Shared, Query(w): Query<Window>) -> ApiResult {
             all.remove(&since(minutes, from));
         }
         let sites = site_counts(&agg, &list, from, skipped);
-        let (address, passing) = worst(&agg, from, &spared, skipped);
+        let (mut address, mut passing) = worst(&agg, from, &spared, skipped);
+        for a in address.iter_mut().chain(&mut passing) {
+            a.hosts = targeted(&agg, from, &a.ip, &kept, skipped);
+        }
         Measure {
             ready: !app.logs.loading.load(std::sync::atomic::Ordering::Relaxed),
             total: total(&all),
@@ -104,6 +107,26 @@ fn top(sites: &[(String, Bucket)], count: impl Fn(&Bucket) -> u64) -> Vec<String
     v.into_iter().take(TOP_SITES).map(|(_, n)| n.clone()).collect()
 }
 
+/// The hosts an address failed on, the most first: as the sites name them,
+/// `*.example.com` for those it covers (a Host header is what the client wrote)
+fn targeted(agg: &Agg, from: i64, ip: &str, sites: &[String], skipped: impl Fn(&str) -> bool) -> Vec<String> {
+    let start = (from * 60) as f64;
+    let mut asked: HashMap<&str, u64> = HashMap::new();
+    for e in agg.recent.iter().filter(|e| e.ts >= start && e.ip == ip && failed(e.status) && !skipped(&e.host)) {
+        *asked.entry(&e.host).or_default() += 1;
+    }
+    let mut named: HashMap<&String, u64> = HashMap::new();
+    for (host, n) in asked {
+        if let Some(s) = sites.iter().find(|s| *s == host).or_else(|| sites.iter().find(|s| covers(s, host))) {
+            *named.entry(s).or_default() += n;
+        }
+    }
+    let mut v: Vec<_> = named.into_iter().collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    // (one more: the message says there are others)
+    v.into_iter().take(TOP_SITES + 1).map(|(s, _)| s.clone()).collect()
+}
+
 /// What the requests kept tell of an address
 #[derive(Default)]
 struct Seen<'a> {
@@ -125,7 +148,7 @@ impl Seen<'_> {
             n if n == self.all => None,
             _ => Some(false),
         };
-        Address { ip: ip.into(), country: self.country.into(), count: self.failed, refused: self.refused, blocked, banned: false }
+        Address { ip: ip.into(), country: self.country.into(), count: self.failed, refused: self.refused, blocked, banned: false, hosts: Vec::new() }
     }
 }
 

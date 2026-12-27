@@ -239,6 +239,7 @@ mod tests {
         let (_, v) = measured("?minutes=5").await;
         assert_eq!((&v["ready"], &v["total"], &v["refused"]), (&json!(true), &json!(128), &json!(2)));
         assert_eq!((&v["address"]["ip"], &v["address"]["count"]), (&json!("192.0.2.7"), &json!(8)));
+        assert_eq!(v["address"]["hosts"], json!(["cloud.example"]));
         assert_eq!((&v["refused_sites"], &v["total_sites"]), (&json!(["cloud"]), &json!(["cloud"])));
         let (_, v) = measured("?minutes=15").await;
         assert_eq!((&v["refused"], &v["address"]["ip"]), (&json!(52), &json!("203.0.113.11")));
@@ -277,7 +278,11 @@ mod tests {
         std::fs::write(dir.join("sites/all.caddy"), "*.example {\n}\n").unwrap();
         let (_, v) = measured("?muted=all,cloud").await;
         assert_eq!((&v["refused"], &v["total_sites"]), (&json!(2502), &json!(["intranet"])), "a site of its own beside a muted wildcard");
-        assert_eq!(v["address"]["ip"], json!("203.0.113.12"));
+        assert_eq!((&v["address"]["ip"], &v["address"]["hosts"]), (&json!("203.0.113.12"), &json!([])), "made-up hosts are not named");
+        // A host under a wildcard: said as its site does
+        feed(t, "203.0.113.12", "made-up.example", 404, 2);
+        feed(t, "203.0.113.12", "cloud.example", 404, 1);
+        assert_eq!(measured("").await.1["address"]["hosts"], json!(["*.example", "cloud.example"]));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
