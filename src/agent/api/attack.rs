@@ -4,12 +4,12 @@
 //! (`crate::central::alerts`). Nothing is kept here.
 
 use super::Shared;
-use crate::agent::service::{certs, targets, traffic::site_counts, unlimited};
+use crate::agent::service::{certs, targets, traffic::{hosts_of, site_counts}, unlimited};
 use crate::domain::alerts::{failed, Address, Measure, MINUTES, TOP_SITES};
-use crate::domain::{outages, stats::refused};
+use crate::domain::{outages, sites::SiteInfo, stats::refused};
 use crate::http::error::{internal, ApiResult};
 use crate::infra::logs::{since, Agg, Bucket, RECENT};
-use crate::util::net::{unmapped, Range};
+use crate::util::net::{covers, unmapped, Range};
 use crate::util::sync::Locked;
 use axum::extract::{Query, State};
 use axum::Json;
@@ -31,6 +31,9 @@ pub struct Window {
     /// The targets too: they are checked while this is asked
     #[serde(default)]
     down: bool,
+    /// Sites without alerts, with commas between them
+    #[serde(default)]
+    muted: String,
 }
 
 pub async fn get(State(app): Shared, Query(w): Query<Window>) -> ApiResult {
@@ -39,14 +42,23 @@ pub async fn get(State(app): Shared, Query(w): Query<Window>) -> ApiResult {
     let now = crate::util::time::now_secs();
     let from = now / 60 - minutes;
     let list = app.site_list().map_err(|e| internal("sites illisibles", e))?;
+    // Nothing is told of these: requests, certificates, targets
+    let (muted, list): (Vec<_>, Vec<_>) = list.into_iter().partition(|s| w.muted.split(',').any(|m| m == s.name));
+    let hosts = |sites: &[SiteInfo]| -> Vec<String> { sites.iter().filter(|s| s.enabled).flat_map(hosts_of).collect() };
+    let (muted, kept) = (hosts(&muted), hosts(&list));
+    // (a host with a site of its own beside a muted `*.example.com` stays)
+    let skipped = |host: &str| muted.iter().any(|m| covers(m, host)) && !kept.iter().any(|k| k == host);
     let spared: Vec<Range> = unlimited::entries(&app).iter().filter_map(|r| Range::parse(r)).collect();
     let total = |b: &Bucket| if w.nolocal { b.public } else { b.total };
     let stopped = |b: &Bucket| if w.nolocal { b.public_blocked } else { b.blocked };
     let mut m = {
         let agg = app.logs.agg.locked();
-        let all = since(&agg.minutes, from);
-        let sites = site_counts(&agg, &list, from);
-        let (address, passing) = worst(&agg, from, &spared);
+        let mut all = since(&agg.minutes, from);
+        for (_, minutes) in agg.hosts.iter().filter(|(h, _)| skipped(h)) {
+            all.remove(&since(minutes, from));
+        }
+        let sites = site_counts(&agg, &list, from, skipped);
+        let (address, passing) = worst(&agg, from, &spared, skipped);
         Measure {
             ready: !app.logs.loading.load(std::sync::atomic::Ordering::Relaxed),
             total: total(&all),
@@ -118,13 +130,13 @@ impl Seen<'_> {
 }
 
 /// The public address with the most failed requests, among the requests
-/// kept, the addresses without rate limit left out; and, when that one is
+/// kept, the addresses without rate limit and the muted sites left out; and, when that one is
 /// blocked, the first that still gets through
-fn worst(agg: &Agg, from: i64, spared: &[Range]) -> (Option<Address>, Option<Address>) {
+fn worst(agg: &Agg, from: i64, spared: &[Range], skipped: impl Fn(&str) -> bool) -> (Option<Address>, Option<Address>) {
     let start = (from * 60) as f64;
     let mut seen: HashMap<&str, Seen> = HashMap::new();
     // (oldest first)
-    for e in agg.recent.iter().filter(|e| e.ts >= start && e.kind == "public") {
+    for e in agg.recent.iter().filter(|e| e.ts >= start && e.kind == "public" && !skipped(&e.host)) {
         let s = seen.entry(&e.ip).or_default();
         s.all += 1;
         s.failed += u64::from(failed(e.status));

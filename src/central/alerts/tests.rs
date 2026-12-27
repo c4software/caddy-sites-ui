@@ -163,12 +163,12 @@ async fn told_once_then_each_new_rule() {
     // Two rules, one message; then silence
     let got = world.sent();
     assert_eq!((got.len(), got[1].kind.as_str(), got[1].url.as_str()), (2, "warning", URL));
-    assert_eq!(got[1].text, "🛡️ Attaque probable sur maison (5 dernières minutes)\n• 120 requêtes refusées (seuil 100), surtout : cloud\n• 192.0.2.7 (BR) : 60 requêtes en échec (seuil 50)");
+    assert_eq!(got[1].text, "🛡️ Attaque probable sur maison\n• 120 requêtes refusées (seuil 100), surtout : cloud\n• 192.0.2.7 (BR) : 60 requêtes en échec (seuil 50)\n(5 dernières minutes)");
     assert_eq!(world.asked.locked()[0], "/api/attack?minutes=5&nolocal=false&down=false");
     // A flood on top: told, the others not again
     world.measure.locked()["total"] = json!(5000);
     central.look_for_attacks().await;
-    assert!(world.sent().last().unwrap().text.ends_with("minutes)\n• 5000 requêtes en tout (seuil 1000)"));
+    assert!(world.sent().last().unwrap().text.ends_with("\n• 5000 requêtes en tout (seuil 1000)\n(5 dernières minutes)"));
     let (_, v) = call(&router, "GET", "/api/alerts", &json!(null)).await;
     assert!(v["servers"][0]["sent"].as_i64().unwrap() > 0 && v["servers"][0]["error"] == json!(""), "{v}");
 
@@ -242,6 +242,37 @@ async fn certificates_in_a_message_of_their_own() {
     // Asked of the agents as saved
     central.look_for_attacks().await;
     assert_eq!(world.asked.locked().last().unwrap(), "/api/attack?minutes=5&nolocal=true&down=false");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// From a site's page: its alerts off, then on again
+#[tokio::test]
+async fn sites_without_alerts() {
+    let (dir, central, router, world) = world("alerts-muted").await;
+    let set = |server: &str, site: &str, on: bool| {
+        let (router, f) = (router.clone(), json!({ "server": server, "site": site, "on": on }));
+        async move { call(&router, "PUT", "/api/alerts/site", &f).await.0 }
+    };
+    for site in ["files", "cloud", "cloud"] {
+        assert_eq!(set("maison", site, false).await, StatusCode::OK);
+    }
+    for (server, site) in [("maison", "a&down=true"), ("maison", "a,b"), ("inconnu", "files")] {
+        assert_eq!(set(server, site, false).await, StatusCode::BAD_REQUEST);
+    }
+    // The settings page saved: kept
+    call(&router, "PUT", "/api/alerts", &form(Some(URL))).await;
+    assert_eq!(call(&router, "GET", "/api/alerts", &json!(null)).await.1["muted"], json!({ "maison": ["files", "cloud"] }));
+    central.look_for_attacks().await;
+    assert_eq!(world.asked.locked().last().unwrap(), "/api/attack?minutes=5&nolocal=false&down=false&muted=files,cloud");
+    for site in ["files", "cloud"] {
+        assert_eq!(set("maison", site, true).await, StatusCode::OK);
+    }
+    assert_eq!(central.alerts.settings.reading().muted.len(), 0);
+    central.look_for_attacks().await;
+    assert_eq!(world.asked.locked().last().unwrap(), "/api/attack?minutes=5&nolocal=false&down=false");
+    // Unreadable settings are not replaced by a site's switch
+    central.alerts.broken.store(true, Ordering::Relaxed);
+    assert_eq!(set("maison", "files", false).await, StatusCode::BAD_REQUEST);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -490,11 +521,11 @@ async fn another_protocol_is_not_read() {
     let (dir, central, _, world) = world("alerts-protocol").await;
     *world.measure.locked() = json!({ "ready": true, "total": 7 });
     world.api.store(99, Ordering::Relaxed);
-    let read = central.measure(&central.servers[0], 5, false, false).await;
+    let read = central.measure(&central.servers[0], 5, false, false, None).await;
     assert!(read.is_err_and(|e| e.outdated && e.message.contains("protocole 99")));
     assert!(world.asked.locked().is_empty(), "its figures are not asked for");
     world.api.store(0, Ordering::Relaxed);
-    let read = central.measure(&central.servers[0], 5, false, false).await;
+    let read = central.measure(&central.servers[0], 5, false, false, None).await;
     assert!(read.is_ok_and(|m| m.total == 7), "an agent back in line is read");
     std::fs::remove_dir_all(&dir).unwrap();
 }

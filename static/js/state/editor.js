@@ -18,6 +18,7 @@ export const TOGGLES = [
   { key: 'streaming', label: 'Envoi immédiat (streaming)', help: 'Pour les flux, SSE et réponses longues : chaque morceau part tout de suite (flush_interval -1)' },
   { key: 'insecure_tls', label: 'Cible HTTPS non vérifiée', help: "L'application répond en HTTPS avec un certificat auto-signé" },
   { key: 'keep_host', label: 'Garder le nom demandé', help: "Transmet le domaine demandé à la cible (header_up Host {host}) : avec une cible HTTPS, Caddy envoie sinon l'adresse de la cible" },
+  { key: 'alerts', label: 'Alertes', help: 'Désactivé : ni attaque, ni certificat, ni panne signalés pour ce site' },
 ];
 
 /** Keys of the path rows */
@@ -67,6 +68,9 @@ export const editor = () => ({
       /** Paths AppSec does not inspect, one per line */
       skip: (spec.protect?.appsec_skip || []).join('\n'),
       raw: site?.raw || '',
+      // Alerts of the site, a setting of the central: as chosen, and the sites without (null: not read)
+      alerts: true,
+      muted: null,
       // As opened: what is typed since is not lost without asking
       formBase: '',
       rawBase: site?.raw || '',
@@ -82,6 +86,7 @@ export const editor = () => ({
     this.ed.formBase = this.edForm();
     this.previewSoon();
     this.loadContainers();
+    if (!port) this.loadEdAlerts();
   },
 
   /** A new site from this one: its name and its addresses are left to type */
@@ -96,6 +101,30 @@ export const editor = () => ({
     // Each site its own zones: the limit of one does not count for the other
     for (const l of e.spec.locations) if (l.access?.protect) l.access.protect.zone = '';
     e.formBase = this.edForm();
+  },
+
+  async loadEdAlerts() {
+    const e = this.ed;
+    try {
+      const a = await api('GET', '/api/alerts');
+      if (this.ed !== e) return;
+      const muted = (a.muted || {})[this.server] || [];
+      e.alerts = !e.site || !muted.includes(e.site.name);
+      e.muted = muted;
+    } catch { /* not offered */ }
+  },
+  edAlertsChanged() {
+    const e = this.ed;
+    return !!e.muted && e.alerts === (!!e.site && e.muted.includes(e.site.name));
+  },
+  /** Once the site is saved: its alerts, when they change */
+  async saveEdAlerts(e, site) {
+    if (!e.muted || e.alerts !== e.muted.includes(site)) return;
+    try {
+      await api('PUT', '/api/alerts/site', { server: this.server, site, on: e.alerts });
+    } catch (err) {
+      this.toast(`Site enregistré, mais pas le réglage de ses alertes : ${err.message}`, err);
+    }
   },
 
   async loadContainers() {
@@ -237,7 +266,7 @@ export const editor = () => ({
     const kind = e.spec.kind;
     const tabs = [{ id: 'site', label: kind === 'port' ? 'Port' : 'Site' }, { id: 'access', label: 'Accès' }];
     if (kind === 'proxy') tabs.push({ id: 'paths', label: 'Chemins', count: e.spec.locations.length });
-    if (kind !== 'redirect' && kind !== 'port') tabs.push({ id: 'options', label: 'Options' });
+    if (kind !== 'port') tabs.push({ id: 'options', label: 'Options' });
     tabs.push({ id: 'preview', label: 'Aperçu', err: e.previewErr && !e.errTab });
     for (const t of tabs) if (t.id === e.errTab) t.err = true;
     return tabs;
@@ -287,7 +316,7 @@ export const editor = () => ({
   closeEditor() {
     const e = this.ed;
     if (!e || e.saving || this.confirm) return;
-    if (!this.edTextChanged() && this.edForm() === e.formBase) return this.dropEditor();
+    if (!this.edTextChanged() && this.edForm() === e.formBase && !this.edAlertsChanged()) return this.dropEditor();
     this.edAsk('Abandonner la saisie ?', 'Vos modifications ne sont pas enregistrées.', 'Abandonner', () => this.dropEditor());
   },
   /** Asked once the key or the click is over: it would close the question too */
@@ -462,6 +491,7 @@ export const editor = () => ({
     try {
       if (e.site) await api('PUT', `/api/sites/${encodeURIComponent(e.site.name)}`, body);
       else await api('POST', '/api/sites', { ...body, name: e.name.trim() });
+      await this.saveEdAlerts(e, e.site ? e.site.name : e.name.trim());
       this.toast(`${e.site ? 'Site modifié' : 'Site créé'} · Caddy rechargé`);
       e.saving = false;
       if (this.ed === e) this.dropEditor();

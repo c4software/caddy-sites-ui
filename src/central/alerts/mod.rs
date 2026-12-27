@@ -279,7 +279,7 @@ impl Central {
 
     async fn look_at(&self, srv: &Server, s: &Settings, turn: u64) {
         let name = &srv.cfg.name;
-        let read = self.measure(srv, s.minutes, s.nolocal, s.down).await;
+        let read = self.measure(srv, s.minutes, s.nolocal, s.down, s.muted.get(name)).await;
         let now = crate::util::time::now_secs();
         let due = {
             let mut book = self.alerts.told.locked();
@@ -344,8 +344,9 @@ impl Central {
 
     /// An agent's figures over the last minutes, with or without its local
     /// network (an agent older than 1.13 counts it all the same); `down`: the
-    /// targets too, which it then checks (older than 1.14: it does not)
-    async fn measure(&self, s: &Server, minutes: i64, nolocal: bool, down: bool) -> Result<Measure, Unread> {
+    /// targets too, which it then checks (older than 1.14: it does not);
+    /// `muted`: sites left out (older than 1.17: they are not)
+    async fn measure(&self, s: &Server, minutes: i64, nolocal: bool, down: bool, muted: Option<&Vec<String>>) -> Result<Measure, Unread> {
         // Never looked at, or seen with another protocol: checked first (nobody
         // else does while the central is unused), and left alone if it has one
         let unsure = {
@@ -359,7 +360,11 @@ impl Central {
                 return Err(Unread { outdated: seen.incompatible, message: seen.error.clone() });
             }
         }
-        let v = proxy::read_json(self, s, &format!("/api/attack?minutes={minutes}&nolocal={nolocal}&down={down}"), READ_WAIT, 1 << 18).await.map_err(|e| {
+        let mut uri = format!("/api/attack?minutes={minutes}&nolocal={nolocal}&down={down}");
+        if let Some(l) = muted.filter(|l| !l.is_empty()) {
+            uri = format!("{uri}&muted={}", l.join(","));
+        }
+        let v = proxy::read_json(self, s, &uri, READ_WAIT, 1 << 18).await.map_err(|e| {
             let outdated = e.status == Some(axum::http::StatusCode::NOT_FOUND);
             Unread { outdated, message: if outdated { "agent trop ancien pour les alertes, mettez-le à jour".into() } else { e.message } }
         })?;

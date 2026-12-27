@@ -104,6 +104,7 @@ pub fn api_router(c: Arc<Central>) -> Router<Arc<Central>> {
         .route("/api/all/events", get(mux::events))
         .route("/api/alerts", get(alerts::get).put(alerts::put))
         .route("/api/alerts/measures", get(alerts::measures))
+        .route("/api/alerts/site", put(alerts::site))
         .route("/api/alerts/test", axum::routing::post(alerts::test))
         .route("/api/backup/status", get(backup::status))
         .route("/api/backup/config", get(forge::get_config).put(forge::put_config))

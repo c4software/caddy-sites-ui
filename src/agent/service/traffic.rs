@@ -17,8 +17,8 @@ pub fn hosts_of(site: &crate::domain::sites::SiteInfo) -> Vec<String> {
 }
 
 /// Counters of each enabled site since a minute (a host shared by two sites
-/// counts for both)
-pub fn site_counts(agg: &logs::Agg, sites: &[crate::domain::sites::SiteInfo], from: i64) -> Vec<(String, logs::Bucket)> {
+/// counts for both), some hosts left out
+pub fn site_counts(agg: &logs::Agg, sites: &[crate::domain::sites::SiteInfo], from: i64, skipped: impl Fn(&str) -> bool) -> Vec<(String, logs::Bucket)> {
     sites
         .iter()
         .filter(|s| s.enabled)
@@ -26,7 +26,7 @@ pub fn site_counts(agg: &logs::Agg, sites: &[crate::domain::sites::SiteInfo], fr
             let hosts = hosts_of(site);
             let mut sum = logs::Bucket::default();
             // `*.example.com` covers the hosts one label below
-            for (_, m) in agg.hosts.iter().filter(|(h, _)| hosts.iter().any(|s| crate::util::net::covers(s, h))) {
+            for (_, m) in agg.hosts.iter().filter(|(h, _)| !skipped(h) && hosts.iter().any(|s| crate::util::net::covers(s, h))) {
                 sum.add(&logs::since(m, from));
             }
             (site.name.clone(), sum)

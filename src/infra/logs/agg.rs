@@ -62,6 +62,14 @@ impl Bucket {
         self.public += b.public;
         self.public_blocked += b.public_blocked;
     }
+
+    pub fn remove(&mut self, b: &Bucket) {
+        self.total = self.total.saturating_sub(b.total);
+        self.blocked = self.blocked.saturating_sub(b.blocked);
+        self.errors = self.errors.saturating_sub(b.errors);
+        self.public = self.public.saturating_sub(b.public);
+        self.public_blocked = self.public_blocked.saturating_sub(b.public_blocked);
+    }
 }
 
 /// Counters since a minute (it included)

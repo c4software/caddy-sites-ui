@@ -563,6 +563,10 @@ agent cannot be read. Once, then once a day while it lasts, and a message when i
 their targets all the time (every `HEALTH_INTERVAL`; nothing is told with 0). A server restarted or a container
 updated within 5 minutes says nothing.
 
+**Alertes**, in the options of a site (*Modifier*), turns them off for that site, one whose pages keep asking for what they are
+refused for one: its requests count towards no threshold (CrowdSec's bans still do), its certificates and its targets
+are not told of. A host with a site of its own beside a `*.example.com` turned off is still watched.
+
 An attack's message says whether the address behind it still gets through: « bannie par CrowdSec », « bloquée par
 Caddy » (its last requests were all refused) or « non bloquée ». **Textes des messages** sets the words of each
 message (attack, certificates, outage, its end) around `{serveur}` and `{details}`, and for an attack `{etat}`

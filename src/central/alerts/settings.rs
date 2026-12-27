@@ -4,9 +4,13 @@
 use crate::config::Secret;
 use crate::domain::alerts::{Thresholds, MINUTES, REPEAT};
 use crate::domain::messages::Texts;
+use crate::domain::sites::ok_name;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 const MAX_URL: usize = 2000;
+/// Sites of a server without alerts: they go in the address asked of its agent
+const MAX_MUTED: usize = 300;
 
 /// Never given to the page as is: `api::get` picks the fields it shows
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +31,8 @@ pub struct Settings {
     pub certs: bool,
     /// Outages told too: targets that do not answer, servers not read
     pub down: bool,
+    /// Sites nothing is told of, by server
+    pub muted: BTreeMap<String, Vec<String>>,
     /// The messages' own words
     pub texts: Texts,
 }
@@ -45,7 +51,7 @@ mod secret {
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { enabled: false, url: Secret::default(), minutes: 5, repeat: 60, thresholds: Thresholds::default(), nolocal: false, certs: true, down: false, texts: Texts::default() }
+        Settings { enabled: false, url: Secret::default(), minutes: 5, repeat: 60, thresholds: Thresholds::default(), nolocal: false, certs: true, down: false, muted: BTreeMap::new(), texts: Texts::default() }
     }
 }
 
@@ -59,6 +65,9 @@ impl Settings {
             return Err(format!("Délai de rappel : de {} à {} minutes", REPEAT.start(), REPEAT.end()));
         }
         self.thresholds.check()?;
+        if self.muted.values().any(|l| l.len() > MAX_MUTED || !l.iter().all(|s| ok_name(s))) {
+            return Err("Sites sans alertes invalides".into());
+        }
         if !self.url.0.is_empty() {
             address(&self.url)?;
         }
@@ -162,6 +171,9 @@ mod tests {
         assert!(!format!("{s:?}").contains("s3cret"));
         assert!(Settings { url: Secret::default(), ..s.clone() }.check().is_err());
         assert!(Settings { minutes: 16, ..s.clone() }.check().is_err() && Settings { repeat: 4, ..s.clone() }.check().is_err());
+        for bad in ["a,b", "a&down=true", "É", ""] {
+            assert!(Settings { muted: BTreeMap::from([("maison".into(), vec![bad.into()])]), ..s.clone() }.check().is_err(), "{bad}");
+        }
         // Certificates alone are enough
         let none = Settings { thresholds: Thresholds { refused: 0, address: 0, bans: 0, traffic: 0 }, ..s };
         assert!(none.check().is_ok() && Settings { certs: false, ..none.clone() }.check().is_err());

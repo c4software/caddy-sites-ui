@@ -270,6 +270,14 @@ mod tests {
         let (_, v) = measured("?nolocal=true").await;
         assert_eq!((&v["refused"], &v["total"]), (&json!(2503), &json!(2600)));
         assert_eq!((&v["refused_sites"], &v["total_sites"]), (&json!(["cloud"]), &json!(["cloud"])));
+        // A site without alerts: neither its requests nor the addresses it refuses
+        let (_, v) = measured("?muted=intranet,gone").await;
+        assert_eq!((&v["refused"], &v["total"]), (&json!(2503), &json!(2630)));
+        assert_eq!((&v["refused_sites"], &v["total_sites"]), (&json!(["cloud"]), &json!(["cloud"])));
+        std::fs::write(dir.join("sites/all.caddy"), "*.example {\n}\n").unwrap();
+        let (_, v) = measured("?muted=all,cloud").await;
+        assert_eq!((&v["refused"], &v["total_sites"]), (&json!(2502), &json!(["intranet"])), "a site of its own beside a muted wildcard");
+        assert_eq!(v["address"]["ip"], json!("203.0.113.12"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

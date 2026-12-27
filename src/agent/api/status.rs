@@ -34,7 +34,7 @@ pub async fn get(State(app): Shared) -> ApiResult {
     let from = t / 60 - 5;
     let (all, mut errors) = {
         let agg = app.logs.agg.locked();
-        let sites = site_counts(&agg, &list, from).into_iter().filter(|(_, b)| b.errors > 0).map(|(n, b)| (n, b.errors));
+        let sites = site_counts(&agg, &list, from, |_| false).into_iter().filter(|(_, b)| b.errors > 0).map(|(n, b)| (n, b.errors));
         (crate::infra::logs::since(&agg.minutes, from), sites.collect::<Vec<_>>())
     };
     errors.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));

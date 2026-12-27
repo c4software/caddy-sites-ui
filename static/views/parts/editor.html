@@ -30,6 +30,10 @@
                 <span x-show="bricks().length">Briques disponibles : <template x-for="b in bricks()" :key="b"><code class="mr-1" x-text="'import ' + b"></code></template></span>
               </div>
               <textarea x-model="ed.raw" @keydown.tab.prevent="insertTab($event)" spellcheck="false" class="code w-full h-[28rem] rounded-md border border-neutral-700 bg-neutral-950 p-4 font-mono text-[13px] leading-relaxed focus:outline-none focus:border-neutral-500"></textarea>
+              <label x-show="ed.muted" class="flex items-start gap-3 cursor-pointer">
+                <span class="switch mt-0.5"><input type="checkbox" x-model="ed.alerts"><span></span></span>
+                <span class="flex-1"><span class="text-sm text-neutral-100" x-text="toggleLabel('alerts')"></span><span class="block text-xs text-neutral-500" x-text="toggleHelp('alerts')"></span></span>
+              </label>
             </div>
           </template>
 
@@ -218,6 +222,10 @@
                   <label x-show="ed.spec.kind !== 'redirect'" class="flex items-center gap-3"><span class="text-sm">Taille maximale des envois</span>
                     <input x-model="ed.spec.max_body" class="w-28 inp font-mono" placeholder="illimitée">
                     <span class="text-xs text-neutral-500">ex. 10MB, 64KB</span></label>
+                  <label x-show="ed.muted" class="flex items-start gap-3 cursor-pointer">
+                    <span class="switch mt-0.5"><input type="checkbox" x-model="ed.alerts"><span></span></span>
+                    <span class="flex-1"><span class="text-sm text-neutral-100" x-text="toggleLabel('alerts')"></span><span class="block text-xs text-neutral-500" x-text="toggleHelp('alerts')"></span></span>
+                  </label>
                 </div>
               </div>
             </div>

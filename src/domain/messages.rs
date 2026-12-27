@@ -19,7 +19,7 @@ pub struct Texts {
 
 /// The usual ones. The first line is the title, for the services that have one
 const USUAL: [&str; 4] = [
-    "🛡️ Attaque {etat} sur {serveur} ({duree})\n{details}",
+    "🛡️ Attaque {etat} sur {serveur}\n{details}\n({duree})",
     "📜 Certificats à surveiller sur {serveur}\n{details}",
     "🔌 Panne sur {serveur}\n{details}",
     "✅ Fin de panne sur {serveur}\n{details}",
@@ -113,7 +113,7 @@ mod tests {
     #[test]
     fn usual_or_ones_own() {
         let usual = Texts::default();
-        assert_eq!(usual.attack("maison", "bloquée", "5 dernières minutes", "• a"), "🛡️ Attaque bloquée sur maison (5 dernières minutes)\n• a");
+        assert_eq!(usual.attack("maison", "bloquée", "5 dernières minutes", "• a"), "🛡️ Attaque bloquée sur maison\n• a\n(5 dernières minutes)");
         assert_eq!([usual.certs("m", "• a"), usual.down("m", "• a"), usual.up("m", "• a")], ["📜 Certificats à surveiller sur m\n• a", "🔌 Panne sur m\n• a", "✅ Fin de panne sur m\n• a"]);
         // Shown written out; saved as shown: still the usual ones
         assert_eq!(usual.clone().shown().down, USUAL[2]);
